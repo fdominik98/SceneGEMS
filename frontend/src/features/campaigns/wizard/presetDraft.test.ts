@@ -11,20 +11,25 @@ const catalog: BuilderCatalog = { stacks: parsedCatalog.stacks, generators: pars
 
 /** `backend/assets/campaign_presets/05_usv_navigation_comparison.yaml` as the control node serves it (a preset holds no input). */
 const USV_PRESET = parse(`
-format: 3
+format: 4
 name: "USV Navigation against the planned trajectories"
-description: Three cases of every two- and three-vessel class, each simulated twice.
+description: >-
+  Three cases of every two- and three-vessel FEC, each simulated twice on the kinematic layer:
+  once replaying the planned trajectories and once with USV Navigation steering the own ship.
+  Comparing the verdicts of the two runs shows where the controller departs from a compliant plan.
 steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_*_scenarios, 3vessel_*_scenarios]
     quota: 3
-    failure_budget: 3
 domain:
-  scene_generation_timeout_s: 120
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 120
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 1800
+  failure_budget: 2
 execution:
   runs:
     - name: planned trajectories
@@ -33,6 +38,35 @@ execution:
       monitor: post_hoc
     - name: usv navigation own ship
       stack: {simulation_layer: kinematic, mode: usv_navigation}
+      repeats: 1
+      monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
+policy:
+  retention: all
+  seed: 20261029
+`) as Record<string, unknown>;
+
+/** The same preset as it was in format 3: a failure budget per FEC, the scene generation's timeout in the domain and no limits per step. */
+const USV_PRESET_FORMAT_3 = parse(`
+format: 3
+name: "USV Navigation against the planned trajectories"
+steps: [scene_generation, trajectory_generation, simulation]
+scope:
+  - patterns: [2vessel_*_scenarios, 3vessel_*_scenarios]
+    quota: 3
+    failure_budget: 3
+domain:
+  scene_generation_timeout_s: 90
+  enforce_low_tcpa: false
+trajectories:
+  generator: monitor_driven_rrt
+  timeout_s: 900
+  params: {timeout: 60, maxIterations: 4000}
+execution:
+  runs:
+    - name: planned trajectories
+      stack: {simulation_layer: kinematic, mode: replay}
       repeats: 1
       monitor: post_hoc
 policy:
@@ -53,8 +87,47 @@ describe("draftFromConfig", () => {
       ["planned trajectories", "kinematic.replay"],
       ["usv navigation own ship", "kinematic.usv_navigation"],
     ]);
-    expect(draft.domain).toMatchObject({ custom: false, sceneGenerationTimeoutS: 120 });
+    expect(draft.domain).toMatchObject({ custom: false });
+    expect(draft.scenes).toEqual({ timeoutS: 120, failureBudget: 2, monitorTimeoutS: 600 });
     expect(withoutIds(buildCampaignConfig(draft, catalog))).toEqual({ ...USV_PRESET, resources: { priority: 0 }, policy: { retention: "all", keep_frames: false, seed: 20261029 } });
+  });
+
+  it("keeps the limits a format 4 config states, each step its own", () => {
+    const config = {
+      ...USV_PRESET,
+      scene_generation: { monitor: "post_hoc", timeout_s: 30, failure_budget: 0, monitor_timeout_s: 45 },
+      trajectories: { generator: "monitor_driven_rrt", timeout_s: 700, failure_budget: 5, monitor: "post_hoc", monitor_timeout_s: 90 },
+      execution: { runs: [{ stack: { simulation_layer: "kinematic", mode: "replay" }, repeats: 2, monitor: "post_hoc" }], timeout_s: 1200, failure_budget: 20, monitor_timeout_s: 100, calibration_timeout_s: 200 },
+    };
+    const draft = draftFromConfig(config, catalog);
+    expect(draft.scenes).toEqual({ timeoutS: 30, failureBudget: 0, monitorTimeoutS: 45 });
+    expect(draft.trajectories).toMatchObject({ timeoutS: 700, failureBudget: 5, monitorTimeoutS: 90, parameters: {} });
+    expect(draft.execution).toEqual({ timeoutS: 1200, failureBudget: 20, monitorTimeoutS: 100, calibrationTimeoutS: 200 });
+    const built = buildCampaignConfig(draft, catalog);
+    expect([built.scene_generation, built.trajectories, built.execution]).toEqual([
+      config.scene_generation,
+      config.trajectories,
+      { ...config.execution, runs: config.execution.runs.map((run) => ({ ...run })) },
+    ]);
+  });
+
+  it("gives a config before format 4 the limits per step: its timeouts, the default budgets, none of its FEC budgets", () => {
+    const draft = draftFromConfig(USV_PRESET_FORMAT_3, catalog);
+    expect(draft.scenes).toEqual({ timeoutS: 90, failureBudget: 2, monitorTimeoutS: 600 });
+    expect(draft.trajectories).toMatchObject({ timeoutS: 900, failureBudget: 2, monitorTimeoutS: 600, parameters: { maxIterations: 4000 } });
+    expect(draft.execution).toEqual({ timeoutS: null, failureBudget: 2, monitorTimeoutS: 600, calibrationTimeoutS: 600 });
+    const built = buildCampaignConfig(draft, catalog);
+    expect(built.format).toBe(4);
+    expect(built.scope).toEqual([{ patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"], quota: 3 }]);
+    expect(built.domain).toEqual({ enforce_low_tcpa: false });
+    expect(built.scene_generation).toEqual({ timeout_s: 90, failure_budget: 2 });
+    // The search's own timeout is not offered any more: the step's timeout limits each try
+    expect(built.trajectories).toEqual({ generator: "monitor_driven_rrt", params: { maxIterations: 4000 }, timeout_s: 900, failure_budget: 2 });
+  });
+
+  it("does not read limits from a config before format 4, which refuses them", () => {
+    const draft = draftFromConfig({ ...USV_PRESET_FORMAT_3, scene_generation: { failure_budget: 9 }, execution: { runs: [], failure_budget: 9, timeout_s: 9 } }, catalog);
+    expect([draft.scenes.failureBudget, draft.execution.failureBudget, draft.execution.timeoutS]).toEqual([2, 2, null]);
   });
 
   it("keeps the stack parameters, groups, environment and policy of a run", () => {
@@ -78,24 +151,12 @@ describe("draftFromConfig", () => {
     expect(draft.steps).toEqual(["simulation"]);
   });
 
-  it("keeps an unlimited failure budget and reads a missing one as 0", () => {
-    const scope = [
-      { patterns: ["2vessel_*_scenarios"], quota: 3, failure_budget: "unlimited" },
-      { patterns: ["3vessel_*_scenarios"], quota: 1 },
-    ];
-    const draft = draftFromConfig({ ...USV_PRESET, scope }, catalog);
-    expect(draft.scope.map((entry) => entry.failureBudget)).toEqual(["unlimited", 0]);
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([
-      { patterns: ["2vessel_*_scenarios"], quota: 3, failure_budget: "unlimited" },
-      { patterns: ["3vessel_*_scenarios"], quota: 1, failure_budget: 0 },
-    ]);
-  });
-
-  it("reads a preset saved in format 2, whose entries list their FECs under classes, and writes it as format 3", () => {
-    const draft = draftFromConfig({ ...USV_PRESET, format: 2, scope: [{ classes: ["2vessel_0obstacle_scenarios/fec1"], quota: 2 }] }, catalog);
+  it("reads a preset saved in format 2, whose entries list their FECs under classes, and writes it as format 4 without their budgets", () => {
+    const draft = draftFromConfig({ ...USV_PRESET_FORMAT_3, format: 2, scope: [{ classes: ["2vessel_0obstacle_scenarios/fec1"], quota: 2, failure_budget: "unlimited" }] }, catalog);
     expect(draft.scope.map((entry) => entry.classes)).toEqual([["2vessel_0obstacle_scenarios/fec1"]]);
+    expect(Object.keys(draft.scope[0])).not.toContain("failureBudget");
     const config = buildCampaignConfig(draft, catalog);
-    expect([config.format, config.scope]).toEqual([3, [{ fecs: ["2vessel_0obstacle_scenarios/fec1"], quota: 2, failure_budget: 0 }]]);
+    expect([config.format, config.scope]).toEqual([4, [{ fecs: ["2vessel_0obstacle_scenarios/fec1"], quota: 2 }]]);
   });
 
   it("leaves a run without a stack the control node does not offer", () => {

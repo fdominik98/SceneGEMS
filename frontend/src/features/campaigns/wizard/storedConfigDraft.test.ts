@@ -68,23 +68,51 @@ function plain(config: Record<string, unknown>) {
   return JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
 }
 
+/** The full chain as the control node stores a format 4 campaign: every step's limits filled in, no budget per FEC and no scene timeout in the domain. */
+const STORED_FORMAT_4 = {
+  ...STORED_FULL_CHAIN,
+  format: 4,
+  scope: [{ fecs: [], patterns: ["2vessel_*_scenarios"], quota: 3 }],
+  domain: { ...CLUSTER_DOMAIN, enforce_low_tcpa: false },
+  scene_generation: { monitor: "empty", timeout_s: 120, failure_budget: 1, monitor_timeout_s: 600.0 },
+  trajectories: { generator: "monitor_driven_rrt", params: {}, timespan_s: null, timeout_s: 900.0, monitor: "post_hoc", failure_budget: 0, monitor_timeout_s: 300.0 },
+  execution: { runs: STORED_FULL_CHAIN.execution.runs, timeout_s: null, failure_budget: 3, monitor_timeout_s: 600.0, calibration_timeout_s: 600.0 },
+};
+
 describe("draftFromStoredConfig", () => {
+  it("reads each step's limits from a stored format 4 config and writes only those that apply", () => {
+    const draft = draftFromStoredConfig(STORED_FORMAT_4, catalog, { clusterDomain: CLUSTER_DOMAIN });
+    expect(checkDraft(draft, catalog, 0)).toEqual([]);
+    expect(draft.scenes).toEqual({ timeoutS: 120, failureBudget: 1, monitorTimeoutS: 600 });
+    expect(draft.execution).toEqual({ timeoutS: null, failureBudget: 3, monitorTimeoutS: 600, calibrationTimeoutS: 600 });
+    const config = plain(buildCampaignConfig(draft, catalog));
+    expect([config.format, config.scope, config.domain]).toEqual([4, [{ patterns: ["2vessel_*_scenarios"], quota: 3 }], { enforce_low_tcpa: false }]);
+    expect(config.scene_generation).toEqual({ timeout_s: 120, failure_budget: 1 });
+    expect(config.trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 900, monitor: "post_hoc", failure_budget: 0, monitor_timeout_s: 300 });
+    expect(config.execution).toMatchObject({ failure_budget: 3, monitor_timeout_s: 600 });
+    expect(config.execution).not.toHaveProperty("timeout_s");
+    expect(config.execution).not.toHaveProperty("calibration_timeout_s");
+  });
+
   it("builds the config the operator wrote from a stored one with every default filled in", () => {
     const draft = draftFromStoredConfig(STORED_FULL_CHAIN, catalog, { clusterDomain: CLUSTER_DOMAIN });
     expect(checkDraft(draft, catalog, 0)).toEqual([]);
     expect(plain(buildCampaignConfig(draft, catalog))).toEqual({
-      format: 3,
+      format: 4,
       name: STORED_FULL_CHAIN.name,
       description: STORED_FULL_CHAIN.description,
       steps: STORED_FULL_CHAIN.steps,
-      scope: [{ patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"], quota: 3, failure_budget: 3 }],
-      domain: { scene_generation_timeout_s: 120, enforce_low_tcpa: false },
-      trajectories: { generator: "monitor_driven_rrt", timeout_s: 1800 },
+      scope: [{ patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"], quota: 3 }],
+      domain: { enforce_low_tcpa: false },
+      scene_generation: { timeout_s: 120, failure_budget: 2 },
+      trajectories: { generator: "monitor_driven_rrt", timeout_s: 1800, failure_budget: 2 },
       execution: {
         runs: [
           { name: "planned trajectories", stack: { simulation_layer: "kinematic", mode: "replay" }, repeats: 1, monitor: "post_hoc" },
           { name: "usv navigation own ship", stack: { simulation_layer: "kinematic", mode: "usv_navigation" }, repeats: 1, monitor: "post_hoc" },
         ],
+        failure_budget: 2,
+        monitor_timeout_s: 600,
       },
       resources: { priority: 0 },
       policy: { retention: "all", keep_frames: false, seed: 20261029 },
@@ -122,7 +150,7 @@ describe("draftFromStoredConfig", () => {
   });
 
   it("uses the cluster's domain configuration when the stored contents are the cluster's, and keeps contents that differ", () => {
-    expect(draftFromStoredConfig(STORED_FULL_CHAIN, catalog, { clusterDomain: CLUSTER_DOMAIN }).domain).toMatchObject({ custom: false, colregsConstants: "", sceneGenerationTimeoutS: 120 });
+    expect(draftFromStoredConfig(STORED_FULL_CHAIN, catalog, { clusterDomain: CLUSTER_DOMAIN }).domain).toMatchObject({ custom: false, colregsConstants: "" });
     // Line endings alone are no difference
     const windows = { ...CLUSTER_DOMAIN, vessel_types: "Ferry: {}\r\n" };
     expect(draftFromStoredConfig(STORED_FULL_CHAIN, catalog, { clusterDomain: windows }).domain.custom).toBe(false);
@@ -149,19 +177,20 @@ describe("draftFromStoredConfig", () => {
       ],
     });
     // The straight generator has no parameter section of its own: the planner's empty one is not a parameter
-    expect(config.trajectories).toEqual({ generator: "straight", timespan_s: 600, timeout_s: 1800, monitor: "post_hoc" });
+    expect(config.trajectories).toEqual({ generator: "straight", timespan_s: 600, timeout_s: 1800, monitor: "post_hoc", failure_budget: 2, monitor_timeout_s: 600 });
     expect([config.scope, config.execution]).toEqual([undefined, undefined]);
   });
 
-  it("keeps uploaded scenario files with their quota and failure budget", () => {
+  it("keeps uploaded scenario files with their quota, without the failure budget of formats 1 to 3", () => {
     const scenario = { name: "my_head_on", ref: { sha256: SHA, size_bytes: 120, kind: "functional_scenario", media_type: "text/plain; charset=utf-8", pointer: null }, quota: 3, failure_budget: "unlimited" };
     const stored = { ...STORED_FULL_CHAIN, steps: ["scene_generation"], scope: [], input: { functional_scenarios: [scenario], items: [] } };
     const draft = draftFromStoredConfig(stored, catalog, { clusterDomain: CLUSTER_DOMAIN });
-    expect(draft.input.scenarios).toEqual([expect.objectContaining({ name: "my_head_on", fileName: "my_head_on", quota: 3, failureBudget: "unlimited", uploadedAt: null })]);
+    expect(draft.input.scenarios).toEqual([expect.objectContaining({ name: "my_head_on", fileName: "my_head_on", quota: 3, uploadedAt: null })]);
+    expect(Object.keys(draft.input.scenarios[0])).not.toContain("failureBudget");
     expect(checkDraft(draft, catalog, Date.UTC(2100, 0, 1))).toEqual([]);
     const config = plain(buildCampaignConfig(draft, catalog));
     expect(config.input).toEqual({
-      functional_scenarios: [{ name: "my_head_on", ref: { sha256: SHA, size_bytes: 120, kind: "functional_scenario", media_type: "text/plain; charset=utf-8" }, quota: 3, failure_budget: "unlimited" }],
+      functional_scenarios: [{ name: "my_head_on", ref: { sha256: SHA, size_bytes: 120, kind: "functional_scenario", media_type: "text/plain; charset=utf-8" }, quota: 3 }],
     });
     expect(config.scope).toBeUndefined();
   });

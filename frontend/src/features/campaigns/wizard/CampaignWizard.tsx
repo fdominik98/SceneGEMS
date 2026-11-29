@@ -24,6 +24,7 @@ import { ExplorationStep } from "./ExplorationStep";
 import { ScenesStep } from "./ScenesStep";
 import { StepsStep } from "./StepsStep";
 import { inputKindOf, visibleWizardSteps } from "./stepPlan";
+import { taskTries } from "./stepTries";
 import type { CatalogState, ClusterResources, StepProps } from "./stepTypes";
 import { TrajectoriesStep } from "./TrajectoriesStep";
 import { useValidation, validationFromError } from "./useValidation";
@@ -277,6 +278,7 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
       body = (
         <ReviewStep
           yaml={yaml}
+          tasks={taskTries(draft)}
           validation={validation}
           current={validation.yaml === yaml}
           baseSeed={draft.policy.seed}

@@ -135,8 +135,8 @@ export const validatedClassSchema = z.object({
   vessel_count: z.number().int(),
   obstacle_count: z.number().int(),
   quota: z.number().int(),
-  /** Null when the failure budget is unlimited. */
-  failure_budget: z.number().int().nullable(),
+  /** A FEC's failure budget of a config before format 4 (null: unlimited); a control node whose steps have their own budgets sends none. */
+  failure_budget: z.number().int().nullish(),
 });
 
 export const validationResultSchema = z.object({
@@ -273,6 +273,7 @@ export const functionalScenarioInputSchema = z.object({
   name: z.string(),
   ref: configArtifactRefSchema,
   quota: z.number().int().positive().optional(),
+  /** Formats 1 to 3 only. */
   failure_budget: z.union([z.number().int().nonnegative(), z.literal("unlimited")]).optional(),
 });
 
@@ -290,20 +291,35 @@ export const campaignInputSchema = z.object({
 export type CampaignInput = z.infer<typeof campaignInputSchema>;
 
 /**
- * The parts of a format 2 or 3 config that Phase 6 adds (format 3 names a scope entry's FECs `fecs`,
- * format 2 `classes`). The rest (`domain`, `execution`, `resources`, `policy`, `scene_generation`
- * fields other than `monitor`, ...) are as in format 1 and stay loose here; the wizard's
+ * The tries and time limits a step's section states from format 4 on: a task that fails or times out
+ * starts over in the same case, up to `failure_budget` new tries (0 to 20, 2 when left out), each with
+ * the same timeout.
+ */
+export interface StepLimitsFields {
+  timeout_s?: number;
+  failure_budget?: number;
+  /** The time limit of each try of the step's post hoc monitor. */
+  monitor_timeout_s?: number;
+}
+
+/**
+ * The parts of a format 2, 3 or 4 config that formats after the first add (formats 3 and 4 name a scope
+ * entry's FECs `fecs`, format 2 `classes`). Format 4 gives each step its limits (`StepLimitsFields`;
+ * `execution` also `calibration_timeout_s`, and no `timeout_s` means each stack's own), and takes no
+ * `failure_budget` of a scope entry or functional scenario and no `domain.scene_generation_timeout_s`.
+ * The rest (`domain`, `resources`, `policy`, ...) are as in format 1 and stay loose here; the wizard's
  * `configBuilder.ts` owns their shape.
  */
 export interface CampaignConfigFormat2 {
-  format: 2 | 3;
+  format: 2 | 3 | 4;
   name: string;
   /** Consecutive, in chain order. */
   steps: CampaignStep[];
   /** Catalog FECs; only when `steps` start with scene generation. */
   scope?: unknown[];
   input?: CampaignInput;
-  scene_generation?: { monitor?: StepMonitor; [key: string]: unknown };
-  trajectories?: { monitor?: StepMonitor; [key: string]: unknown };
+  scene_generation?: StepLimitsFields & { monitor?: StepMonitor; [key: string]: unknown };
+  trajectories?: StepLimitsFields & { monitor?: StepMonitor; [key: string]: unknown };
+  execution?: StepLimitsFields & { calibration_timeout_s?: number; [key: string]: unknown };
   [section: string]: unknown;
 }

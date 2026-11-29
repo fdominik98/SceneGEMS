@@ -7,7 +7,7 @@ import type { ScopeEntryDraft } from "./wizardState";
 const catalog = sampleCatalogClasses.map((entry) => catalogClassSchema.parse(entry));
 
 function entry(overrides: Partial<ScopeEntryDraft>): ScopeEntryDraft {
-  return { id: "e", classes: [], patterns: [], quota: 1, failureBudget: 0, ...overrides };
+  return { id: "e", classes: [], patterns: [], quota: 1, ...overrides };
 }
 
 describe("globToRegExp", () => {

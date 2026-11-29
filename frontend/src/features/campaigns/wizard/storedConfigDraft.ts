@@ -3,7 +3,7 @@ import { normalizeNewlines, type DomainTexts } from "../../../domain/cluster/pre
 import type { BuilderCatalog, ConfigObject } from "./configBuilder";
 import { draftFromConfig } from "./presetDraft";
 import { runsStep } from "./stepPlan";
-import { newEntryId, UNLIMITED_FAILURE_BUDGET, type FailureBudgetDraft, type InputDraft, type InputItemDraft, type ScenarioFileDraft, type WizardDraft } from "./wizardState";
+import { newEntryId, type InputDraft, type InputItemDraft, type ScenarioFileDraft, type WizardDraft } from "./wizardState";
 
 /**
  * The config of a campaign in Campaign History as a draft of the wizard, to run it again or adjust
@@ -55,10 +55,6 @@ function writtenConfig(config: ConfigObject): ConfigObject {
   return result;
 }
 
-function failureBudgetOf(value: unknown): FailureBudgetDraft {
-  return value === UNLIMITED_FAILURE_BUDGET ? UNLIMITED_FAILURE_BUDGET : typeof value === "number" ? value : 0;
-}
-
 function scenarioOf(item: unknown): ScenarioFileDraft | null {
   const scenario = record(item);
   const ref = configArtifactRefSchema.safeParse(scenario.ref);
@@ -72,7 +68,6 @@ function scenarioOf(item: unknown): ScenarioFileDraft | null {
     name: scenario.name,
     ref: ref.data,
     quota: typeof scenario.quota === "number" ? scenario.quota : 1,
-    failureBudget: failureBudgetOf(scenario.failure_budget),
     uploadedAt: null,
   };
 }

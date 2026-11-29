@@ -5,19 +5,18 @@ import type { OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { ArtifactRef, CampaignRow } from "../../../domain/cluster/schemas";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural } from "../campaignFormat";
-import { FailureBudgetField, FieldIssues, NumberField, Tip } from "./fields";
+import { FieldIssues, NumberField, Tip } from "./fields";
 import { HistoryInputSelector } from "./HistoryInputSelector";
 import { sameScenario, scenarioFromUpload, scenariosFromOutputs, uploadNote } from "./inputItems";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { historyKindsFor, historyNounFor, sourceStepsFor } from "./stepPlan";
 import type { StepProps } from "./stepTypes";
 import { UploadControl } from "./UploadControl";
-import type { FailureBudgetDraft, ScenarioFileDraft } from "./wizardState";
+import type { ScenarioFileDraft } from "./wizardState";
 
-const SCENARIO_FIELDS = ["name", "quota", "failure_budget", "ref"] as const;
+const SCENARIO_FIELDS = ["name", "quota", "ref"] as const;
 
-const QUOTA_TIP = "How many complete cases the scenario needs. Each case generates its own scene, with its own seed, and runs the later steps.";
-const BUDGET_TIP = "How many dropped or failed cases the scenario may use up. A new case replaces each one until the budget is gone; then the scenario is abandoned. Unlimited never abandons it.";
+const QUOTA_TIP = "How many complete cases the scenario needs. Each case generates its own scene, with its own seed, and runs the later steps. A case whose last try of a step fails is not replaced.";
 const KEPT_TIP = "How long the control node keeps the scenario's text. An upload is deleted after 24 hours unless a campaign uses it; a FEC of Campaign History stays with its entry.";
 
 function describeSource(scenario: ScenarioFileDraft): string {
@@ -69,16 +68,6 @@ function ScenarioRow({
         />
         <FieldIssues reasons={byField.get("quota")} />
       </td>
-      <td>
-        <FailureBudgetField
-          id={`scenario-budget-${scenario.id}`}
-          ariaLabel={`Failure budget of functional scenario ${number}`}
-          value={scenario.failureBudget}
-          invalid={byField.has("failure_budget")}
-          onChange={(value) => onChange((item) => void (item.failureBudget = value))}
-        />
-        <FieldIssues reasons={byField.get("failure_budget")} />
-      </td>
       <td>{uploadNote(scenario.uploadedAt, now)}</td>
       <td>
         <button type="button" className="wiz-remove" aria-label={`Remove functional scenario ${number}`} onClick={onRemove}>
@@ -89,22 +78,17 @@ function ScenarioRow({
   );
 }
 
-/** One quota and failure budget for every scenario at once, for the many FECs an exploration gives. */
-function SetForAll({ onApply }: { onApply: (quota: number | null, failureBudget: FailureBudgetDraft) => void }) {
+/** One quota for every scenario at once, for the many FECs an exploration gives. */
+function SetForAll({ onApply }: { onApply: (quota: number | null) => void }) {
   const [quota, setQuota] = useState<number | null>(1);
-  const [budget, setBudget] = useState<FailureBudgetDraft>(0);
   return (
-    <Disclosure id="wizard:input:scenarios:all" variant="link" headingLevel={null} title="Set the quota and failure budget of every scenario" openTitle="Hide setting every scenario">
+    <Disclosure id="wizard:input:scenarios:all" variant="link" headingLevel={null} title="Set the quota of every scenario" openTitle="Hide setting every scenario">
       <div className="wiz-class-bar">
         <span className="wiz-check">
           <Tip tip={QUOTA_TIP}>Quota</Tip>
           <NumberField integer min={1} value={quota} ariaLabel="Quota of every scenario" onChange={setQuota} />
         </span>
-        <span className="wiz-check">
-          <Tip tip={BUDGET_TIP}>Failure budget</Tip>
-          <FailureBudgetField id="wiz-scenarios-budget" ariaLabel="Failure budget of every scenario" value={budget} onChange={setBudget} />
-        </span>
-        <button type="button" disabled={quota === null || quota < 1} onClick={() => onApply(quota, budget)}>
+        <button type="button" disabled={quota === null || quota < 1} onClick={() => onApply(quota)}>
           Apply to every scenario
         </button>
       </div>
@@ -114,7 +98,7 @@ function SetForAll({ onApply }: { onApply: (quota: number | null, failureBudget:
 
 /**
  * Functional scenarios for scene generation, from files or from the FECs a design space exploration of Campaign
- * History found: each is a class of its own (`scenario/<name>`) with a quota and failure budget. Uploads go to the
+ * History found: each is a class of its own (`scenario/<name>`) with a quota. Uploads go to the
  * control node as soon as they are picked; the history selector opens in a dialog of its own.
  */
 export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps & { client: OperatorClient | null; now: number }) {
@@ -182,9 +166,6 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
                     <Tip tip={QUOTA_TIP}>Quota</Tip>
                   </th>
                   <th>
-                    <Tip tip={BUDGET_TIP}>Failure budget</Tip>
-                  </th>
-                  <th>
                     <Tip tip={KEPT_TIP}>Kept</Tip>
                   </th>
                   <th />
@@ -208,11 +189,10 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
           {scenarios.length > 1 && (
             <>
               <SetForAll
-                onApply={(quota, failureBudget) =>
+                onApply={(quota) =>
                   update((next) => {
                     for (const scenario of next.input.scenarios) {
                       scenario.quota = quota;
-                      scenario.failureBudget = failureBudget;
                     }
                   })
                 }

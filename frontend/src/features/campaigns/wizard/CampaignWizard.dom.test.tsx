@@ -114,7 +114,7 @@ describe("the wizard's pages follow the chosen steps", () => {
     const draft = emptyDraft();
     draft.name = "scenes only";
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2, failureBudget: 0 }];
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
     useWizardStore.setState({ step: "steps", draft });
     mocks.validateCampaignConfig.mockResolvedValue(VALID);
     const { user } = renderWizard();
@@ -190,20 +190,29 @@ describe("explanations", () => {
 });
 
 describe("creating the campaign", () => {
-  it("sends the format 3 config with kind campaign and origin wizard", async () => {
+  it("sends the format 4 config with kind campaign and origin wizard", async () => {
     mocks.validateCampaignConfig.mockResolvedValue(VALID);
     mocks.createCampaign.mockResolvedValue({ campaign_id: "new-1" });
     const draft = emptyDraft();
     draft.name = "scenes only";
     draft.steps = ["scene_generation"];
     draft.sceneMonitor = "post_hoc";
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2, failureBudget: 0 }];
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
     useWizardStore.setState({ step: "review", draft });
     const { onCreated, user } = renderWizard();
 
     await waitFor(() => expect(mocks.validateCampaignConfig).toHaveBeenCalled());
     const sent = mocks.validateCampaignConfig.mock.calls[0][1] as string;
-    expect(parse(sent)).toMatchObject({ format: 3, name: "scenes only", steps: ["scene_generation"], scene_generation: { monitor: "post_hoc" } });
+    expect(parse(sent)).toMatchObject({
+      format: 4,
+      name: "scenes only",
+      steps: ["scene_generation"],
+      scene_generation: { monitor: "post_hoc", timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 },
+    });
+    const tries = screen.getByRole("region", { name: "Tries and timeouts" });
+    expect(within(tries).getByRole("row", { name: "Scene generation up to 3 60 s" })).toBeVisible();
+    expect(within(tries).getByRole("row", { name: "Scene monitor up to 3 600 s" })).toBeVisible();
+    expect(within(tries).queryByRole("row", { name: /Trajectory|Simulation|Calibration/ })).not.toBeInTheDocument();
     expect(parse(sent)).not.toHaveProperty("execution");
     expect(parse(sent)).not.toHaveProperty("trajectories");
 
@@ -224,7 +233,7 @@ describe("creating the campaign", () => {
     const draft = emptyDraft();
     draft.name = "slow control node";
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2, failureBudget: 0 }];
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
     useWizardStore.setState({ step: "review", draft });
     const { onCreated, user } = renderWizard();
     const create = await screen.findByRole("button", { name: "Create paused" });

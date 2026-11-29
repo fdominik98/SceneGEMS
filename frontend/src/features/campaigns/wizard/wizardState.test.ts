@@ -16,8 +16,12 @@ describe("wizard store", () => {
       sceneMonitor: "empty",
       trajectoryMonitor: "empty",
       input: { scenarios: [], items: [] },
-      scope: [{ quota: 1, failureBudget: 0 }],
+      scope: [{ quota: 1 }],
       runs: [{ monitor: "post_hoc" }],
+      scenes: { timeoutS: 60, failureBudget: 2, monitorTimeoutS: 600 },
+      trajectories: { timeoutS: 1800, failureBudget: 2, monitorTimeoutS: 600 },
+      execution: { timeoutS: null, failureBudget: 2, monitorTimeoutS: 600, calibrationTimeoutS: 600 },
+      exploration: { timeoutS: 600, failureBudget: 2 },
     });
   });
 
@@ -122,11 +126,47 @@ describe("wizard store", () => {
     });
   });
 
-  it("keeps a version 2 draft as it was stored", () => {
+  it("gives a version 2 draft each step's limits and drops the failure budget of every FEC", () => {
+    const storage = new MemoryStorage();
+    const draft = {
+      name: "budgets per FEC",
+      steps: ["design_space_exploration", "scene_generation", "trajectory_generation"],
+      scope: [{ id: "s", classes: ["a/b"], patterns: [], quota: 3, failureBudget: "unlimited" }],
+      input: { scenarios: [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "ab", kind: "functional_scenario" }, quota: 2, failureBudget: 4, uploadedAt: null }], items: [] },
+      exploration: { specification: "class A.", specificationLabel: null, scope: "A = 1", maxFecs: 20, timeoutS: 90, quota: 2, failureBudget: 7 },
+      domain: { custom: false, colregsConstants: "", vesselTypes: "", obstacleTypes: "", sceneGenerationTimeoutS: 240, enforceLowTcpa: true },
+      trajectories: { generator: "monitor_driven_rrt", parameters: { timeout: 60, maxIterations: 500 }, timeoutS: 900 },
+    };
+    storage.setItem(WIZARD_STORAGE_KEY, JSON.stringify({ state: { step: "scenes", draft, visited: ["steps"] }, version: 2 }));
+    const { store } = storeWith(storage);
+    const migrated = store.getState().draft;
+    expect(store.getState().step).toBe("scenes");
+    expect(migrated.scenes).toEqual({ timeoutS: 240, failureBudget: 2, monitorTimeoutS: 600 });
+    expect(migrated.domain).toEqual({ custom: false, colregsConstants: "", vesselTypes: "", obstacleTypes: "", enforceLowTcpa: true });
+    expect(migrated.trajectories).toEqual({ generator: "monitor_driven_rrt", parameters: { maxIterations: 500 }, timeoutS: 900, failureBudget: 2, monitorTimeoutS: 600 });
+    expect(migrated.execution).toEqual({ timeoutS: null, failureBudget: 2, monitorTimeoutS: 600, calibrationTimeoutS: 600 });
+    // The exploration's budget was every explored FEC's: its own starts from the default
+    expect(migrated.exploration).toMatchObject({ maxFecs: 20, timeoutS: 90, quota: 2, failureBudget: 2 });
+    expect(migrated.scope).toEqual([{ id: "s", classes: ["a/b"], patterns: [], quota: 3 }]);
+    expect(migrated.input.scenarios[0]).toEqual({ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "ab", kind: "functional_scenario" }, quota: 2, uploadedAt: null });
+    // Stored again in the current version, which a later start reads as it is
+    store.getState().update((next) => void (next.exploration.failureBudget = 5));
+    expect(JSON.parse(storage.getItem(WIZARD_STORAGE_KEY) as string).version).toBe(3);
+    expect(storeWith(storage).store.getState().draft.exploration.failureBudget).toBe(5);
+  });
+
+  it("keeps an emptied scene timeout of a version 2 draft empty, for the check to ask for it", () => {
+    expect(normalizeDraft({ domain: { sceneGenerationTimeoutS: null } }).scenes.timeoutS).toBeNull();
+    expect(normalizeDraft({ domain: {} }).scenes.timeoutS).toBe(60);
+  });
+
+  it("keeps a draft of the current version as it was stored", () => {
     const first = storeWith();
     first.store.getState().update((draft) => {
       draft.steps = ["trajectory_generation", "simulation"];
       draft.trajectoryMonitor = "post_hoc";
+      draft.execution.timeoutS = 900;
+      draft.scenes.failureBudget = 0;
       draft.input.items.push({
         id: "i1",
         name: "case 5 scene",
@@ -140,6 +180,8 @@ describe("wizard store", () => {
     expect(second.store.getState().step).toBe("input");
     expect(second.store.getState().draft.steps).toEqual(["trajectory_generation", "simulation"]);
     expect(second.store.getState().draft.trajectoryMonitor).toBe("post_hoc");
+    expect(second.store.getState().draft.execution.timeoutS).toBe(900);
+    expect(second.store.getState().draft.scenes.failureBudget).toBe(0);
     expect(second.store.getState().draft.input.items[0]).toMatchObject({ name: "case 5 scene", source: { campaign_id: "c1" } });
   });
 });

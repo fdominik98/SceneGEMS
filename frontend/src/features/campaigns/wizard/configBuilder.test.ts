@@ -5,22 +5,24 @@ import { sampleCatalogStacks } from "../../../test/fixtures/campaignCatalog";
 import { buildCampaignConfig, buildCampaignYaml, configToYaml, supportsEnvironment, type BuilderCatalog } from "./configBuilder";
 import { emptyDraft, emptyRun, type WizardDraft } from "./wizardState";
 
-/** `backend/src/tests/scenegems_tool/assurance/campaign/data/exit_campaign.yaml` (the Phase 4 exit campaign) as the wizard writes it: format 3 with the whole chain. */
+/** The Phase 4 exit campaign (`backend/src/tests/scenegems_tool/assurance/campaign/data/exit_campaign.yaml`) as the wizard writes it: format 4 with the whole chain, each step's own limits. */
 const EXIT_CAMPAIGN_YAML = `
-format: 3
+format: 4
 name: phase 4 exit campaign
 description: Two- and three-vessel classes at quota 15 with USV Navigation on the kinematic layer.
 steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_*_scenarios, 3vessel_*_scenarios]
     quota: 15
-    failure_budget: 15
 domain:
-  scene_generation_timeout_s: 60
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 60
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 1800
+  failure_budget: 2
 execution:
   runs:
     - name: usv_navigation
@@ -29,6 +31,8 @@ execution:
         mode: usv_navigation
       repeats: 1
       monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
 resources:
   priority: 0
 policy:
@@ -44,7 +48,7 @@ function exitDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "phase 4 exit campaign";
   draft.description = "Two- and three-vessel classes at quota 15 with USV Navigation on the kinematic layer.";
-  draft.scope = [{ id: "s1", classes: [], patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"], quota: 15, failureBudget: 15 }];
+  draft.scope = [{ id: "s1", classes: [], patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"], quota: 15 }];
   draft.runs = [{ ...emptyRun("kinematic.usv_navigation", "post_hoc"), id: "r1", name: "usv_navigation" }];
   draft.policy.seed = 20261025;
   return draft;
@@ -63,6 +67,7 @@ describe("buildCampaignConfig", () => {
       "steps",
       "scope",
       "domain",
+      "scene_generation",
       "trajectories",
       "execution",
       "resources",
@@ -72,14 +77,14 @@ describe("buildCampaignConfig", () => {
 
   it("leaves the domain texts out while the control node's defaults are used, and writes them when customized", () => {
     const draft = exitDraft();
-    expect(Object.keys(buildCampaignConfig(draft, catalog).domain as object)).toEqual(["scene_generation_timeout_s", "enforce_low_tcpa"]);
+    expect(Object.keys(buildCampaignConfig(draft, catalog).domain as object)).toEqual(["enforce_low_tcpa"]);
     draft.domain.custom = true;
     draft.domain.colregsConstants = "# c\nA: 1\r\nB: 2\n";
     draft.domain.vesselTypes = "Unspecified:\n  length: 10\n";
     draft.domain.obstacleTypes = "Rock:\n  radius: 4\n";
     draft.domain.enforceLowTcpa = true;
     const domain = buildCampaignConfig(draft, catalog).domain as Record<string, unknown>;
-    expect(Object.keys(domain)).toEqual(["colregs_constants", "vessel_types", "obstacle_types", "scene_generation_timeout_s", "enforce_low_tcpa"]);
+    expect(Object.keys(domain)).toEqual(["colregs_constants", "vessel_types", "obstacle_types", "enforce_low_tcpa"]);
     expect(domain.colregs_constants).toBe("# c\nA: 1\nB: 2\n");
     expect(domain.enforce_low_tcpa).toBe(true);
   });
@@ -105,11 +110,56 @@ describe("buildCampaignConfig", () => {
       generator: "monitor_driven_rrt",
       params: { bestRandomNodesK: 5, maxIterations: 4000, includeMonitorResults: false },
       timeout_s: 1800,
+      failure_budget: 2,
     });
     draft.trajectories.generator = "straight";
     draft.trajectories.parameters = { timespan_s: 120 };
     trajectories = buildCampaignConfig(draft, catalog).trajectories as Record<string, unknown>;
-    expect(trajectories).toEqual({ generator: "straight", timespan_s: 120, timeout_s: 1800 });
+    expect(trajectories).toEqual({ generator: "straight", timespan_s: 120, timeout_s: 1800, failure_budget: 2 });
+  });
+
+  it("does not write the search's own timeout: the step's timeout limits each try", () => {
+    const draft = exitDraft();
+    draft.trajectories.parameters = { timeout: 90, maxIterations: 4000 };
+    expect(buildCampaignConfig(draft, catalog).trajectories).toMatchObject({ params: { maxIterations: 4000 }, timeout_s: 1800 });
+    draft.trajectories.parameters = { timeout: 90 };
+    expect(buildCampaignConfig(draft, catalog).trajectories).not.toHaveProperty("params");
+  });
+
+  it("writes each step's timeout and failure budget", () => {
+    const draft = exitDraft();
+    Object.assign(draft.scenes, { timeoutS: 120, failureBudget: 0 });
+    Object.assign(draft.trajectories, { timeoutS: 900, failureBudget: 20 });
+    Object.assign(draft.execution, { timeoutS: 2400, failureBudget: 1 });
+    const config = buildCampaignConfig(draft, catalog);
+    expect(config.scene_generation).toEqual({ timeout_s: 120, failure_budget: 0 });
+    expect(config.trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 900, failure_budget: 20 });
+    expect(config.execution).toMatchObject({ timeout_s: 2400, failure_budget: 1 });
+  });
+
+  it("leaves the run timeout out while it is empty, which is each stack's own default", () => {
+    expect(buildCampaignConfig(exitDraft(), catalog).execution).not.toHaveProperty("timeout_s");
+  });
+
+  it("writes a monitor's time limit only where the step is monitored post hoc, and the calibration's only with repeats", () => {
+    const draft = exitDraft();
+    Object.assign(draft.scenes, { monitorTimeoutS: 100 });
+    Object.assign(draft.trajectories, { monitorTimeoutS: 200 });
+    Object.assign(draft.execution, { monitorTimeoutS: 300, calibrationTimeoutS: 400 });
+    draft.runs[0].monitor = "live";
+    let config = buildCampaignConfig(draft, catalog);
+    for (const section of [config.scene_generation, config.trajectories, config.execution]) {
+      expect(section).not.toHaveProperty("monitor_timeout_s");
+    }
+    expect(config.execution).not.toHaveProperty("calibration_timeout_s");
+
+    draft.sceneMonitor = "post_hoc";
+    draft.trajectoryMonitor = "post_hoc";
+    draft.runs.push({ ...emptyRun("kinematic.replay", "post_hoc"), id: "r2", repeats: 3 });
+    config = buildCampaignConfig(draft, catalog);
+    expect(config.scene_generation).toMatchObject({ monitor: "post_hoc", monitor_timeout_s: 100 });
+    expect(config.trajectories).toMatchObject({ monitor: "post_hoc", monitor_timeout_s: 200 });
+    expect(config.execution).toMatchObject({ monitor_timeout_s: 300, calibration_timeout_s: 400 });
   });
 
   it("builds a run with its seed, repeats, live monitor, early stop and stack parameters", () => {
@@ -204,19 +254,13 @@ describe("buildCampaignConfig", () => {
   it("writes several scope entries, classes and patterns apart", () => {
     const draft = exitDraft();
     draft.scope = [
-      { id: "a", classes: ["3vessel_0obstacle_scenarios/fec5"], patterns: [], quota: 3, failureBudget: 0 },
-      { id: "b", classes: [], patterns: ["4vessel_*_scenarios"], quota: 1, failureBudget: null },
+      { id: "a", classes: ["3vessel_0obstacle_scenarios/fec5"], patterns: [], quota: 3 },
+      { id: "b", classes: [], patterns: ["4vessel_*_scenarios"], quota: 1 },
     ];
     expect(buildCampaignConfig(draft, catalog).scope).toEqual([
-      { fecs: ["3vessel_0obstacle_scenarios/fec5"], quota: 3, failure_budget: 0 },
+      { fecs: ["3vessel_0obstacle_scenarios/fec5"], quota: 3 },
       { patterns: ["4vessel_*_scenarios"], quota: 1 },
     ]);
-  });
-
-  it("writes an unlimited failure budget as unlimited", () => {
-    const draft = exitDraft();
-    draft.scope = [{ id: "a", classes: [], patterns: ["2vessel_*_scenarios"], quota: 2, failureBudget: "unlimited" }];
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ patterns: ["2vessel_*_scenarios"], quota: 2, failure_budget: "unlimited" }]);
   });
 });
 

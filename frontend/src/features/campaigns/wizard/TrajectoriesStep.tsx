@@ -1,17 +1,26 @@
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import { Disclosure } from "../../../components/Disclosure";
-import { Field, FieldIssues, MonitorChoice, ParameterInput, Tip } from "./fields";
-import { sentence } from "./fieldTips";
+import { FailureBudgetField, FieldIssues, MonitorChoice, ParameterInput, TimeoutField, Tip } from "./fields";
+import { FAILURE_BUDGET_TIPS, monitorTimeoutTip, sentence, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField } from "./reasons";
 import type { CatalogState, StepProps } from "./stepTypes";
+import { HIDDEN_SEARCH_PARAMETER } from "./wizardState";
 
-/** Trajectory generation: the generator and its parameters, built from the generators the control node offers, and the monitor after the step. */
+const MONITORED_OUTPUT = "trajectories as planned";
+
+/**
+ * Trajectory generation: the generator and its parameters, built from the generators the control node offers, the
+ * monitor after the step and the timeout and failure budget of its tasks. The search's own timeout is not offered:
+ * the step's timeout limits each try.
+ */
 export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps & { catalog: CatalogState }) {
   const generators = catalog.stacks?.trajectory_generators ?? [];
   const generator = generators.find((entry) => entry.id === draft.trajectories.generator);
+  const parameters = generator?.parameters.filter((parameter) => parameter.key !== HIDDEN_SEARCH_PARAMETER) ?? [];
+  const monitored = draft.trajectoryMonitor === "post_hoc";
   const own = reasonsOfEntry(reasons, null);
-  const paramKeys = generator?.parameters.map((parameter) => parameter.key) ?? [];
-  const { byField, rest } = splitByField(own, ["generator", "timeout_s", "monitor", "params", ...paramKeys]);
+  const paramKeys = parameters.map((parameter) => parameter.key);
+  const { byField, rest } = splitByField(own, ["generator", "timeout_s", "monitor", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), "params", ...paramKeys]);
 
   const issuesOfParameter = (key: string) => [...(byField.get(key) ?? []), ...(byField.get("params")?.filter((reason) => reason.field === `params.${key}`) ?? [])];
 
@@ -33,7 +42,7 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
     <div className="wiz-step">
       <fieldset className="wiz-choice">
         <legend>
-          <Tip tip="How the trajectories of each scene are planned. A case whose trajectories are not valid, or not complete while a simulation follows, is dropped.">Trajectory generator</Tip>
+          <Tip tip="How the trajectories of each scene are planned. A try whose trajectories are not valid, or not complete, fails and starts over within the failure budget.">Trajectory generator</Tip>
         </legend>
         {generators.map((entry) => (
           <label key={entry.id} className={`wiz-option${draft.trajectories.generator === entry.id ? " wiz-option--on" : ""}`} title={sentence(entry.description)}>
@@ -65,7 +74,7 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
           id="wizard:trajectories:parameters"
           title={`${generator.label} parameters`}
           hint={`${Object.keys(draft.trajectories.parameters).length} changed from the defaults`}
-          forceOpen={generator.parameters.some((parameter) => (issuesOfParameter(parameter.key)?.length ?? 0) > 0)}
+          forceOpen={parameters.some((parameter) => (issuesOfParameter(parameter.key)?.length ?? 0) > 0)}
           headingLevel={4}
         >
           <p className="meta wiz-explain">
@@ -74,7 +83,7 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
               : "These values go into the trajectories section of the config."}
           </p>
           <div className="wiz-params">
-            {generator.parameters.map((parameter) => (
+            {parameters.map((parameter) => (
               <ParameterInput
                 key={parameter.key}
                 parameter={parameter}
@@ -95,28 +104,43 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
         </Disclosure>
       )}
 
-      {generator?.common_parameters.map((parameter) => (
-        <ParameterInput
-          key={parameter.key}
-          parameter={parameter}
-          value={draft.trajectories.timeoutS}
-          issues={byField.get(parameter.key)}
-          onChange={(value) => update((next) => void (next.trajectories.timeoutS = typeof value === "number" ? value : null))}
-        />
-      ))}
-      {!generator && (
-        <Field label="timeout_s" hint="How long a trajectory generation job may take." tip="How long one trajectory generation job may take before the control node ends it.">
-          <span className="meta">Choose a generator first.</span>
-        </Field>
-      )}
       <MonitorChoice
         name="wiz-trajectory-monitor"
         legend="Monitor after trajectory generation"
-        output="trajectories as planned"
+        output={MONITORED_OUTPUT}
         value={draft.trajectoryMonitor}
         onChange={(value) => update((next) => void (next.trajectoryMonitor = value))}
       />
       <FieldIssues reasons={byField.get("monitor")} />
+      <div className="wiz-row">
+        <TimeoutField
+          id="wiz-trajectory-timeout"
+          value={draft.trajectories.timeoutS}
+          hint="The time limit of each try for one scene."
+          tip={TIMEOUT_TIPS.trajectories}
+          issues={byField.get("timeout_s")}
+          onChange={(value) => update((next) => void (next.trajectories.timeoutS = value))}
+        />
+        <FailureBudgetField
+          id="wiz-trajectory-budget"
+          value={draft.trajectories.failureBudget}
+          hint="New tries of a failed or timed-out task, in the same case."
+          tip={FAILURE_BUDGET_TIPS.trajectories}
+          issues={byField.get("failure_budget")}
+          onChange={(value) => update((next) => void (next.trajectories.failureBudget = value))}
+        />
+        {monitored && (
+          <TimeoutField
+            id="wiz-trajectory-monitor-timeout"
+            label="Monitor timeout"
+            value={draft.trajectories.monitorTimeoutS}
+            hint="The time limit of each try of the monitor."
+            tip={monitorTimeoutTip(MONITORED_OUTPUT)}
+            issues={byField.get("monitor_timeout_s")}
+            onChange={(value) => update((next) => void (next.trajectories.monitorTimeoutS = value))}
+          />
+        )}
+      </div>
       <FieldIssues reasons={rest} showField />
     </div>
   );

@@ -2,7 +2,17 @@ import { Document, isSeq, visit, type YAMLSeq } from "yaml";
 import type { CatalogGenerator, CatalogParameter, CatalogStack, ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { fullUsageQueueDepth, KINEMATIC_JOB, simulationJobType } from "../resourcePlan";
 import { activeStages, firstStep, normalizeSteps, runsStep } from "./stepPlan";
-import { QUEUE_DEPTH_DEFAULTS, type InputItemDraft, type ParamValues, type RunDraft, type ScenarioFileDraft, type ScopeEntryDraft, type WizardDraft } from "./wizardState";
+import { calibrates, monitorsRuns, monitorsScenes, monitorsTrajectories } from "./stepTries";
+import {
+  QUEUE_DEPTH_DEFAULTS,
+  withoutHiddenParameters,
+  type InputItemDraft,
+  type ParamValues,
+  type RunDraft,
+  type ScenarioFileDraft,
+  type ScopeEntryDraft,
+  type WizardDraft,
+} from "./wizardState";
 
 /**
  * The wizard's draft as a campaign config (`campaign_config.CampaignConfig`): an object in the
@@ -21,7 +31,7 @@ export interface BuilderCatalog {
   slots?: Readonly<Record<string, number>>;
 }
 
-export const CONFIG_FORMAT = 3;
+export const CONFIG_FORMAT = 4;
 
 /** The media type the control node assumes for a reference that states none. */
 const DEFAULT_MEDIA_TYPE = "application/json";
@@ -94,7 +104,6 @@ function buildScope(draft: WizardDraft): ConfigObject[] {
       item.patterns = [...entry.patterns];
     }
     put(item, "quota", entry.quota);
-    put(item, "failure_budget", entry.failureBudget);
     return item;
   });
 }
@@ -113,7 +122,6 @@ function buildRef(ref: ConfigArtifactRef): ConfigObject {
 function buildScenario(scenario: ScenarioFileDraft): ConfigObject {
   const result: ConfigObject = { name: scenario.name.trim(), ref: buildRef(scenario.ref) };
   put(result, "quota", scenario.quota);
-  put(result, "failure_budget", scenario.failureBudget);
   return result;
 }
 
@@ -123,7 +131,8 @@ function buildItem(item: InputItemDraft): ConfigObject {
 
 /**
  * The design space exploration section: the specification inline, the scope, the search's limits
- * (`max_fecs` null for every FEC) and what each explored FEC needs when later steps run.
+ * (`max_fecs` null for every FEC, the timeout of each try), what each explored FEC needs when later
+ * steps run and the exploration's own failure budget.
  */
 function buildExploration(draft: WizardDraft): ConfigObject {
   const exploration = draft.exploration;
@@ -167,17 +176,32 @@ function buildDomain(draft: WizardDraft): ConfigObject {
     domain.obstacle_types = normalizeNewlines(draft.domain.obstacleTypes);
   }
   if (runsStep(draft.steps, "scene_generation")) {
-    put(domain, "scene_generation_timeout_s", draft.domain.sceneGenerationTimeoutS);
     domain.enforce_low_tcpa = draft.domain.enforceLowTcpa;
   }
   return domain;
+}
+
+/** The scene generation section: the step's limits, and the monitor with its time limit while the scenes are monitored. */
+function buildScenes(draft: WizardDraft): ConfigObject {
+  const scenes: ConfigObject = {};
+  const monitored = monitorsScenes(draft);
+  if (monitored) {
+    scenes.monitor = "post_hoc";
+  }
+  put(scenes, "timeout_s", draft.scenes.timeoutS);
+  put(scenes, "failure_budget", draft.scenes.failureBudget);
+  if (monitored) {
+    put(scenes, "monitor_timeout_s", draft.scenes.monitorTimeoutS);
+  }
+  return scenes;
 }
 
 function buildTrajectories(draft: WizardDraft, catalog: BuilderCatalog): ConfigObject {
   const trajectories: ConfigObject = { generator: draft.trajectories.generator };
   const generator = findGenerator(catalog, draft.trajectories.generator);
   const parameters = generator?.parameters ?? [];
-  const given = givenValues(draft.trajectories.parameters, parameters);
+  // The search's own timeout is not written: the step's timeout is the time limit of each try
+  const given = givenValues(withoutHiddenParameters(draft.trajectories.parameters), parameters);
   if (generator?.params_field) {
     if (Object.keys(given).length > 0) {
       trajectories[generator.params_field] = given;
@@ -186,10 +210,29 @@ function buildTrajectories(draft: WizardDraft, catalog: BuilderCatalog): ConfigO
     Object.assign(trajectories, given);
   }
   put(trajectories, "timeout_s", draft.trajectories.timeoutS);
-  if (draft.trajectoryMonitor === "post_hoc") {
+  const monitored = monitorsTrajectories(draft);
+  if (monitored) {
     trajectories.monitor = "post_hoc";
   }
+  put(trajectories, "failure_budget", draft.trajectories.failureBudget);
+  if (monitored) {
+    put(trajectories, "monitor_timeout_s", draft.trajectories.monitorTimeoutS);
+  }
   return trajectories;
+}
+
+/** The execution section: the runs, then the simulation step's limits; an empty run timeout leaves each stack its own default. */
+function buildExecution(draft: WizardDraft, catalog: BuilderCatalog): ConfigObject {
+  const execution: ConfigObject = { runs: draft.runs.map((run) => buildRun(run, catalog)) };
+  put(execution, "timeout_s", draft.execution.timeoutS);
+  put(execution, "failure_budget", draft.execution.failureBudget);
+  if (monitorsRuns(draft)) {
+    put(execution, "monitor_timeout_s", draft.execution.monitorTimeoutS);
+  }
+  if (calibrates(draft)) {
+    put(execution, "calibration_timeout_s", draft.execution.calibrationTimeoutS);
+  }
+  return execution;
 }
 
 /** A run's stack section: the fields that pick the catalog option (its stack_section), then the given parameters and groups. */
@@ -243,13 +286,12 @@ export function effectiveQueueDepth(draft: WizardDraft, catalog: BuilderCatalog)
 
 /** The queue stages the campaign's cases pass through (the others get no cap in the config). */
 export function stagesOf(draft: WizardDraft): string[] {
-  const simulates = runsStep(draft.steps, "simulation");
   const stages = activeStages(draft.steps, {
-    scene: draft.sceneMonitor === "post_hoc",
-    trajectories: draft.trajectoryMonitor === "post_hoc",
-    simulation: simulates && draft.runs.some((run) => run.monitor === "post_hoc"),
+    scene: monitorsScenes(draft),
+    trajectories: monitorsTrajectories(draft),
+    simulation: monitorsRuns(draft),
   });
-  if (simulates && draft.runs.some((run) => (run.repeats ?? 1) > 1)) {
+  if (calibrates(draft)) {
     stages.push("calibrate");
   }
   return stages;
@@ -294,10 +336,11 @@ function buildPolicy(draft: WizardDraft): ConfigObject {
 }
 
 /**
- * The config the draft describes (format 3: a scope entry lists its FECs under `fecs`). Sections of steps the campaign does not run are left out,
- * and the scope only goes in when the campaign starts with scene generation (one that starts with the design space exploration has
- * neither scope nor input). A run with an unknown
- * stack gets the layer only; `checkDraft` reports it.
+ * The config the draft describes (format 4: each step has its own timeout and failure budget, a scope entry lists its FECs under
+ * `fecs` and takes a quota only). Sections of steps the campaign does not run are left out, the monitor's time limit goes in only
+ * where the step is monitored post hoc and the calibration's only when a run has repeats. The scope only goes in when the campaign
+ * starts with scene generation (one that starts with the design space exploration has neither scope nor input). A run with an
+ * unknown stack gets the layer only; `checkDraft` reports it.
  */
 export function buildCampaignConfig(draft: WizardDraft, catalog: BuilderCatalog): ConfigObject {
   const steps = normalizeSteps(draft.steps);
@@ -322,14 +365,14 @@ export function buildCampaignConfig(draft: WizardDraft, catalog: BuilderCatalog)
   if (Object.keys(domain).length > 0) {
     config.domain = domain;
   }
-  if (runsStep(steps, "scene_generation") && draft.sceneMonitor === "post_hoc") {
-    config.scene_generation = { monitor: "post_hoc" };
+  if (runsStep(steps, "scene_generation")) {
+    config.scene_generation = buildScenes(plan);
   }
   if (runsStep(steps, "trajectory_generation")) {
     config.trajectories = buildTrajectories(plan, catalog);
   }
   if (runsStep(steps, "simulation")) {
-    config.execution = { runs: draft.runs.map((run) => buildRun(run, catalog)) };
+    config.execution = buildExecution(plan, catalog);
   }
   config.resources = buildResources(plan, catalog);
   config.policy = buildPolicy(plan);

@@ -113,7 +113,7 @@ describe("the chain of the map", () => {
 describe("what the cards say", () => {
   it("counts the catalog's FECs and the cases of the quotas, or what was named while the catalog is not loaded", () => {
     const draft = draftOf((next) => {
-      next.scope = [{ id: "s", classes: ["4vessel_0obstacle_scenarios/fec1"], patterns: ["2vessel_0obstacle_*"], quota: 2, failureBudget: 0 }];
+      next.scope = [{ id: "s", classes: ["4vessel_0obstacle_scenarios/fec1"], patterns: ["2vessel_0obstacle_*"], quota: 2 }];
     });
     const input = (map: ReturnType<typeof buildCampaignMap>) => map.cards.find((card) => card.id === "input");
     expect(texts(input(buildCampaignMap(draft, context()))?.facts ?? [])).toEqual(["4 FECs of the catalog", "8 cases to complete"]);
@@ -128,7 +128,7 @@ describe("what the cards say", () => {
     expect(empty.facts).toEqual([{ text: "Nothing chosen yet", tone: "warn" }]);
 
     const withFile = draftOf((draft) => {
-      draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 3, failureBudget: 0, uploadedAt: 0 }];
+      draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 3, uploadedAt: 0 }];
     });
     expect(texts(inputCard(buildCampaignMap(withFile, context())).facts)).toEqual(["1 functional scenario", "3 cases to complete"]);
 
@@ -150,7 +150,7 @@ describe("what the cards say", () => {
       context()
     );
     const card = (of: ReturnType<typeof buildCampaignMap>, id: string) => of.cards.find((entry) => entry.id === id) as (typeof of.cards)[number];
-    expect(texts(card(map, "scene_generation").facts)).toEqual(["Post hoc monitor", "At most 60 s per scene", "Low TCPA enforced"]);
+    expect(texts(card(map, "scene_generation").facts)).toEqual(["Post hoc monitor", "At most 60 s per try", "Low TCPA enforced"]);
     expect(texts(card(map, "trajectory_generation").facts)).toEqual(["Monitor-guided planner", "1 parameter changed", "No monitor"]);
 
     const unknown = buildCampaignMap(draftOf((draft) => void (draft.trajectories.generator = "unheard_of")), context());
@@ -177,7 +177,7 @@ describe("what the cards say", () => {
 
   it("states the control node's check and the work planned on the review card", () => {
     const draft = draftOf((next) => {
-      next.scope = [{ id: "s", classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 3, failureBudget: 0 }];
+      next.scope = [{ id: "s", classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 3 }];
       next.runs = [
         { ...emptyRun("kinematic.replay"), id: "r1" },
         { ...emptyRun("kinematic.replay"), id: "r2", repeats: 2 },

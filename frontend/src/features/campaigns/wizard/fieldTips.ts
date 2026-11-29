@@ -16,6 +16,36 @@ export function sentence(text: string | null | undefined): string {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
+/** The steps whose tasks have a timeout and a failure budget, as the wizard's pages are named. */
+export type LimitedStep = "exploration" | "scenes" | "trajectories" | "runs";
+
+/** What the timeout of a step does. */
+export const TIMEOUT_TIPS: Record<LimitedStep, string> = {
+  exploration: "How long one try of the exploration may take, in seconds. It then ends with the FECs found so far, which counts as a success; only a try without any FEC fails.",
+  scenes: "How long one try of the scene generator may sample for one scene, in seconds. A scene that does not satisfy its FEC when the time is up is not valid, and the try fails.",
+  trajectories: "How long one try of the trajectory generation may take, in seconds. The search then stops and returns its best plan; a plan cut short is not complete, and the try fails.",
+  runs: "How long one try of each run may take, in seconds. Empty: each stack's own default, 600 s on the kinematic layer and 1800 s on ArduPilot SITL and Gazebo.",
+};
+
+/** What the failure budget of a step does: which tasks start over, how often, and what happens when the last try fails. */
+export const FAILURE_BUDGET_TIPS: Record<LimitedStep, string> = {
+  exploration:
+    "How many new tries an exploration that fails or finds no FEC in time gets, each with the same timeout and a new seed. One that ends because there is nothing to find is not tried again.",
+  scenes:
+    "How many new tries a scene generation that fails, times out or gives no valid scene gets in the same case, each with the same timeout and a new seed. The scene monitor gets as many and keeps its seed. A case whose last try fails goes no further and is not replaced.",
+  trajectories:
+    "How many new tries a trajectory generation that fails, times out or gives no complete plan gets in the same case, each with the same timeout and a new seed. The trajectory monitor gets as many and keeps its seed. A case whose last try fails goes no further and is not replaced; a campaign that ends with this step keeps the incomplete trajectories of the last try.",
+  runs: "How many new tries a run that fails or times out gets in the same case, each with the same timeout and the same seed. The run's monitor and the calibration get as many. A case whose last try fails is not replaced.",
+};
+
+/** The tooltip of the time limit of a step's post hoc monitor. */
+export function monitorTimeoutTip(output: string): string {
+  return `How long one try of the post hoc monitor of the ${output} may take, in seconds. A monitor that fails or times out starts over, within the failure budget of the step.`;
+}
+
+export const CALIBRATION_TIMEOUT_TIP =
+  "How long one try of the calibration may take, in seconds. It measures how far the repeats of a run deviate; one that fails or times out starts over, within the failure budget of the simulation.";
+
 /** The tooltip of the monitor choice after a generation step. */
 export function monitorTip(output: string): string {
   return `Whether the COLREGS monitor judges the ${output} once the step is done. Its monitor result summary (the rules each vessel pair passed or failed) shows in Campaign History and Results; the case goes on either way. It adds monitoring jobs to the campaign.`;

@@ -19,7 +19,7 @@ export interface Reason {
   entry: number | null;
   /** Set for a scenario file or an input item; both share the input step with the scope entries. */
   list?: EntryList;
-  /** The field inside the entry or the section (`quota`, `stack.dt`, `scene_generation_timeout_s`), or null when it names the whole. */
+  /** The field inside the entry or the section (`quota`, `stack.dt`, `timeout_s`), or null when it names the whole. */
   field: string | null;
   /** The config path the reason names, or null when it names none. */
   path: string | null;
@@ -45,7 +45,7 @@ const SECTION_STEPS: Record<string, WizardStepId> = {
 };
 
 /** Fields of the config's domain section that the Scene generation page sets: they only matter while scenes are generated. */
-const SCENE_GENERATION_FIELDS: readonly string[] = ["scene_generation_timeout_s", "enforce_low_tcpa"];
+const SCENE_GENERATION_FIELDS: readonly string[] = ["enforce_low_tcpa"];
 
 function cleanMessage(message: string): string {
   return message.replace(/^Value error, /, "").trim();

@@ -41,7 +41,8 @@ describe("parseReason", () => {
       message: "not valid YAML (mapping values are not allowed here)",
     });
     // The scene generation settings of the domain section are set on the Scene generation page
-    expect(parseReason("domain.scene_generation_timeout_s: Input should be greater than 0")).toMatchObject({ step: "scenes", field: "scene_generation_timeout_s" });
+    expect(parseReason("scene_generation.timeout_s: Input should be greater than 0")).toMatchObject({ step: "scenes", entry: null, field: "timeout_s" });
+    expect(parseReason("execution.failure_budget: Value error, too many")).toMatchObject({ step: "runs", entry: null, field: "failure_budget" });
     expect(parseReason("domain.enforce_low_tcpa: Input should be a valid boolean")).toMatchObject({ step: "scenes", field: "enforce_low_tcpa" });
     expect(parseReason("trajectories: Value error, the straight generator needs timespan_s")).toMatchObject({ step: "trajectories", field: null });
     expect(parseReason("trajectories.params.bestRandomNodesK: Input should be a valid integer")).toMatchObject({ step: "trajectories", field: "params.bestRandomNodesK" });

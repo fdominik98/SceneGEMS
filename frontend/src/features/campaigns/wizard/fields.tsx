@@ -1,8 +1,9 @@
 import { useId, useState, type ReactNode } from "react";
 import type { CatalogParameter, StepMonitor } from "../../../domain/cluster/campaignApi";
+import { plural } from "../campaignFormat";
 import type { Reason } from "./reasons";
 import { constraintText, defaultText, monitorTip, parameterTip } from "./fieldTips";
-import { UNLIMITED_FAILURE_BUDGET, type FailureBudgetDraft } from "./wizardState";
+import { MAX_FAILURE_BUDGET } from "./wizardState";
 
 /**
  * Form pieces of the wizard: labelled fields with their reasons, number inputs, and an input for each catalog parameter type.
@@ -162,36 +163,33 @@ export function NumberField({ id, value, onChange, integer, min, max, placeholde
   );
 }
 
-/**
- * A failure budget: a number of cases, or unlimited. Unticking Unlimited brings back the number it replaced. An
- * unlimited class is never abandoned, so a scenario that never gives a valid scene runs until a stop condition or
- * the operator ends the campaign.
- */
-export function FailureBudgetField({ id, value, invalid, ariaLabel, onChange }: { id: string; value: FailureBudgetDraft; invalid?: boolean; ariaLabel?: string; onChange: (value: FailureBudgetDraft) => void }) {
-  const unlimited = value === UNLIMITED_FAILURE_BUDGET;
-  const [replaced, setReplaced] = useState<number | null>(null);
+export interface StepLimitFieldProps {
+  id: string;
+  value: number | null;
+  onChange: (value: number | null) => void;
+  /** What the field does, for its tooltip. */
+  tip: string;
+  hint?: ReactNode;
+  issues?: readonly Reason[];
+}
+
+/** The time limit of each try of a step's task, in seconds; `placeholder` says what an empty box means. */
+export function TimeoutField({ id, label = "Timeout", value, onChange, tip, hint, issues, integer, placeholder }: StepLimitFieldProps & { label?: string; integer?: boolean; placeholder?: string }) {
   return (
-    <span className="wiz-budget">
-      <span className="wiz-budget-row">
-        <NumberField id={id} integer min={0} value={unlimited ? null : value} placeholder={unlimited ? "unlimited" : undefined} disabled={unlimited} invalid={invalid} ariaLabel={ariaLabel} onChange={onChange} />
-        <label className="wiz-check" title="Never abandon the FEC: dropped and failed cases are replaced until its quota is complete.">
-          <input
-            type="checkbox"
-            checked={unlimited}
-            onChange={(event) => {
-              if (event.target.checked) {
-                setReplaced(typeof value === "number" ? value : null);
-                onChange(UNLIMITED_FAILURE_BUDGET);
-              } else {
-                onChange(replaced ?? 0);
-              }
-            }}
-          />
-          Unlimited
-        </label>
-      </span>
-      {unlimited && <span className="wiz-hint wiz-hint--warn wiz-budget-note">Never abandoned: it runs until its quota is complete, a stop condition of the Policy step ends the campaign, or you stop it.</span>}
-    </span>
+    <Field label={label} htmlFor={id} hint={hint} tip={tip} issues={issues}>
+      <NumberField id={id} integer={integer} min={integer ? 1 : 0} suffix="s" placeholder={placeholder} value={value} invalid={(issues?.length ?? 0) > 0} onChange={onChange} />
+    </Field>
+  );
+}
+
+/** A step's failure budget: the new tries a failed or timed-out task gets in its case, with the tries that makes beside it. */
+export function FailureBudgetField({ id, value, onChange, tip, hint, issues }: StepLimitFieldProps) {
+  const inRange = value !== null && value >= 0 && value <= MAX_FAILURE_BUDGET;
+  const note = inRange ? `up to ${plural(value + 1, "try", "tries")}` : undefined;
+  return (
+    <Field label="Failure budget" htmlFor={id} hint={hint} tip={tip} issues={issues}>
+      <NumberField id={id} integer min={0} max={MAX_FAILURE_BUDGET} suffix={note} ariaDescription={note} value={value} invalid={(issues?.length ?? 0) > 0} onChange={onChange} />
+    </Field>
   );
 }
 
