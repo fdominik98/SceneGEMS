@@ -6,7 +6,8 @@
                             the campaign pinned), or a functional scenario given as content or an
                             explored FEC as its
                             reference (kind functional_scenario, which the worker node resolves); the
-                            domain contents, the timeout, enforce_low_tcpa, the case seed
+                            domain contents, the scene timeout (CampaignConfig.scene_timeout_s),
+                            enforce_low_tcpa, the case seed
     monitoring.post_hoc     (monitor_scene) the scene result's evaluation_data as scene, a
                             reference when the result holds one
     trajectory_generation   the scene result's evaluation_data as scenario_content (a reference
@@ -27,10 +28,15 @@
                             the stack's mode and USV Navigation parameters
                             runner gazebo_custom: the same for the custom controller on Gazebo, with the
                             run's environment (wind and waves) and no speedup or geofence
+                            these three take execution.timeout_s as timeout_s when the config sets
+                            it (format 4); an attended run keeps the timeouts of its stack section
     monitoring.post_hoc     (monitor) the simulation result's trajectories, the COLREGS constants
     calibration.deviation   the trajectories of the run's repeats
 
-Every monitoring payload sets include_frames from policy.keep_frames. An item's reference goes
+Every monitoring payload sets include_frames from policy.keep_frames. From format 4 on every
+monitoring payload carries the monitor timeout of its step (CampaignConfig.monitor_timeout_of)
+and the calibration execution.calibration_timeout_s, both as timeout_s; a config before format 4
+leaves them to the job's default, so its payloads stay as they were. An item's reference goes
 into the payload as it is, except that a trajectory_data item without a pointer gets
 /trajectories, so the simulation takes its trajectories. Results come inline (before the
 artifact store) or with references in their declared fields; both work. Every payload is
@@ -47,6 +53,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     ArdupilotStackConfig,
     AttendedStackConfig,
     CampaignConfig,
+    CampaignStep,
     CustomStackConfig,
     FunctionalScenarioInput,
     InputArtifactKind,
@@ -184,7 +191,7 @@ class PayloadBuilder:
             "colregs_constraints_content": domain.colregs_constants,
             "vessel_types_content": domain.vessel_types,
             "obstacle_types_content": domain.obstacle_types,
-            "timeout_s": domain.scene_generation_timeout_s,
+            "timeout_s": self.config.scene_timeout_s,
             "enforce_low_tcpa": domain.enforce_low_tcpa,
             "seed": case_seed,
         }
@@ -234,6 +241,13 @@ class PayloadBuilder:
             payload["dt"] = stack.dt
         if run.monitor == MonitorImplementation.LIVE:
             payload.update(monitor="live", early_stop=run.early_stop, colregs_constraints_content=self.config.domain.colregs_constants)
+        return self._run_timeout(payload)
+
+    def _run_timeout(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """The run's time limit as timeout_s when the config sets one (format 4); without it the runner's own default."""
+        timeout_s = self.config.run_timeout_s
+        if timeout_s is not None:
+            payload["timeout_s"] = timeout_s
         return payload
 
     def _attended_simulation(self, run: RunConfig, stack: AttendedStackConfig, seed: int, trajectories: Any) -> Dict[str, Any]:
@@ -290,7 +304,7 @@ class PayloadBuilder:
             payload["dt"] = stack.dt
         if run.monitor == MonitorImplementation.LIVE:
             payload.update(monitor="live", colregs_constraints_content=self.config.domain.colregs_constants)
-        return payload
+        return self._run_timeout(payload)
 
     @staticmethod
     def _asv_system_parameters(stack: Any, payload: Dict[str, Any]) -> None:
@@ -301,27 +315,35 @@ class PayloadBuilder:
             payload["moos_ivp"] = stack.moos_ivp.model_dump(mode="json")
 
     def post_hoc_monitoring(self, scenario_id: str, simulation_result: Mapping[str, Any]) -> Dict[str, Any]:
-        return self._monitoring(scenario_id, trajectories=trajectories_of_simulation_result(simulation_result))
+        return self._monitoring(CampaignStep.SIMULATION, scenario_id, trajectories=trajectories_of_simulation_result(simulation_result))
 
     def scene_monitoring(self, scenario_id: str, scene_result: Mapping[str, Any]) -> Dict[str, Any]:
         """The scene monitor: the generated scene judged as a one-scene log."""
         evaluation_data = _required(scene_result, "evaluation_data", "scene generation")
-        return self._monitoring(scenario_id, scene=_wire(evaluation_data) if is_reference(evaluation_data) else evaluation_data)
+        return self._monitoring(CampaignStep.SCENE_GENERATION, scenario_id, scene=_wire(evaluation_data) if is_reference(evaluation_data) else evaluation_data)
 
     def trajectory_monitoring(self, scenario_id: str, trajectory_result: Mapping[str, Any]) -> Dict[str, Any]:
         """The trajectory monitor: the planned trajectories, as the simulation would get them."""
-        return self._monitoring(scenario_id, trajectories=trajectories_of_trajectory_result(trajectory_result))
+        return self._monitoring(CampaignStep.TRAJECTORY_GENERATION, scenario_id, trajectories=trajectories_of_trajectory_result(trajectory_result))
 
-    def _monitoring(self, scenario_id: str, **judged: Any) -> Dict[str, Any]:
-        return {
+    def _monitoring(self, step: CampaignStep, scenario_id: str, **judged: Any) -> Dict[str, Any]:
+        """A monitoring payload of the step's outputs; from format 4 on with the step's monitor timeout."""
+        payload = {
             **judged,
             "colregs_constraints_content": self.config.domain.colregs_constants,
             "scenario_id": scenario_id,
             "include_frames": self.config.policy.keep_frames,
         }
+        if self.config.has_step_tries:
+            payload["timeout_s"] = self.config.monitor_timeout_of(step)
+        return payload
 
     def calibration(self, reference: str, stack: Mapping[str, Any], simulation_results: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-        return {"trajectories": [trajectories_of_simulation_result(result) for result in simulation_results], "stack": dict(stack), "reference": reference}
+        """The deviation of a run's repeats; from format 4 on with the calibration's timeout."""
+        payload: Dict[str, Any] = {"trajectories": [trajectories_of_simulation_result(result) for result in simulation_results], "stack": dict(stack), "reference": reference}
+        if self.config.has_step_tries:
+            payload["timeout_s"] = self.config.calibration_timeout_s
+        return payload
 
     # Submissions
 

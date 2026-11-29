@@ -1,5 +1,5 @@
 # Shipped with the control node image: a campaign preset (scenegems_tool/assurance/campaign/campaign_presets.py).
-format: 3
+format: 4
 name: "ArduPilot SITL repeatability: three repeats per case"
 description: >-
   Two cases of every two-vessel FEC without obstacles, each replayed three times on ArduPilot
@@ -9,19 +9,24 @@ steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_0obstacle_scenarios]
     quota: 2
-    failure_budget: 2
 domain:
-  scene_generation_timeout_s: 60
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 60
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 1800
+  failure_budget: 2
 execution:
   runs:
     - name: ardupilot sitl, three repeats
       stack: {simulation_layer: ardupilot_sim, mode: replay, speedup: 10}
       repeats: 3
       monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
+  calibration_timeout_s: 600
 policy:
   retention: all
   seed: 20261029

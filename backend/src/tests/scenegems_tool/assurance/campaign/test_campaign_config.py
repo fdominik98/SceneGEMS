@@ -8,12 +8,19 @@ import pytest
 
 from scenegems_tool.assurance.campaign.campaign_config import (
     CHAIN,
+    DEFAULT_CALIBRATION_TIMEOUT_S,
     DEFAULT_COLREGS_CONSTANTS_FILE,
+    DEFAULT_FAILURE_BUDGET,
+    DEFAULT_MONITOR_TIMEOUT_S,
     DEFAULT_OBSTACLE_TYPES_FILE,
     DEFAULT_STEPS,
     DEFAULT_VESSEL_TYPES_FILE,
     HASHED_WORKER_NODES_KEY,
+    LATEST_FORMAT,
+    LEGACY_MAX_ATTEMPTS,
+    MAX_FAILURE_BUDGET,
     MAX_SEED,
+    TRY_SEED_STRIDE,
     CampaignConfig,
     CampaignConfigError,
     CampaignStep,
@@ -30,8 +37,10 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     load_campaign_config,
     parse_campaign_config,
     stack_with_retired_entry,
+    try_seed,
     with_domain_defaults,
 )
+from scenegems_tool.cluster.protocol.jobs import JobSubmission
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import KinematicMode
 from scenegems_tool.persistence.canonical_json import canonical_json, canonical_json_sha256
 from scenegems_tool.persistence.schema import MonitorImplementation, PipelineStage, StepKind, TrajectoryGeneratorImplementation
@@ -142,7 +151,7 @@ def test_an_absent_usv_navigation_horizon_leaves_the_stored_config_unchanged():
         (_with(scope=[{"classes": ["a/b"], "quota": 1, "failure_budget": "forever"}]), "a failure budget is a number of cases from 0 up or 'unlimited', not 'forever'"),
         (_with(scope=[{"classes": ["a/b"], "quota": 1, "failure_budget": 2.5}]), "scope.0.failure_budget: Value error"),
         ({"scope": MINIMAL["scope"]}, "name: Field required"),
-        (_with(format=4), "format: Input should be 1, 2 or 3"),
+        (_with(format=5), "format: Input should be 1, 2, 3 or 4"),
         (_with(trajectories={"generator": "straight"}), "the straight generator needs timespan_s"),
         (_with(trajectories={"generator": "straight", "timespan_s": 60, "params": {"maxIterations": 5}}), "the straight generator takes no search parameters"),
         (_with(trajectories={"timespan_s": 60}), "timespan_s applies to the straight generator only"),
@@ -499,3 +508,132 @@ def test_the_hashes_cover_the_retired_steps_of_every_stack_but_an_attended_one()
     assert stack_with_retired_entry({"simulation_layer": "kinematic", "mode": "replay"}) == {"simulation_layer": "kinematic", "mode": "replay", "steps": None}
     attended = {"attended": True, "vessels": {}}
     assert stack_with_retired_entry(attended) == attended and "steps" not in stack_with_retired_entry(attended)
+
+
+# Format 4: each step's tries and timeouts
+
+# The format 4 counterpart of STORED_MINIMAL, with the default presets of 2026-11-24 (see EXIT_CAMPAIGN_HASH)
+FORMAT_4_MINIMAL = {"format": 4, "name": "lab", "scope": [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "quota": 2}]}
+FORMAT_4_HASH = "b901dfd59122a952d2bb28824b8818f74421785a3fe655dfa7185a26626c8b98"
+STEP_FIELDS = {
+    "scene_generation": {"timeout_s": 90, "failure_budget": 3, "monitor_timeout_s": 120.0},
+    "trajectories": {"failure_budget": 4, "monitor_timeout_s": 130.0},
+    "execution": {"timeout_s": 900.0, "failure_budget": 5, "monitor_timeout_s": 140.0, "calibration_timeout_s": 150.0},
+}
+
+
+def _format4(**sections) -> dict:
+    return dict(FORMAT_4_MINIMAL, **sections)
+
+
+def test_format_4_gives_each_step_the_default_tries_and_timeouts():
+    config = campaign_config_from_dict(FORMAT_4_MINIMAL)
+    assert config.has_step_tries and LATEST_FORMAT == 4
+    assert [config.failure_budget_of(step) for step in CHAIN] == [DEFAULT_FAILURE_BUDGET] * 4
+    assert config.max_attempts == 1  # each try is a job of its own
+    assert config.scene_timeout_s == 60 and config.run_timeout_s is None  # each stack's own default
+    assert [config.monitor_timeout_of(step) for step in DEFAULT_STEPS] == [DEFAULT_MONITOR_TIMEOUT_S] * 3 == [600.0] * 3
+    assert config.calibration_timeout_s == DEFAULT_CALIBRATION_TIMEOUT_S == 600.0
+    assert config.trajectories.timeout_s == 1800.0
+    assert (DEFAULT_FAILURE_BUDGET, MAX_FAILURE_BUDGET) == (2, 20)
+    with pytest.raises(ValueError, match="no monitor"):
+        config.monitor_timeout_of(CampaignStep.DESIGN_SPACE_EXPLORATION)
+
+
+def test_format_4_takes_each_steps_own_tries_and_timeouts():
+    config = campaign_config_from_dict(_format4(**STEP_FIELDS))
+    assert [config.failure_budget_of(step) for step in DEFAULT_STEPS] == [3, 4, 5]
+    assert (config.scene_timeout_s, config.run_timeout_s, config.calibration_timeout_s) == (90, 900.0, 150.0)
+    assert [config.monitor_timeout_of(step) for step in DEFAULT_STEPS] == [120.0, 130.0, 140.0]
+
+
+def test_format_4_writes_the_step_fields_and_leaves_out_what_they_replace():
+    config = campaign_config_from_dict(_format4(**STEP_FIELDS, input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "quota": 1}]}))
+    stored = config.to_json()
+    assert stored["format"] == 4 and stored["scope"] == [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "patterns": [], "quota": 2}]
+    assert "failure_budget" not in stored["input"]["functional_scenarios"][0] and "scene_generation_timeout_s" not in stored["domain"]
+    assert stored["scene_generation"] == {"monitor": "empty", **STEP_FIELDS["scene_generation"]}
+    assert {key: stored["trajectories"][key] for key in STEP_FIELDS["trajectories"]} == STEP_FIELDS["trajectories"]
+    assert {key: value for key, value in stored["execution"].items() if key != "runs"} == STEP_FIELDS["execution"]
+    assert campaign_config_from_dict(stored) == config and campaign_config_from_dict(stored).config_hash() == config.config_hash()
+
+
+def test_the_format_4_hash_is_pinned():
+    """A format 4 config's stored hash stays valid only while its JSON stays the same: changing a default changes this pin."""
+    config = campaign_config_from_dict(FORMAT_4_MINIMAL)
+    assert config.config_hash() == FORMAT_4_HASH
+    assert campaign_config_from_dict(config.to_json()).config_hash() == FORMAT_4_HASH
+    assert campaign_config_from_dict(dict(FORMAT_4_MINIMAL, format=3)).config_hash() != FORMAT_4_HASH
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        (_format4(scope=[{"fecs": ["a/b"], "quota": 1, "failure_budget": 2}]), "scope.0.failure_budget: format 4 gives each step its own failure budget"),
+        (_format4(scope=[{"fecs": ["a/b"], "quota": 1}, {"fecs": ["a/c"], "quota": 1, "failure_budget": "unlimited"}]), "scope.1.failure_budget: format 4 gives each step"),
+        (
+            _format4(input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "quota": 1, "failure_budget": 0}]}),
+            "input.functional_scenarios.0.failure_budget: format 4 gives each step its own failure budget",
+        ),
+        (_format4(domain={"scene_generation_timeout_s": 90}), "domain.scene_generation_timeout_s: format 4 names it scene_generation.timeout_s"),
+        (_format4(scope=[{"classes": ["a/b"], "quota": 1}]), "scope.0: format 4 calls them fecs, not classes"),
+    ],
+)
+def test_format_4_refuses_the_fields_the_step_fields_replace(data, reason):
+    assert reason in _reasons(data)
+
+
+@pytest.mark.parametrize(
+    "section, value",
+    [("scene_generation", -1), ("trajectories", MAX_FAILURE_BUDGET + 1), ("execution", "unlimited"), ("execution", 2.5), ("scene_generation", True)],
+)
+def test_a_steps_failure_budget_is_a_number_of_new_tries_up_to_the_cap(section, value):
+    reason = f"{section}.failure_budget: Value error, a step's failure budget is a number of new tries from 0 to 20, not {value!r}"
+    assert reason in _reasons(_format4(**{section: {"failure_budget": value}}))
+
+
+def test_a_steps_failure_budget_takes_the_cap_and_none():
+    config = campaign_config_from_dict(_format4(scene_generation={"failure_budget": MAX_FAILURE_BUDGET}, execution={"failure_budget": 0}))
+    assert (config.failure_budget_of(CampaignStep.SCENE_GENERATION), config.failure_budget_of(CampaignStep.SIMULATION)) == (20, 0)
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        (_with(format=3, scope=[{"fecs": ["a/b"], "quota": 1}], scene_generation={"timeout_s": 90}), "scene_generation.timeout_s need format 4"),
+        (
+            _with(format=3, scope=[{"fecs": ["a/b"], "quota": 1}], trajectories={"failure_budget": 1, "monitor_timeout_s": 60}),
+            "trajectories.failure_budget, trajectories.monitor_timeout_s need format 4",
+        ),
+        (_format2(execution={"calibration_timeout_s": 60}), "execution.calibration_timeout_s need format 4"),
+        (_with(execution={"timeout_s": 60}), "execution.timeout_s need format 4"),
+        (_with(scene_generation={"failure_budget": 1}), "scene_generation need format 2"),
+    ],
+)
+def test_formats_1_to_3_refuse_the_step_fields(data, reason):
+    assert reason in _reasons(data)
+
+
+@pytest.mark.parametrize("config_format", [1, 2, 3])
+def test_formats_1_to_3_keep_their_json_their_class_budgets_and_the_job_retries(config_format):
+    scope = [{("fecs" if config_format == 3 else "classes"): ["2vessel_0obstacle_scenarios/fec0"], "quota": 2, "failure_budget": 4}]
+    config = campaign_config_from_dict({"format": config_format, "name": "lab", "scope": scope, "domain": {"scene_generation_timeout_s": 90}})
+    stored = config.to_json()
+    assert stored["scope"][0]["failure_budget"] == 4 and stored["domain"]["scene_generation_timeout_s"] == 90
+    assert not {"timeout_s", "failure_budget", "monitor_timeout_s"} & set(stored.get("scene_generation", {}))
+    assert not {"failure_budget", "monitor_timeout_s"} & set(stored["trajectories"])
+    assert set(stored["execution"]) == {"runs"}
+    assert not config.has_step_tries and config.max_attempts == LEGACY_MAX_ATTEMPTS == JobSubmission.model_fields["max_attempts"].default
+    assert [config.failure_budget_of(step) for step in CHAIN] == [0, 0, 0, 0]
+    assert (config.scene_timeout_s, config.run_timeout_s, config.calibration_timeout_s) == (90, None, 600.0)
+    assert config.monitor_timeout_of(CampaignStep.SIMULATION) == 600.0  # the monitoring job's default
+
+
+def test_a_try_counts_the_case_seed_up_by_the_stride():
+    assert TRY_SEED_STRIDE == 2**20
+    assert try_seed(42, 0) == 42 and try_seed(42, 1) == 42 + 2**20 and try_seed(42, 3) == 42 + 3 * 2**20
+    assert try_seed(MAX_SEED, 1) == 2**20 - 1  # wrapped to 31 bits
+    seeds = {try_seed(case_seed(7, "a/b", case), attempt) for case in range(20) for attempt in range(MAX_FAILURE_BUDGET + 1)}
+    assert len(seeds) == 20 * 21  # no two tries of the first cases share a seed
+    with pytest.raises(ValueError, match="try indexes start at 0"):
+        try_seed(42, -1)

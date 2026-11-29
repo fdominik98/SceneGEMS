@@ -3,7 +3,15 @@
 import pytest
 
 from scenegems_tool.assurance.campaign import CampaignConfigError, CampaignConfigRejected, parse_campaign_config, validate_campaign_config
-from scenegems_tool.assurance.campaign.campaign_config import CHAIN, DEFAULT_STEPS, CampaignStep, QueueDepthCaps, campaign_config_from_dict
+from scenegems_tool.assurance.campaign.campaign_config import (
+    CHAIN,
+    DEFAULT_FAILURE_BUDGET,
+    DEFAULT_STEPS,
+    MAX_FAILURE_BUDGET,
+    CampaignStep,
+    QueueDepthCaps,
+    campaign_config_from_dict,
+)
 from scenegems_tool.assurance.campaign.campaign_inputs import exploration_class_spec, explored_class_id, explored_class_spec, is_explored_class
 from scenegems_tool.persistence.schema import PipelineStage
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
@@ -15,7 +23,7 @@ CATALOG_SCOPE = [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "quota": 1}]
 
 
 def exploring(steps=("design_space_exploration", "scene_generation"), section=SECTION, **sections):
-    return {"format": 3, "name": "explore", "steps": list(steps), "design_space_exploration": dict(section), **sections}
+    return {"format": 3, "name": "explore", "steps": list(steps), "design_space_exploration": dict(section), **sections}  # format=4 in sections overrides it
 
 
 def test_the_exploration_is_the_first_step_of_the_chain_but_not_of_a_config_that_names_no_steps():
@@ -137,6 +145,29 @@ def test_explored_classes_are_numbered_and_take_the_sections_quota_and_budget():
     assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota, spec.failure_budget) == ("explored/00012", "b" * 64, 3, 1, 4, None)
     assert explored_class_id(0) == "explored/00000" and explored_class_id(123456) == "explored/123456"
     assert is_explored_class("explored/00000") and not is_explored_class(EXPLORATION_CLASS_ID) and not is_explored_class("2vessel_0obstacle_scenarios/fec0")
+
+
+def test_from_format_4_on_the_failure_budget_is_the_explorations_own_tries():
+    config = campaign_config_from_dict(exploring(format=4))
+    assert config.design_space_exploration.failure_budget == DEFAULT_FAILURE_BUDGET == config.failure_budget_of(CampaignStep.DESIGN_SPACE_EXPLORATION)
+    assert config.to_json()["design_space_exploration"]["failure_budget"] == DEFAULT_FAILURE_BUDGET  # filled in, so the hash pins it
+    assert campaign_config_from_dict(config.to_json()) == config
+    own = campaign_config_from_dict(exploring(format=4, section={**SECTION, "failure_budget": 5}))
+    assert own.failure_budget_of(CampaignStep.DESIGN_SPACE_EXPLORATION) == 5
+    # before format 4 it is every explored FEC's, 0 when left out, and the exploration gets no tries of its own
+    legacy = campaign_config_from_dict(exploring(section={**SECTION, "failure_budget": "unlimited"}))
+    assert legacy.design_space_exploration.failure_budget == "unlimited" and legacy.failure_budget_of(CampaignStep.DESIGN_SPACE_EXPLORATION) == 0
+    assert campaign_config_from_dict(exploring()).design_space_exploration.failure_budget == 0
+
+
+@pytest.mark.parametrize("budget", ["unlimited", MAX_FAILURE_BUDGET + 1])
+def test_a_format_4_exploration_has_a_number_of_tries_as_its_budget(budget):
+    with pytest.raises(CampaignConfigError) as refused:
+        campaign_config_from_dict(exploring(format=4, section={**SECTION, "failure_budget": budget}))
+    assert any(
+        f"design_space_exploration.failure_budget: from format 4 on it is the exploration's own; a step's failure budget is a number of new tries from 0 to 20, not {budget!r}" in reason
+        for reason in refused.value.reasons
+    )
 
 
 def test_a_campaign_explores_once_whatever_the_queue_caps():

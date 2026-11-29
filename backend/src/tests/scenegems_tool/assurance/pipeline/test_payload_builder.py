@@ -1,5 +1,6 @@
 """Payloads from the config, the case's input and earlier results, inline and with references, checked by their job type's models."""
 
+import hashlib
 import json
 
 import pytest
@@ -222,13 +223,105 @@ def test_a_simulation_payload_names_no_run_length(stack):
     assert "steps" not in payload
 
 
-@pytest.mark.parametrize(
-    "stack",
-    [{"simulation_layer": "kinematic", "mode": "replay"}, {"simulation_layer": "ardupilot_sim", "mode": "replay"}, {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "replay"}],
-    ids=["kinematic", "ardupilot", "custom"],
-)
+RUN_STACKS = [
+    {"simulation_layer": "kinematic", "mode": "replay"},
+    {"simulation_layer": "ardupilot_sim", "mode": "replay"},
+    {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "replay"},
+]
+
+
+@pytest.mark.parametrize("stack", RUN_STACKS, ids=["kinematic", "ardupilot", "custom"])
 def test_the_stack_key_keeps_the_null_steps_the_stored_calibrations_were_keyed_with(stack):
     config = campaign_config_from_dict(config_dict(runs=[{"stack": stack, "monitor": "post_hoc"}]))
     key = stack_key(config, 0)
     assert key["steps"] is None
     assert key == {**config.execution.runs[0].stack.model_dump(mode="json"), "steps": None}
+
+
+# Format 4: each step's timeouts in its payloads
+
+DOMAIN = {"colregs_constants": "a: 1\n", "vessel_types": "b: 2\n", "obstacle_types": "c: 3\n"}
+LOG = dict(REFERENCE, kind="trajectories")
+
+
+def _chain_config(config_format: int, **sections) -> dict:
+    """Every step of the chain over a functional scenario given as content, with small domain contents, monitored after every step."""
+    scenario = {"name": "mine", "ref": SCENARIO_REF, "quota": 1}
+    if config_format < 4:
+        scenario["failure_budget"] = 1
+    config = {
+        "format": config_format,
+        "name": "pinned",
+        "steps": ["scene_generation", "trajectory_generation", "simulation"],
+        "input": {"functional_scenarios": [scenario]},
+        "domain": dict(DOMAIN, scene_generation_timeout_s=90) if config_format < 4 else dict(DOMAIN),
+        "scene_generation": {"monitor": "post_hoc"},
+        "trajectories": {"generator": "straight", "timespan_s": 10, "timeout_s": 120, "monitor": "post_hoc"},
+        "execution": {"runs": [dict(stack=stack, monitor="post_hoc", repeats=2 if index == 0 else 1) for index, stack in enumerate(RUN_STACKS)]},
+    }
+    for section, fields in sections.items():
+        config[section] = {**config.get(section, {}), **fields}
+    return config
+
+
+def _every_payload(builder: PayloadBuilder) -> dict:
+    return {
+        "scene": builder.scene_generation("scenario/mine", SCENARIO_REF["sha256"], 3),
+        "scene_monitor": builder.scene_monitoring("c#0#scene", {"evaluation_data": SCENE_REF}),
+        "trajectories": builder.trajectory_generation(3, {"evaluation_data": SCENE_REF}),
+        "trajectories_monitor": builder.trajectory_monitoring("c#0#trajectories", {"trajectory_data": REFERENCE}),
+        "runs": [builder.simulation(3, run_index, {"trajectory_data": REFERENCE}) for run_index in range(len(RUN_STACKS))],
+        "monitor": builder.post_hoc_monitoring("c#0#run0", {"trajectories": LOG}),
+        "calibration": builder.calibration("c#0", {"mode": "replay"}, [{"trajectories": LOG}, {"trajectories": LOG}]),
+    }
+
+
+# The sha256 of the JSON (in the builder's key order) of every payload of _chain_config(3), as the builder made them before format 4
+FORMAT_3_PAYLOADS_SHA = "02ab937bf48833b2793fc2e546ea53b20f1033aa4f923f2f3a71a3b1e286bbcd"
+
+
+def test_a_format_3_campaign_s_payloads_stay_byte_for_byte_what_they_were():
+    payloads = _every_payload(PayloadBuilder(campaign_config_from_dict(_chain_config(3))))
+    assert hashlib.sha256(json.dumps(payloads).encode("utf-8")).hexdigest() == FORMAT_3_PAYLOADS_SHA
+    assert payloads["scene"]["timeout_s"] == 90  # the domain's scene timeout
+    for payload in (payloads["scene_monitor"], payloads["trajectories_monitor"], payloads["monitor"], payloads["calibration"], *payloads["runs"]):
+        assert "timeout_s" not in payload  # the job's default
+
+
+def test_format_4_payloads_carry_each_steps_timeouts():
+    config = _chain_config(
+        4,
+        scene_generation={"timeout_s": 45, "monitor_timeout_s": 61},
+        trajectories={"monitor_timeout_s": 62},
+        execution={"timeout_s": 700, "monitor_timeout_s": 63, "calibration_timeout_s": 64},
+    )
+    payloads = _every_payload(PayloadBuilder(campaign_config_from_dict(config)))
+    assert payloads["scene"]["timeout_s"] == 45 and payloads["trajectories"]["timeout_s"] == 120.0
+    assert [payloads[name]["timeout_s"] for name in ("scene_monitor", "trajectories_monitor", "monitor")] == [61.0, 62.0, 63.0]
+    assert [run["timeout_s"] for run in payloads["runs"]] == [700.0] * 3 and payloads["calibration"]["timeout_s"] == 64.0
+    assert [run["seed"] for run in payloads["runs"]] == [3] * 3  # the builder takes the seed it is given; a try's seed is the engine's
+    validate_payload(JobType.SCENE_GENERATION, payloads["scene"])
+    validate_payload(JobType.TRAJECTORY_GENERATION, payloads["trajectories"])
+    for name in ("scene_monitor", "trajectories_monitor", "monitor"):
+        validate_payload(JobType.MONITORING_POST_HOC, payloads[name])
+    for run in payloads["runs"]:
+        validate_payload(JobType.SIMULATION, run)
+    validate_payload(JobType.CALIBRATION_DEVIATION, payloads["calibration"])
+
+
+def test_a_format_4_run_without_a_timeout_takes_its_stacks_default():
+    payloads = _every_payload(PayloadBuilder(campaign_config_from_dict(_chain_config(4))))
+    assert all("timeout_s" not in run for run in payloads["runs"])
+    assert payloads["scene"]["timeout_s"] == 60  # scene_generation.timeout_s's default
+    assert [payloads[name]["timeout_s"] for name in ("scene_monitor", "trajectories_monitor", "monitor", "calibration")] == [600.0] * 4
+
+
+def test_an_attended_run_keeps_its_own_timeouts_in_format_4():
+    from tests.scenegems_tool.assurance.campaign.test_attended_stack_config import attended, setup
+
+    stack = attended(setup(), timeout_s=300.0)
+    config = campaign_config_from_dict({"format": 4, "name": "lab", "scope": [{"fecs": [CLASS_A], "quota": 1}], "execution": {"runs": [{"stack": stack}], "timeout_s": 900}})
+    payload = PayloadBuilder(config).simulation(5, 0, {"trajectory_data": {"trajectories": trajectories_data()}})
+    assert payload["runner"] == "attended" and payload["timeout_s"] == 300.0
+    unset = campaign_config_from_dict({"format": 4, "name": "lab", "scope": [{"fecs": [CLASS_A], "quota": 1}], "execution": {"runs": [{"stack": attended(setup())}], "timeout_s": 900}})
+    assert "timeout_s" not in PayloadBuilder(unset).simulation(5, 0, {"trajectory_data": {"trajectories": trajectories_data()}})  # the runner's default
