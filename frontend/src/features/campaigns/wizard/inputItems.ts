@@ -41,10 +41,10 @@ export function uniqueName(name: string, taken: Iterable<string>): string {
   }
 }
 
-/** A scenario file after its upload: quota 1 and failure budget 0 until the operator changes them. The class id is `scenario/<name>`, so the name has no slash. */
+/** A scenario file after its upload: quota 1 until the operator changes it. The class id is `scenario/<name>`, so the name has no slash. */
 export function scenarioFromUpload(fileName: string, ref: ArtifactRef, taken: Iterable<string>, now: number): ScenarioFileDraft {
   const name = uniqueName(baseName(fileName).replace(/\//g, "_") || "scenario", taken);
-  return { id: newEntryId("scenario"), fileName, name, ref: configRefOf(ref), quota: 1, failureBudget: 0, uploadedAt: now };
+  return { id: newEntryId("scenario"), fileName, name, ref: configRefOf(ref), quota: 1, uploadedAt: now };
 }
 
 /** An item after the upload of a scene or trajectory file; its source is the file name. */
@@ -96,7 +96,7 @@ export function exploredFecLabel(fecId: string): string {
 
 /**
  * A functional scenario for a FEC a design space exploration of an entry found; null when the output cannot be used.
- * Quota 1 and failure budget 0 until the operator changes them; the name has no slash and is unique among `taken`.
+ * Quota 1 until the operator changes it; the name has no slash and is unique among `taken`.
  */
 export function scenarioFromOutput(entryName: string, campaignId: string, output: OutputRow, taken: Iterable<string>): ScenarioFileDraft | null {
   if (!outputUsable(output, ["functional_scenario"]) || output.artifact === null) {
@@ -112,7 +112,6 @@ export function scenarioFromOutput(entryName: string, campaignId: string, output
     name: uniqueName(base, taken),
     ref: configRefOf(output.artifact),
     quota: 1,
-    failureBudget: 0,
     uploadedAt: null,
   };
 }

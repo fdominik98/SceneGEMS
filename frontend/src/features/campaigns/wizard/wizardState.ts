@@ -30,11 +30,10 @@ export const WIZARD_STEP_LABELS: Record<WizardStepId, string> = {
 /** Values by parameter key; a key that is absent is left out of the config. */
 export type ParamValues = Record<string, unknown>;
 
-/** The failure budget of a class that is never abandoned: it replaces dropped and failed cases until its quota is complete. */
-export const UNLIMITED_FAILURE_BUDGET = "unlimited";
-
-/** Dropped and failed cases a class may use up before it is abandoned, or unlimited; null while the box is empty. */
-export type FailureBudgetDraft = number | typeof UNLIMITED_FAILURE_BUDGET | null;
+/** The most new tries a step's task may get (`MAX_FAILURE_BUDGET` of the config). */
+export const MAX_FAILURE_BUDGET = 20;
+/** New tries of a failed or timed-out task unless set otherwise: three tries in all. */
+export const DEFAULT_FAILURE_BUDGET = 2;
 
 export interface ScopeEntryDraft {
   id: string;
@@ -43,7 +42,6 @@ export interface ScopeEntryDraft {
   /** Folder patterns (no slash) or class id patterns (with a slash), shell wildcards. */
   patterns: string[];
   quota: number | null;
-  failureBudget: FailureBudgetDraft;
 }
 
 /** How long an uploaded file stays on the control node unless a campaign uses it (`artifact_reference.expires_at` of an upload). */
@@ -72,7 +70,6 @@ export interface ScenarioFileDraft {
   name: string;
   ref: ConfigArtifactRef;
   quota: number | null;
-  failureBudget: FailureBudgetDraft;
   /** When the file was uploaded (ms since the epoch); it expires 24 hours later unless a campaign uses it. Null for a file of an entry of Campaign History, which the control node keeps. */
   uploadedAt: number | null;
 }
@@ -101,10 +98,12 @@ export interface ExplorationDraft {
   scope: string;
   /** Null for every FEC. */
   maxFecs: number | null;
+  /** The exploration's time limit, each try. */
   timeoutS: number | null;
   /** Complete cases each explored FEC needs. */
   quota: number | null;
-  failureBudget: FailureBudgetDraft;
+  /** New tries of a failed exploration; null while the box is empty. */
+  failureBudget: number | null;
 }
 
 export interface DomainDraft {
@@ -113,15 +112,32 @@ export interface DomainDraft {
   colregsConstants: string;
   vesselTypes: string;
   obstacleTypes: string;
-  sceneGenerationTimeoutS: number | null;
   enforceLowTcpa: boolean;
 }
 
-export interface TrajectoriesDraft {
+/**
+ * The tries and time limits of one step's tasks (config format 4): a task that fails or times out starts over
+ * in the same case, up to the failure budget, each try with the same time limit. A number is null while its box
+ * is empty.
+ */
+export interface StepLimitsDraft {
+  timeoutS: number | null;
+  /** New tries of a failed or timed-out task of the step, its monitor included. */
+  failureBudget: number | null;
+  /** The time limit of the step's post hoc monitor, each try; only used while the step is monitored post hoc. */
+  monitorTimeoutS: number | null;
+}
+
+export interface TrajectoriesDraft extends StepLimitsDraft {
   generator: string;
   /** The generator's own parameters (search parameters, or the straight generator's timespan). */
   parameters: ParamValues;
-  timeoutS: number | null;
+}
+
+/** The simulation step's limits; an empty run timeout means each stack's own default. */
+export interface ExecutionDraft extends StepLimitsDraft {
+  /** The time limit of the calibration, each try; only used while a run has repeats. */
+  calibrationTimeoutS: number | null;
 }
 
 export interface RunDraft {
@@ -167,8 +183,12 @@ export interface WizardDraft {
   /** Only used when the campaign starts with the design space exploration. */
   exploration: ExplorationDraft;
   domain: DomainDraft;
+  /** Only used when the campaign generates scenes. */
+  scenes: StepLimitsDraft;
   trajectories: TrajectoriesDraft;
   runs: RunDraft[];
+  /** The simulation step's limits, the same for every run. */
+  execution: ExecutionDraft;
   policy: PolicyDraft;
 }
 
@@ -183,6 +203,8 @@ export const QUEUE_DEPTH_DEFAULTS: Record<string, number> = {
 
 export const DEFAULT_SCENE_GENERATION_TIMEOUT_S = 60;
 export const DEFAULT_TRAJECTORY_TIMEOUT_S = 1800;
+export const DEFAULT_MONITOR_TIMEOUT_S = 600;
+export const DEFAULT_CALIBRATION_TIMEOUT_S = 600;
 export const DEFAULT_CAMPAIGN_SEED = 0;
 
 let idCounter = 0;
@@ -194,7 +216,12 @@ export function newEntryId(prefix: string): string {
 }
 
 export function emptyScopeEntry(): ScopeEntryDraft {
-  return { id: newEntryId("scope"), classes: [], patterns: [], quota: 1, failureBudget: 0 };
+  return { id: newEntryId("scope"), classes: [], patterns: [], quota: 1 };
+}
+
+/** A step's limits before the operator changes them; `timeoutS` is the step's own default time limit (null: none of its own). */
+export function defaultStepLimits(timeoutS: number | null): StepLimitsDraft {
+  return { timeoutS, failureBudget: DEFAULT_FAILURE_BUDGET, monitorTimeoutS: DEFAULT_MONITOR_TIMEOUT_S };
 }
 
 export function emptyExploration(): ExplorationDraft {
@@ -205,7 +232,7 @@ export function emptyExploration(): ExplorationDraft {
     maxFecs: DEFAULT_MAX_FECS,
     timeoutS: DEFAULT_EXPLORATION_TIMEOUT_S,
     quota: DEFAULT_EXPLORATION_QUOTA,
-    failureBudget: 0,
+    failureBudget: DEFAULT_FAILURE_BUDGET,
   };
 }
 
@@ -241,11 +268,12 @@ export function emptyDraft(): WizardDraft {
       colregsConstants: "",
       vesselTypes: "",
       obstacleTypes: "",
-      sceneGenerationTimeoutS: DEFAULT_SCENE_GENERATION_TIMEOUT_S,
       enforceLowTcpa: false,
     },
-    trajectories: { generator: "monitor_driven_rrt", parameters: {}, timeoutS: DEFAULT_TRAJECTORY_TIMEOUT_S },
+    scenes: defaultStepLimits(DEFAULT_SCENE_GENERATION_TIMEOUT_S),
+    trajectories: { generator: "monitor_driven_rrt", parameters: {}, ...defaultStepLimits(DEFAULT_TRAJECTORY_TIMEOUT_S) },
     runs: [emptyRun()],
+    execution: { ...defaultStepLimits(null), calibrationTimeoutS: DEFAULT_CALIBRATION_TIMEOUT_S },
     policy: { retention: "all", keepFrames: false, seed: DEFAULT_CAMPAIGN_SEED, maxCases: null, maxFailedVerdicts: null, maxDurationS: null },
   };
 }
@@ -271,13 +299,46 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/** The generator parameter the wizard hides: the search's own time limit, which the step's timeout replaces. */
+export const HIDDEN_SEARCH_PARAMETER = "timeout";
+
+/** The parameters of a generator without the search's own timeout (a draft or config of an older build may hold one). */
+export function withoutHiddenParameters(parameters: ParamValues): ParamValues {
+  const { [HIDDEN_SEARCH_PARAMETER]: _hidden, ...rest } = parameters;
+  void _hidden;
+  return rest;
+}
+
+/** An entry of a list of the draft without the per-FEC failure budget drafts held before the budget moved to the steps. */
+function withoutEntryBudget<T extends object>(entry: T): T {
+  const { failureBudget: _budget, ...rest } = entry as T & { failureBudget?: unknown };
+  void _budget;
+  return rest as unknown as T;
+}
+
+/**
+ * A draft stored before each step had its own limits (it has no `scenes`) as the current shape: the scene
+ * generation timeout moves out of the domain, and the exploration's failure budget (which was every explored
+ * FEC's) starts from the default.
+ */
+function withStepLimits(draft: Partial<WizardDraft>): Partial<WizardDraft> {
+  if (draft.scenes) {
+    return draft;
+  }
+  const { sceneGenerationTimeoutS, ...domain } = (draft.domain ?? {}) as Partial<DomainDraft> & { sceneGenerationTimeoutS?: number | null };
+  const scenes = defaultStepLimits(sceneGenerationTimeoutS === undefined ? DEFAULT_SCENE_GENERATION_TIMEOUT_S : sceneGenerationTimeoutS);
+  const exploration = draft.exploration ? { ...draft.exploration, failureBudget: DEFAULT_FAILURE_BUDGET } : draft.exploration;
+  return { ...draft, domain: domain as DomainDraft, scenes, exploration };
+}
+
 /** The persisted draft with every section present (a draft stored by an older build may lack newer fields). */
 export function normalizeDraft(stored: unknown): WizardDraft {
   const base = emptyDraft();
   if (!stored || typeof stored !== "object") {
     return base;
   }
-  const draft = stored as Partial<WizardDraft>;
+  const draft = withStepLimits(stored as Partial<WizardDraft>);
+  const trajectories = { ...base.trajectories, ...(draft.trajectories ?? {}) };
   return {
     name: typeof draft.name === "string" ? draft.name : base.name,
     description: typeof draft.description === "string" ? draft.description : base.description,
@@ -285,15 +346,17 @@ export function normalizeDraft(stored: unknown): WizardDraft {
     steps: Array.isArray(draft.steps) ? normalizeSteps(draft.steps) : base.steps,
     sceneMonitor: draft.sceneMonitor === "post_hoc" ? "post_hoc" : "empty",
     trajectoryMonitor: draft.trajectoryMonitor === "post_hoc" ? "post_hoc" : "empty",
-    scope: Array.isArray(draft.scope) && draft.scope.length > 0 ? draft.scope : base.scope,
+    scope: Array.isArray(draft.scope) && draft.scope.length > 0 ? draft.scope.map(withoutEntryBudget) : base.scope,
     input: {
-      scenarios: Array.isArray(draft.input?.scenarios) ? draft.input.scenarios : base.input.scenarios,
+      scenarios: Array.isArray(draft.input?.scenarios) ? draft.input.scenarios.map(withoutEntryBudget) : base.input.scenarios,
       items: Array.isArray(draft.input?.items) ? draft.input.items : base.input.items,
     },
     exploration: { ...base.exploration, ...(draft.exploration ?? {}) },
     domain: { ...base.domain, ...(draft.domain ?? {}) },
-    trajectories: { ...base.trajectories, ...(draft.trajectories ?? {}) },
+    scenes: { ...base.scenes, ...(draft.scenes ?? {}) },
+    trajectories: { ...trajectories, parameters: withoutHiddenParameters(trajectories.parameters ?? {}) },
     runs: Array.isArray(draft.runs) && draft.runs.length > 0 ? draft.runs.map((run) => ({ ...emptyRun(), ...run })) : base.runs,
+    execution: { ...base.execution, ...(draft.execution ?? {}) },
     policy: { ...base.policy, ...(draft.policy ?? {}) },
   };
 }
@@ -317,10 +380,11 @@ export interface StoredWizard {
 }
 
 /**
- * A stored wizard (version 1: the scope page and no steps, the full chain implied; version 2: this
- * shape) as the current one: legacy step ids renamed, unknown ones dropped, the draft with every
- * field present. The scope page of a version 1 draft is the input page now and its new first page is
- * not marked as visited, so the stepper does not report what the operator never saw.
+ * A stored wizard (version 1: the scope page and no steps, the full chain implied; version 2: a failure
+ * budget per FEC and no limits per step; version 3: this shape) as the current one: legacy step ids
+ * renamed, unknown ones dropped, the draft with every field present and each step's limits. The scope
+ * page of a version 1 draft is the input page now and its new first page is not marked as visited, so
+ * the stepper does not report what the operator never saw.
  */
 export function migrateStoredWizard(stored: unknown): StoredWizard {
   const state = (stored && typeof stored === "object" ? stored : {}) as { step?: unknown; draft?: unknown; visited?: unknown };
@@ -350,7 +414,7 @@ export function createWizardStore(storage?: StateStorage) {
       }),
       {
         name: WIZARD_STORAGE_KEY,
-        version: 2,
+        version: 3,
         storage: createJSONStorage(() => storage ?? localStorage),
         partialize: (state) => ({ step: state.step, draft: state.draft, visited: state.visited }),
         migrate: (stored) => {

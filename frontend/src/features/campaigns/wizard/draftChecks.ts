@@ -3,13 +3,14 @@ import { scopeProblem } from "../../../domain/designSpace/designSpaceScope";
 import { findGenerator, findStack, isEmptyScopeEntry, isSet, supportsEnvironment, type BuilderCatalog } from "./configBuilder";
 import type { EntryList, Reason } from "./reasons";
 import { firstStep, inputKindOf, itemKindsFor, normalizeSteps, runsStep } from "./stepPlan";
-import { UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
+import { calibrates, monitorsRuns, monitorsScenes, monitorsTrajectories } from "./stepTries";
+import { MAX_FAILURE_BUDGET, UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
 
 /**
  * Problems of a draft the browser can see without the control node: a missing name, an empty scope entry, a
- * run without an available stack, a parameter the stack requires, domain text that is not YAML. They
- * come in the shape of the server's reasons so the steps show both the same way. The control node still
- * validates everything (the catalog, the resolver, every range).
+ * run without an available stack, a parameter the stack requires, domain text that is not YAML, a step's
+ * timeout or failure budget out of range. They come in the shape of the server's reasons so the steps show
+ * both the same way. The control node still validates everything (the catalog, the resolver, every range).
  */
 
 function local(step: WizardStepId, entry: number | null, field: string | null, message: string, list?: EntryList): Reason {
@@ -35,6 +36,21 @@ export function uploadExpired(uploadedAt: number | null, now: number): boolean {
 }
 
 const EXPIRED_UPLOAD = "The upload has expired on the control node; upload the file again.";
+const MONITOR_TIMEOUT_MESSAGE = "The monitor timeout is above 0 seconds.";
+
+/** A time limit that has to be there and above 0 seconds. */
+function checkTimeout(step: WizardStepId, field: string, value: number | null, reasons: Reason[], message = "The timeout is above 0 seconds."): void {
+  if (value === null || value <= 0) {
+    reasons.push(local(step, null, field, message));
+  }
+}
+
+/** A step's failure budget: a whole number of new tries from 0 to the most the config takes. */
+function checkFailureBudget(step: WizardStepId, value: number | null, reasons: Reason[]): void {
+  if (value === null || !Number.isInteger(value) || value < 0 || value > MAX_FAILURE_BUDGET) {
+    reasons.push(local(step, null, "failure_budget", `The failure budget is a whole number from 0 to ${MAX_FAILURE_BUDGET}.`));
+  }
+}
 
 /** The design space exploration's own fields: a specification, a valid scope, and limits in range. */
 function checkExploration(draft: WizardDraft, reasons: Reason[]): void {
@@ -49,18 +65,11 @@ function checkExploration(draft: WizardDraft, reasons: Reason[]): void {
   if (exploration.maxFecs !== null && exploration.maxFecs < 1) {
     reasons.push(local("exploration", null, "max_fecs", "Max FECs is at least 1, or empty for every FEC."));
   }
-  if (exploration.timeoutS === null || exploration.timeoutS <= 0) {
-    reasons.push(local("exploration", null, "timeout_s", "The timeout is above 0 seconds."));
-  }
-  if (draft.steps.length <= 1) {
-    // Quota and failure budget matter only for the cases of later steps
-    return;
-  }
-  if (exploration.quota === null || exploration.quota < 1) {
+  checkTimeout("exploration", "timeout_s", exploration.timeoutS, reasons);
+  checkFailureBudget("exploration", exploration.failureBudget, reasons);
+  // The quota matters only for the cases of later steps
+  if (draft.steps.length > 1 && (exploration.quota === null || exploration.quota < 1)) {
     reasons.push(local("exploration", null, "quota", "Each explored FEC needs at least 1 case."));
-  }
-  if (typeof exploration.failureBudget === "number" && exploration.failureBudget < 0) {
-    reasons.push(local("exploration", null, "failure_budget", "The failure budget is 0 or more."));
   }
 }
 
@@ -85,9 +94,6 @@ function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
       if (scenario.quota === null || scenario.quota < 1) {
         reasons.push(local("input", index, "quota", "The quota is at least 1.", "scenario"));
       }
-      if (typeof scenario.failureBudget === "number" && scenario.failureBudget < 0) {
-        reasons.push(local("input", index, "failure_budget", "The failure budget is 0 or more.", "scenario"));
-      }
       if (uploadExpired(scenario.uploadedAt, now)) {
         reasons.push(local("input", index, "ref", EXPIRED_UPLOAD, "scenario"));
       }
@@ -102,9 +108,6 @@ function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
       }
       if (entry.quota === null || entry.quota < 1) {
         reasons.push(local("input", index, "quota", "The quota is at least 1."));
-      }
-      if (typeof entry.failureBudget === "number" && entry.failureBudget < 0) {
-        reasons.push(local("input", index, "failure_budget", "The failure budget is 0 or more."));
       }
     });
     return;
@@ -151,8 +154,12 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
       }
     }
   }
-  if (runsStep(steps, "scene_generation") && (!isSet(draft.domain.sceneGenerationTimeoutS) || (draft.domain.sceneGenerationTimeoutS ?? 0) <= 0)) {
-    reasons.push(local("scenes", null, "scene_generation_timeout_s", "The timeout is above 0 seconds."));
+  if (runsStep(steps, "scene_generation")) {
+    checkTimeout("scenes", "timeout_s", draft.scenes.timeoutS, reasons);
+    checkFailureBudget("scenes", draft.scenes.failureBudget, reasons);
+    if (monitorsScenes(draft)) {
+      checkTimeout("scenes", "monitor_timeout_s", draft.scenes.monitorTimeoutS, reasons, MONITOR_TIMEOUT_MESSAGE);
+    }
   }
   if (catalog && runsStep(steps, "trajectory_generation")) {
     const generator = findGenerator(catalog, draft.trajectories.generator);
@@ -166,8 +173,12 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
       }
     }
   }
-  if (runsStep(steps, "trajectory_generation") && (!isSet(draft.trajectories.timeoutS) || (draft.trajectories.timeoutS ?? 0) <= 0)) {
-    reasons.push(local("trajectories", null, "timeout_s", "The timeout is above 0 seconds."));
+  if (runsStep(steps, "trajectory_generation")) {
+    checkTimeout("trajectories", "timeout_s", draft.trajectories.timeoutS, reasons);
+    checkFailureBudget("trajectories", draft.trajectories.failureBudget, reasons);
+    if (monitorsTrajectories(draft)) {
+      checkTimeout("trajectories", "monitor_timeout_s", draft.trajectories.monitorTimeoutS, reasons, MONITOR_TIMEOUT_MESSAGE);
+    }
   }
   (runsStep(steps, "simulation") ? draft.runs : []).forEach((run, index) => {
     const stack = catalog ? findStack(catalog, run.stackId) : undefined;
@@ -207,6 +218,19 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
   });
   if (runsStep(steps, "simulation") && draft.runs.length === 0) {
     reasons.push(local("runs", null, "runs", "Add at least one run."));
+  }
+  if (runsStep(steps, "simulation")) {
+    const { execution } = draft;
+    if (execution.timeoutS !== null && execution.timeoutS <= 0) {
+      reasons.push(local("runs", null, "timeout_s", "The timeout is above 0 seconds, or empty for each stack's own default."));
+    }
+    checkFailureBudget("runs", execution.failureBudget, reasons);
+    if (monitorsRuns(draft)) {
+      checkTimeout("runs", "monitor_timeout_s", execution.monitorTimeoutS, reasons, MONITOR_TIMEOUT_MESSAGE);
+    }
+    if (calibrates(draft)) {
+      checkTimeout("runs", "calibration_timeout_s", execution.calibrationTimeoutS, reasons, "The calibration timeout is above 0 seconds.");
+    }
   }
   return reasons;
 }

@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 import { CloseIcon } from "../../../components/icons";
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import { plural, splitClassId } from "../campaignFormat";
-import { FailureBudgetField, Field, FieldIssues, NumberField } from "./fields";
+import { Field, FieldIssues, NumberField } from "./fields";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { countsLabel, expandPattern, planScope, summarizeFolders, type ScopeEntryPlan } from "./scopePlan";
 import type { CatalogState, StepProps } from "./stepTypes";
 import { emptyScopeEntry, type ScopeEntryDraft } from "./wizardState";
 
-const ENTRY_FIELDS = ["quota", "failure_budget"] as const;
+const ENTRY_FIELDS = ["quota"] as const;
 const CLASS_ROWS_SHOWN = 200;
 const NO_CLASSES: readonly never[] = [];
 
@@ -70,11 +70,8 @@ function EntryCard({
         </ul>
       )}
       <div className="wiz-row">
-        <Field label="Quota" htmlFor={`quota-${entry.id}`} hint="Complete cases each FEC needs." tip="How many complete cases every FEC of this entry needs. Each case generates its own scene, with its own seed, and runs the later steps." issues={byField.get("quota")}>
+        <Field label="Quota" htmlFor={`quota-${entry.id}`} hint="Complete cases each FEC needs." tip="How many complete cases every FEC of this entry needs. Each case generates its own scene, with its own seed, and runs the later steps. A case whose last try of a step fails is not replaced." issues={byField.get("quota")}>
           <NumberField id={`quota-${entry.id}`} integer min={1} value={entry.quota} invalid={byField.has("quota")} onChange={(value) => onChange((item) => void (item.quota = value))} />
-        </Field>
-        <Field label="Failure budget" htmlFor={`budget-${entry.id}`} hint="Dropped or failed cases a FEC may use up before it is abandoned." tip="How many dropped or failed cases each FEC may use up. A new case replaces each one until the budget is gone; then the FEC is abandoned. Unlimited never abandons it." issues={byField.get("failure_budget")}>
-          <FailureBudgetField id={`budget-${entry.id}`} value={entry.failureBudget} invalid={byField.has("failure_budget")} onChange={(value) => onChange((item) => void (item.failureBudget = value))} />
         </Field>
       </div>
       {plan && !empty && (
@@ -195,7 +192,7 @@ function CatalogBrowser({ catalog, onPickPattern, onPickClasses, picked }: { cat
   );
 }
 
-/** Scope: the catalog classes a campaign that starts with scene generation covers (picked from the catalog or by pattern) with a quota and failure budget per entry. */
+/** Scope: the catalog classes a campaign that starts with scene generation covers (picked from the catalog or by pattern) with a quota per entry. */
 export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { catalog: CatalogState }) {
   const [activeId, setActiveId] = useState(draft.scope[0]?.id ?? "");
   const active = draft.scope.find((entry) => entry.id === activeId) ?? draft.scope[draft.scope.length - 1];
@@ -248,7 +245,7 @@ export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { cat
           {plan && (
             <p className="wiz-total" role="status">
               <strong>{plural(plan.classes, "FEC")}</strong> selected, <strong>{plural(plan.casesPlanned, "case")}</strong> planned to complete (the quotas added up).
-              <span className="wiz-hint wiz-explain"> Spares and dropped cases come on top.</span>
+              <span className="wiz-hint wiz-explain"> A case whose last try fails is not replaced, so a FEC can end with fewer.</span>
             </p>
           )}
         </div>

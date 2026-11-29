@@ -202,7 +202,7 @@ describe("the preset bar", () => {
   it("saves the draft as a preset without its input", async () => {
     const draft = draftOf((next) => {
       next.name = "two-vessel nightly";
-      next.input.scenarios = [{ id: "s", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 1, failureBudget: 0, uploadedAt: 0 }];
+      next.input.scenarios = [{ id: "s", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 1, uploadedAt: 0 }];
     });
     const { user } = setup(draft);
     await openSaving(user);

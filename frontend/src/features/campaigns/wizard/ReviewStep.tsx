@@ -2,6 +2,7 @@ import { useState } from "react";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural, splitClassId } from "../campaignFormat";
 import { describeReason, reasonsByStep, type Reason } from "./reasons";
+import type { TaskTries } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import { WIZARD_STEP_LABELS, WIZARD_STEPS, type WizardStepId } from "./wizardState";
 
@@ -45,8 +46,43 @@ function ReasonGroup({ step, reasons, onGoTo }: { step: WizardStepId; reasons: r
   );
 }
 
+/** How often each task of the campaign may be tried, and how long each try may take. */
+function TriesAndTimeouts({ tasks }: { tasks: readonly TaskTries[] }) {
+  return (
+    <section className="wiz-tries" aria-label="Tries and timeouts">
+      <h4>Tries and timeouts</h4>
+      <p className="meta wiz-explain">
+        A task that fails or times out starts over, each try with the same timeout. A new try of a generation step takes a new seed; a run and a monitor keep
+        theirs. A case whose last try fails is not replaced.
+      </p>
+      <div className="camp-table-wrap">
+        <table className="camp-table camp-table--dense">
+          <thead>
+            <tr>
+              <th>Task</th>
+              <th>Tries</th>
+              <th>Timeout of each try</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tasks.map((row) => (
+              <tr key={row.task}>
+                <td>{row.task}</td>
+                <td>{row.tries > 1 ? `up to ${row.tries}` : "1"}</td>
+                <td>{row.timeout}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export interface ReviewStepProps {
   yaml: string;
+  /** The campaign's tasks with their tries and timeouts. */
+  tasks: readonly TaskTries[];
   validation: ValidationState;
   /** Whether the validation answers the YAML shown. */
   current: boolean;
@@ -70,8 +106,8 @@ export interface ReviewStepProps {
   explored?: string | null;
 }
 
-/** Review: the generated YAML, the control node's check of it (reasons attached to their steps) and the way to create the campaign. */
-export function ReviewStep({ yaml, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, explored = null }: ReviewStepProps) {
+/** Review: the tries and timeouts, the generated YAML, the control node's check of it (reasons attached to their steps) and the way to create the campaign. */
+export function ReviewStep({ yaml, tasks, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, explored = null }: ReviewStepProps) {
   const [copied, setCopied] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const all = [...localReasons, ...serverReasons];
@@ -151,7 +187,6 @@ export function ReviewStep({ yaml, validation, current, localReasons, serverReas
                   <th>Vessels</th>
                   <th>Obstacles</th>
                   <th>Quota</th>
-                  <th>Failure budget</th>
                 </tr>
               </thead>
               <tbody>
@@ -164,7 +199,6 @@ export function ReviewStep({ yaml, validation, current, localReasons, serverReas
                     <td className="camp-num">{entry.vessel_count}</td>
                     <td className="camp-num">{entry.obstacle_count}</td>
                     <td className="camp-num">{entry.quota}</td>
-                    <td className="camp-num">{entry.failure_budget ?? "unlimited"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -192,6 +226,8 @@ export function ReviewStep({ yaml, validation, current, localReasons, serverReas
           </ul>
         </div>
       )}
+
+      <TriesAndTimeouts tasks={tasks} />
 
       <details className="wiz-yaml" open>
         <summary>

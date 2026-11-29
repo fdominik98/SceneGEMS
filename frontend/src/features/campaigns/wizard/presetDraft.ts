@@ -4,7 +4,10 @@ import { IMPLIED_STEPS } from "../../../domain/cluster/schemas";
 import { DEFAULT_EXPLORATION_QUOTA, DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS, designSpaceSectionOf } from "../../../domain/designSpace/designSpaceConfig";
 import { normalizeSteps } from "./stepPlan";
 import {
+  DEFAULT_CALIBRATION_TIMEOUT_S,
   DEFAULT_CAMPAIGN_SEED,
+  DEFAULT_FAILURE_BUDGET,
+  DEFAULT_MONITOR_TIMEOUT_S,
   DEFAULT_SCENE_GENERATION_TIMEOUT_S,
   DEFAULT_TRAJECTORY_TIMEOUT_S,
   emptyDraft,
@@ -12,12 +15,12 @@ import {
   emptyRun,
   emptyScopeEntry,
   newEntryId,
-  UNLIMITED_FAILURE_BUDGET,
-  type FailureBudgetDraft,
+  withoutHiddenParameters,
   type ParamValues,
   type RetentionPolicy,
   type RunDraft,
   type ScopeEntryDraft,
+  type StepLimitsDraft,
   type WizardDraft,
 } from "./wizardState";
 
@@ -26,6 +29,10 @@ import {
  * `configBuilder.ts`), and the draft becomes a preset's config. A preset has no input section, so
  * the draft starts without input and saving leaves out the uploaded files and picked outputs: they
  * belong to one campaign.
+ *
+ * A config of format 4 states each step's failure budget and timeouts. One of formats 1 to 3 keeps
+ * the timeouts it states (the scene generation's under `domain`) and gets the defaults for the rest;
+ * its failure budgets were a FEC's, which the wizard no longer has.
  */
 
 function record(value: unknown): ConfigObject {
@@ -44,8 +51,36 @@ function numberOr<T>(value: unknown, fallback: T): number | T {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-function failureBudgetOf(value: unknown): FailureBudgetDraft {
-  return value === UNLIMITED_FAILURE_BUDGET ? UNLIMITED_FAILURE_BUDGET : numberOr(value, 0);
+/** The first config format whose steps have their own failure budgets and timeouts. */
+const STEP_LIMITS_FORMAT = 4;
+
+/** A step's section as far as it states limits: format 4's fields, none of an older config's (whose budgets were a FEC's). */
+function limitsSection(config: ConfigObject, name: string): ConfigObject {
+  return typeof config.format === "number" && config.format >= STEP_LIMITS_FORMAT ? record(config[name]) : {};
+}
+
+function stepBudgetOf(section: ConfigObject): number {
+  return numberOr(section.failure_budget, DEFAULT_FAILURE_BUDGET);
+}
+
+/** A step's limits as its section states them, `timeoutS` being the time limit when it states none. */
+function stepLimitsOf(section: ConfigObject, timeoutS: number | null): StepLimitsDraft {
+  return {
+    timeoutS: numberOr(section.timeout_s, timeoutS),
+    failureBudget: stepBudgetOf(section),
+    monitorTimeoutS: numberOr(section.monitor_timeout_s, DEFAULT_MONITOR_TIMEOUT_S),
+  };
+}
+
+function scenesOf(config: ConfigObject): WizardDraft["scenes"] {
+  // Formats 1 to 3 keep the scene generation's time limit in the domain section
+  const before = numberOr(record(config.domain).scene_generation_timeout_s, DEFAULT_SCENE_GENERATION_TIMEOUT_S);
+  return stepLimitsOf(limitsSection(config, "scene_generation"), before);
+}
+
+function executionOf(config: ConfigObject): WizardDraft["execution"] {
+  const section = limitsSection(config, "execution");
+  return { ...stepLimitsOf(section, null), calibrationTimeoutS: numberOr(section.calibration_timeout_s, DEFAULT_CALIBRATION_TIMEOUT_S) };
 }
 
 function scopeOf(config: ConfigObject): ScopeEntryDraft[] {
@@ -57,7 +92,6 @@ function scopeOf(config: ConfigObject): ScopeEntryDraft[] {
       classes: strings(entry.fecs ?? entry.classes),
       patterns: strings(entry.patterns),
       quota: numberOr(entry.quota, null),
-      failureBudget: failureBudgetOf(entry.failure_budget),
     };
   });
   return entries.length > 0 ? entries : [emptyScopeEntry()];
@@ -74,7 +108,6 @@ function domainOf(config: ConfigObject): WizardDraft["domain"] {
     colregsConstants: text("colregs_constants"),
     vesselTypes: text("vessel_types"),
     obstacleTypes: text("obstacle_types"),
-    sceneGenerationTimeoutS: numberOr(domain.scene_generation_timeout_s, DEFAULT_SCENE_GENERATION_TIMEOUT_S),
     enforceLowTcpa: domain.enforce_low_tcpa === true,
   };
 }
@@ -92,11 +125,12 @@ function explorationOf(config: ConfigObject): WizardDraft["exploration"] {
     maxFecs: section.max_fecs === undefined ? DEFAULT_MAX_FECS : section.max_fecs,
     timeoutS: section.timeout_s ?? DEFAULT_EXPLORATION_TIMEOUT_S,
     quota: section.quota ?? DEFAULT_EXPLORATION_QUOTA,
-    failureBudget: failureBudgetOf(section.failure_budget),
+    failureBudget: stepBudgetOf(limitsSection(config, "design_space_exploration")),
   };
 }
 
-const TRAJECTORY_FIELDS = new Set(["generator", "timeout_s", "monitor"]);
+/** The fields of the trajectories section that are not the generator's parameters. */
+const TRAJECTORY_FIELDS = new Set(["generator", "timeout_s", "monitor", "failure_budget", "monitor_timeout_s"]);
 
 function trajectoriesOf(config: ConfigObject, catalog: BuilderCatalog): WizardDraft["trajectories"] {
   const trajectories = record(config.trajectories);
@@ -105,7 +139,9 @@ function trajectoriesOf(config: ConfigObject, catalog: BuilderCatalog): WizardDr
   const parameters: ParamValues = spec?.params_field
     ? { ...record(trajectories[spec.params_field]) }
     : Object.fromEntries(Object.entries(trajectories).filter(([key]) => !TRAJECTORY_FIELDS.has(key)));
-  return { generator, parameters, timeoutS: numberOr(trajectories.timeout_s, DEFAULT_TRAJECTORY_TIMEOUT_S) };
+  const limits = limitsSection(config, "trajectories");
+  // The time limit is a field of every format
+  return { generator, parameters: withoutHiddenParameters(parameters), ...stepLimitsOf({ ...limits, timeout_s: trajectories.timeout_s }, DEFAULT_TRAJECTORY_TIMEOUT_S) };
 }
 
 /**
@@ -184,8 +220,10 @@ export function draftFromConfig(source: Record<string, unknown>, catalog: Builde
     scope: scopeOf(config),
     exploration: explorationOf(config),
     domain: domainOf(config),
+    scenes: scenesOf(config),
     trajectories: trajectoriesOf(config, catalog),
     runs: runs.length > 0 ? runs : [emptyRun()],
+    execution: executionOf(config),
     policy: policyOf(config),
   };
 }

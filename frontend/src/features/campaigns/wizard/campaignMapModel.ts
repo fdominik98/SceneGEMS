@@ -229,8 +229,8 @@ function explorationFacts(draft: WizardDraft): MapFact[] {
 }
 
 function sceneFacts(draft: WizardDraft): MapFact[] {
-  const timeout = draft.domain.sceneGenerationTimeoutS;
-  const facts = [monitorFact(draft.sceneMonitor), timeout !== null && timeout > 0 ? fact(`At most ${timeout} s per scene`, "muted") : fact("No timeout set", "warn")];
+  const timeout = draft.scenes.timeoutS;
+  const facts = [monitorFact(draft.sceneMonitor), timeout !== null && timeout > 0 ? fact(`At most ${timeout} s per try`, "muted") : fact("No timeout set", "warn")];
   if (draft.domain.enforceLowTcpa) {
     facts.push(fact("Low TCPA enforced"));
   }

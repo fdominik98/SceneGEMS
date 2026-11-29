@@ -11,7 +11,7 @@ const catalog: BuilderCatalog = { stacks: parsed.stacks, generators: parsed.traj
 function validDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "sweep";
-  draft.scope = [{ id: "s", classes: [], patterns: ["2vessel_*"], quota: 3, failureBudget: 1 }];
+  draft.scope = [{ id: "s", classes: [], patterns: ["2vessel_*"], quota: 3 }];
   draft.runs = [emptyRun("kinematic.replay")];
   return draft;
 }
@@ -31,17 +31,51 @@ describe("checkDraft", () => {
     expect(messages(draft)).toEqual(["steps/-/name", "input/0/-"]);
   });
 
-  it("checks the quota and the failure budget of each entry", () => {
+  it("checks the quota of each entry", () => {
     const draft = validDraft();
     draft.scope[0].quota = 0;
-    draft.scope.push({ id: "t", classes: ["a/b"], patterns: [], quota: null, failureBudget: -1 });
-    expect(messages(draft)).toEqual(["input/0/quota", "input/1/quota", "input/1/failure_budget"]);
+    draft.scope.push({ id: "t", classes: ["a/b"], patterns: [], quota: null });
+    expect(messages(draft)).toEqual(["input/0/quota", "input/1/quota"]);
   });
 
-  it("accepts an unlimited failure budget", () => {
+  it("checks each step's timeout and failure budget", () => {
     const draft = validDraft();
-    draft.scope[0].failureBudget = "unlimited";
+    Object.assign(draft.scenes, { timeoutS: 0, failureBudget: 21 });
+    Object.assign(draft.trajectories, { timeoutS: null, failureBudget: null });
+    Object.assign(draft.execution, { timeoutS: -1, failureBudget: -1 });
+    expect(messages(draft)).toEqual([
+      "scenes/-/timeout_s",
+      "scenes/-/failure_budget",
+      "trajectories/-/timeout_s",
+      "trajectories/-/failure_budget",
+      "runs/-/timeout_s",
+      "runs/-/failure_budget",
+    ]);
+    expect(checkDraft(draft, catalog).map((reason) => reason.message)).toContain("The failure budget is a whole number from 0 to 20.");
+  });
+
+  it("accepts an empty run timeout, which is each stack's own default", () => {
+    const draft = validDraft();
+    draft.execution.timeoutS = null;
     expect(messages(draft)).toEqual([]);
+  });
+
+  it("checks a monitor's and the calibration's time limit only where they apply", () => {
+    const draft = validDraft();
+    draft.runs[0].monitor = "live";
+    draft.scenes.monitorTimeoutS = null;
+    draft.trajectories.monitorTimeoutS = 0;
+    Object.assign(draft.execution, { monitorTimeoutS: null, calibrationTimeoutS: null });
+    expect(messages(draft)).toEqual([]);
+    draft.sceneMonitor = "post_hoc";
+    draft.trajectoryMonitor = "post_hoc";
+    Object.assign(draft.runs[0], { monitor: "post_hoc", repeats: 2 });
+    expect(messages(draft)).toEqual([
+      "scenes/-/monitor_timeout_s",
+      "trajectories/-/monitor_timeout_s",
+      "runs/-/monitor_timeout_s",
+      "runs/-/calibration_timeout_s",
+    ]);
   });
 
   it("parses customized domain text and flags what is not a YAML mapping", () => {
@@ -129,7 +163,6 @@ function scenario(overrides: Partial<ScenarioFileDraft> = {}): ScenarioFileDraft
     name: "a",
     ref: { sha256: "a".repeat(64), size_bytes: 10, kind: "functional_scenario" },
     quota: 1,
-    failureBudget: 0,
     uploadedAt: NOW - 1000,
     ...overrides,
   };
@@ -159,9 +192,9 @@ describe("checkDraft for partial campaigns", () => {
     draft.trajectories.timeoutS = null;
     expect(checks(draft)).toEqual([]);
     draft.steps = ["scene_generation"];
-    draft.domain.sceneGenerationTimeoutS = null;
+    draft.scenes.timeoutS = null;
     // The scene generation timeout is set on the Scene generation page
-    expect(checks(draft)).toEqual(["scenes//-/scene_generation_timeout_s"]);
+    expect(checks(draft)).toEqual(["scenes//-/timeout_s"]);
     draft.steps = ["trajectory_generation"];
     draft.input.items = [item()];
     expect(checks(draft)).toEqual(["trajectories//-/generator", "trajectories//-/timeout_s"]);
@@ -173,21 +206,20 @@ describe("checkDraft for partial campaigns", () => {
   it("asks scene generation for classes or scenario files", () => {
     const draft = validDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "e", classes: [], patterns: [], quota: 1, failureBudget: 0 }];
+    draft.scope = [{ id: "e", classes: [], patterns: [], quota: 1 }];
     expect(checks(draft)).toEqual(["input//0/-"]);
     draft.input.scenarios = [scenario()];
     expect(checks(draft)).toEqual([]);
   });
 
-  it("checks each scenario file's name, quota and failure budget", () => {
+  it("checks each scenario file's name and quota", () => {
     const draft = validDraft();
     draft.steps = ["scene_generation"];
-    draft.input.scenarios = [scenario({ name: " ", quota: 0 }), scenario({ id: "b", name: "a/b", failureBudget: -1 }), scenario({ id: "c", name: "a" }), scenario({ id: "d", name: "a" })];
+    draft.input.scenarios = [scenario({ name: " ", quota: 0 }), scenario({ id: "b", name: "a/b" }), scenario({ id: "c", name: "a" }), scenario({ id: "d", name: "a" })];
     expect(checks(draft)).toEqual([
       "input/scenario/0/name",
       "input/scenario/0/quota",
       "input/scenario/1/name",
-      "input/scenario/1/failure_budget",
       "input/scenario/3/name",
     ]);
   });

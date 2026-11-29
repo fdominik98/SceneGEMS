@@ -2,10 +2,11 @@ import { Disclosure } from "../../../components/Disclosure";
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import type { CatalogStack, CatalogStacks } from "../../../domain/cluster/campaignApi";
 import { findStack, supportsEnvironment } from "./configBuilder";
-import { Field, FieldIssues, NumberField, ParameterInput } from "./fields";
-import { sentence } from "./fieldTips";
+import { FailureBudgetField, Field, FieldIssues, NumberField, ParameterInput, TimeoutField } from "./fields";
+import { CALIBRATION_TIMEOUT_TIP, FAILURE_BUDGET_TIPS, monitorTimeoutTip, sentence, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { StackPicker } from "./StackPicker";
+import { calibrates, monitorsRuns } from "./stepTries";
 import type { CatalogState, StepProps } from "./stepTypes";
 import { emptyRun, newEntryId, type RunDraft } from "./wizardState";
 
@@ -321,7 +322,67 @@ function WavesInput({ waves, onChange, issues }: { waves: Record<string, unknown
   );
 }
 
-/** Runs: one or more, each with a stack, a monitor, a seed, repeats and the stack's own parameters. */
+/**
+ * The simulation step's timeout and failure budget, the same for every run, with the monitor's time limit while a run
+ * is judged post hoc and the calibration's while a run has repeats.
+ */
+function RunLimits({ draft, update, reasons }: StepProps) {
+  const { execution } = draft;
+  const monitored = monitorsRuns(draft);
+  const repeated = calibrates(draft);
+  const { byField, rest } = splitByField(reasons, ["timeout_s", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), ...(repeated ? ["calibration_timeout_s"] : [])]);
+
+  return (
+    <section className="wiz-subsection" aria-label="Tries and timeouts of the runs">
+      <h4 className="wiz-subhead">Tries and timeouts</h4>
+      <p className="meta wiz-explain">The same for every run. A new try keeps the seed; a case whose last try fails is not replaced.</p>
+      <div className="wiz-row">
+        <TimeoutField
+          id="wiz-run-timeout"
+          placeholder="the stack's default"
+          value={execution.timeoutS}
+          hint="The time limit of each try of a run. Empty: each stack's own default."
+          tip={TIMEOUT_TIPS.runs}
+          issues={byField.get("timeout_s")}
+          onChange={(value) => update((next) => void (next.execution.timeoutS = value))}
+        />
+        <FailureBudgetField
+          id="wiz-run-budget"
+          value={execution.failureBudget}
+          hint="New tries of a failed or timed-out task, in the same case."
+          tip={FAILURE_BUDGET_TIPS.runs}
+          issues={byField.get("failure_budget")}
+          onChange={(value) => update((next) => void (next.execution.failureBudget = value))}
+        />
+        {monitored && (
+          <TimeoutField
+            id="wiz-run-monitor-timeout"
+            label="Monitor timeout"
+            value={execution.monitorTimeoutS}
+            hint="The time limit of each try of the post hoc monitor."
+            tip={monitorTimeoutTip("simulated runs")}
+            issues={byField.get("monitor_timeout_s")}
+            onChange={(value) => update((next) => void (next.execution.monitorTimeoutS = value))}
+          />
+        )}
+        {repeated && (
+          <TimeoutField
+            id="wiz-calibration-timeout"
+            label="Calibration timeout"
+            value={execution.calibrationTimeoutS}
+            hint="The time limit of each try of the calibration of the repeats."
+            tip={CALIBRATION_TIMEOUT_TIP}
+            issues={byField.get("calibration_timeout_s")}
+            onChange={(value) => update((next) => void (next.execution.calibrationTimeoutS = value))}
+          />
+        )}
+      </div>
+      <FieldIssues reasons={rest} />
+    </section>
+  );
+}
+
+/** Runs: one or more, each with a stack, a monitor, a seed, repeats and the stack's own parameters, then the step's tries and timeouts. */
 export function RunsStep({ draft, update, reasons, catalog }: StepProps & { catalog: CatalogState }) {
   if (catalog.stacksLoading) {
     return <p className="meta" role="status">Loading the stacks the control node offers...</p>;
@@ -376,7 +437,7 @@ export function RunsStep({ draft, update, reasons, catalog }: StepProps & { cata
           Add a run
         </button>
       </div>
-      <FieldIssues reasons={own} />
+      <RunLimits draft={draft} update={update} reasons={own} />
       <UnavailableStacks catalog={stacks} />
     </div>
   );

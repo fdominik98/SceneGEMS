@@ -2,58 +2,61 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { FailureBudgetField, Field } from "./fields";
+import { FailureBudgetField, Field, TimeoutField } from "./fields";
 import { parameterTip, sentence } from "./fieldTips";
-import type { FailureBudgetDraft } from "./wizardState";
 
-// The failure budget field: a number of cases, or unlimited.
+// The limits of a step: the failure budget with the tries it gives, and the timeouts.
 
-function Budget({ initial, seen }: { initial: FailureBudgetDraft; seen: FailureBudgetDraft[] }) {
-  const [value, setValue] = useState<FailureBudgetDraft>(initial);
+function Budget({ initial, seen }: { initial: number | null; seen: (number | null)[] }) {
+  const [value, setValue] = useState<number | null>(initial);
   return (
-    <>
-      <label htmlFor="budget">Failure budget</label>
-      <FailureBudgetField
-        id="budget"
-        value={value}
-        onChange={(next) => {
-          seen.push(next);
-          setValue(next);
-        }}
-      />
-    </>
+    <FailureBudgetField
+      id="budget"
+      value={value}
+      tip="What the budget does."
+      onChange={(next) => {
+        seen.push(next);
+        setValue(next);
+      }}
+    />
   );
 }
 
 describe("FailureBudgetField", () => {
-  it("turns unlimited on and off, and brings back the number it replaced", async () => {
-    const seen: FailureBudgetDraft[] = [];
-    render(<Budget initial={3} seen={seen} />);
-    const box = screen.getByLabelText("Failure budget");
-    const unlimited = screen.getByRole("checkbox", { name: "Unlimited" });
-    expect(box).toHaveValue(3);
+  it("takes a number from 0 to 20 and says how many tries it gives", async () => {
+    const seen: (number | null)[] = [];
+    render(<Budget initial={2} seen={seen} />);
+    const box = screen.getByRole("spinbutton", { name: "Failure budget" });
+    expect(box).toHaveValue(2);
+    expect(box).toHaveAttribute("min", "0");
+    expect(box).toHaveAttribute("max", "20");
+    expect(box).toHaveAccessibleDescription("up to 3 tries");
+    expect(screen.getByText("Failure budget")).toHaveAttribute("title", "What the budget does.");
+    expect(screen.queryByRole("checkbox", { name: "Unlimited" })).not.toBeInTheDocument();
 
-    await userEvent.click(unlimited);
-    expect(seen.at(-1)).toBe("unlimited");
-    expect(box).toBeDisabled();
-    expect(box).toHaveValue(null);
-    expect(screen.getByText(/Never abandoned/)).toBeInTheDocument();
-
-    await userEvent.click(unlimited);
-    expect(seen.at(-1)).toBe(3);
-    expect(box).toBeEnabled();
-    expect(box).toHaveValue(3);
-    expect(screen.queryByText(/Never abandoned/)).not.toBeInTheDocument();
+    await userEvent.clear(box);
+    expect(seen.at(-1)).toBeNull();
+    expect(screen.queryByText(/up to/)).not.toBeInTheDocument();
+    await userEvent.type(box, "0");
+    expect(screen.getByText("up to 1 try")).toBeVisible();
+    await userEvent.clear(box);
+    await userEvent.type(box, "25");
+    expect(seen.at(-1)).toBe(25);
+    // Out of range: no tries to promise; the draft check says what is wrong
+    expect(screen.queryByText(/up to 26/)).not.toBeInTheDocument();
   });
+});
 
-  it("starts from 0 when an unlimited budget loaded from a preset is turned off", async () => {
-    const seen: FailureBudgetDraft[] = [];
-    render(<Budget initial="unlimited" seen={seen} />);
-    expect(screen.getByRole("checkbox", { name: "Unlimited" })).toBeChecked();
-    await userEvent.click(screen.getByRole("checkbox", { name: "Unlimited" }));
-    expect(seen).toEqual([0]);
-    await userEvent.type(screen.getByLabelText("Failure budget"), "5");
-    expect(seen.at(-1)).toBe(5);
+describe("TimeoutField", () => {
+  it("is a number of seconds named Timeout, and says what an empty box means", async () => {
+    const seen: (number | null)[] = [];
+    render(<TimeoutField id="timeout" value={null} tip="How long a try may take." placeholder="the stack's default" onChange={(next) => seen.push(next)} />);
+    const box = screen.getByRole("spinbutton", { name: "Timeout" });
+    expect(box).toHaveValue(null);
+    expect(box).toHaveAttribute("placeholder", "the stack's default");
+    expect(screen.getByText("s")).toBeVisible();
+    await userEvent.type(box, "9");
+    expect(seen.at(-1)).toBe(9);
   });
 });
 

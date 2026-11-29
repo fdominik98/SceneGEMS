@@ -3,7 +3,8 @@ import { SCOPE_FORM } from "../../../domain/designSpace/designSpaceScope";
 import { DesignSpaceSpecificationEditor } from "../../workbench/designSpace/DesignSpaceSpecificationEditor";
 import { editedLabel } from "../../workbench/designSpace/explorationInputStore";
 import { ScopeInput } from "../../workbench/designSpace/ScopeInput";
-import { FailureBudgetField, Field, FieldIssues, NumberField } from "./fields";
+import { FailureBudgetField, Field, FieldIssues, NumberField, TimeoutField } from "./fields";
+import { FAILURE_BUDGET_TIPS, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import type { StepProps } from "./stepTypes";
 
@@ -16,8 +17,9 @@ function serverOnly(reasons: readonly Reason[] | undefined): Reason[] | undefine
 
 /**
  * Design space exploration: the specification (the metamodel and the well-formedness constraints),
- * the scope, the search's limits and, when later steps run, what each explored FEC needs. Written to
- * the config's `design_space_exploration` section; the campaign then takes no input of its own.
+ * the scope, the search's limit, the timeout and failure budget of its tries and, when later steps
+ * run, what each explored FEC needs. Written to the config's `design_space_exploration` section; the
+ * campaign then takes no input of its own.
  */
 export function ExplorationStep({ draft, update, reasons }: StepProps) {
   const { exploration } = draft;
@@ -86,21 +88,8 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
             onChange={(value) => update((next) => void (next.exploration.maxFecs = value))}
           />
         </Field>
-        <Field label="Timeout" htmlFor="wiz-exploration-timeout" hint="How long the search may run; the FECs found until then are kept." tip="The exploration's time limit in seconds. The FECs found until then are used; the campaign does not fail when the time is up." issues={own.byField.get("timeout_s")}>
-          <NumberField
-            id="wiz-exploration-timeout"
-            integer
-            min={1}
-            suffix="s"
-            value={exploration.timeoutS}
-            invalid={own.byField.has("timeout_s")}
-            onChange={(value) => update((next) => void (next.exploration.timeoutS = value))}
-          />
-        </Field>
-      </div>
-      {laterSteps ? (
-        <div className="wiz-row">
-          <Field label="Cases per explored FEC" htmlFor="wiz-exploration-quota" hint="Complete cases every FEC the exploration finds needs." tip="How many complete cases each FEC the exploration finds needs: each case generates its own scene (with its own seed) and runs the later steps." issues={own.byField.get("quota")}>
+        {laterSteps && (
+          <Field label="Cases per explored FEC" htmlFor="wiz-exploration-quota" hint="Complete cases every FEC the exploration finds needs." tip="How many complete cases each FEC the exploration finds needs: each case generates its own scene (with its own seed) and runs the later steps. A case whose last try of a step fails is not replaced." issues={own.byField.get("quota")}>
             <NumberField
               id="wiz-exploration-quota"
               integer
@@ -110,24 +99,28 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
               onChange={(value) => update((next) => void (next.exploration.quota = value))}
             />
           </Field>
-          <Field
-            label="Failure budget per explored FEC"
-            htmlFor="wiz-exploration-budget"
-            hint="Dropped and failed cases a FEC may use up before it is abandoned."
-            tip="How many dropped or failed cases an explored FEC may use up. A new case replaces each one until the budget is gone; then the FEC is abandoned. Unlimited never abandons it."
-            issues={own.byField.get("failure_budget")}
-          >
-            <FailureBudgetField
-              id="wiz-exploration-budget"
-              value={exploration.failureBudget}
-              invalid={own.byField.has("failure_budget")}
-              onChange={(value) => update((next) => void (next.exploration.failureBudget = value))}
-            />
-          </Field>
-        </div>
-      ) : (
-        <p className="meta wiz-explain">The campaign runs the exploration alone, so its FECs need no cases.</p>
-      )}
+        )}
+      </div>
+      {!laterSteps && <p className="meta wiz-explain">The campaign runs the exploration alone, so its FECs need no cases.</p>}
+      <div className="wiz-row">
+        <TimeoutField
+          id="wiz-exploration-timeout"
+          integer
+          value={exploration.timeoutS}
+          hint="How long each try of the search may run; the FECs found until then are kept."
+          tip={TIMEOUT_TIPS.exploration}
+          issues={own.byField.get("timeout_s")}
+          onChange={(value) => update((next) => void (next.exploration.timeoutS = value))}
+        />
+        <FailureBudgetField
+          id="wiz-exploration-budget"
+          value={exploration.failureBudget}
+          hint="New tries of an exploration that fails or finds no FEC."
+          tip={FAILURE_BUDGET_TIPS.exploration}
+          issues={own.byField.get("failure_budget")}
+          onChange={(value) => update((next) => void (next.exploration.failureBudget = value))}
+        />
+      </div>
       <FieldIssues reasons={own.rest} showField />
     </div>
   );

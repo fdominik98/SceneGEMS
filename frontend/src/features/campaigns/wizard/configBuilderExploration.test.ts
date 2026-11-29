@@ -23,39 +23,49 @@ function exploring(steps: WizardDraft["steps"] = ["design_space_exploration", "s
   const draft = emptyDraft();
   draft.name = "explore";
   draft.steps = steps;
-  draft.exploration = { specification: SPECIFICATION, specificationLabel: "the control node's default", scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: "unlimited" };
+  draft.exploration = { specification: SPECIFICATION, specificationLabel: "the control node's default", scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: 4 };
   draft.runs = [{ ...emptyRun("kinematic.replay"), id: "r1" }];
   return draft;
 }
 
 /** `backend/assets/campaign_presets/13_design_space_exploration.yaml` as the control node serves it: no specification, the control node's default applies. */
 const PRESET_13 = parse(`
-format: 3
-name: Design space exploration
+format: 4
+name: "Design space exploration: every three-vessel FEC, one case each"
+description: >-
+  The design space exploration finds every FEC of the default specification with two target
+  ships and no static obstacle (28 FECs, the three-vessel family of the catalog). One case of each
+  runs through scene generation, trajectory generation and a kinematic replay, judged by the post
+  hoc monitor. Change the scope to explore another family; the campaign's FECs are whatever the
+  exploration finds.
 steps: [design_space_exploration, scene_generation, trajectory_generation, simulation]
 design_space_exploration:
-  scope: TS = 2, StaticObstacle = 0
-  max_fecs: 100
+  # The specification is left out: the control node's default (backend/assets/design_space/) is explored.
+  scope: "TS = 2, StaticObstacle = 0"
+  max_fecs: 1000
   timeout_s: 600
   quota: 1
-  failure_budget: 0
+  failure_budget: 2
 domain:
-  scene_generation_timeout_s: 60
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 60
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 1800
+  failure_budget: 2
 execution:
   runs:
-    - stack: {simulation_layer: kinematic, mode: replay}
+    - name: kinematic replay
+      stack: {simulation_layer: kinematic, mode: replay}
       repeats: 1
       monitor: post_hoc
-resources:
-  priority: 0
+  failure_budget: 2
+  monitor_timeout_s: 600
 policy:
   retention: all
-  keep_frames: false
-  seed: 0
+  seed: 20261110
 `) as Record<string, unknown>;
 
 describe("the steps of a campaign that explores", () => {
@@ -88,10 +98,10 @@ describe("the steps of a campaign that explores", () => {
 describe("the config of a campaign that explores", () => {
   it("writes the section and leaves out the scope entries and the input", () => {
     const draft = exploring();
-    draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), kind: "functional_scenario" }, quota: 1, failureBudget: 0, uploadedAt: 0 }];
+    draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), kind: "functional_scenario" }, quota: 1, uploadedAt: 0 }];
     const config = buildCampaignConfig(draft, catalog);
     expect(config.steps).toEqual(["design_space_exploration", "scene_generation"]);
-    expect(config.design_space_exploration).toEqual({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", max_fecs: 50, timeout_s: 300, quota: 2, failure_budget: "unlimited" });
+    expect(config.design_space_exploration).toEqual({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", max_fecs: 50, timeout_s: 300, quota: 2, failure_budget: 4 });
     expect(config.scope).toBeUndefined();
     expect(config.input).toBeUndefined();
   });
@@ -100,7 +110,14 @@ describe("the config of a campaign that explores", () => {
     const draft = exploring(["design_space_exploration"]);
     draft.exploration.maxFecs = null;
     draft.exploration.specification = "";
-    expect(buildCampaignConfig(draft, catalog).design_space_exploration).toEqual({ scope: "TS = 2, StaticObstacle = 0", max_fecs: null, timeout_s: 300, quota: 2, failure_budget: "unlimited" });
+    expect(buildCampaignConfig(draft, catalog).design_space_exploration).toEqual({ scope: "TS = 2, StaticObstacle = 0", max_fecs: null, timeout_s: 300, quota: 2, failure_budget: 4 });
+  });
+
+  it("gives the exploration of a config before format 4 the default failure budget: its budget was every explored FEC's", () => {
+    const section = { scope: "TS = 2", max_fecs: 100, timeout_s: 120, quota: 3, failure_budget: "unlimited" };
+    const draft = draftFromConfig({ format: 3, name: "older", steps: ["design_space_exploration"], design_space_exploration: section }, catalog);
+    expect(draft.exploration).toMatchObject({ maxFecs: 100, timeoutS: 120, quota: 3, failureBudget: 2 });
+    expect(draftFromConfig({ format: 4, name: "newer", steps: ["design_space_exploration"], design_space_exploration: { ...section, failure_budget: 0 } }, catalog).exploration.failureBudget).toBe(0);
   });
 
   it("has no section when the campaign does not explore", () => {
@@ -110,7 +127,7 @@ describe("the config of a campaign that explores", () => {
   it("reads the section back as the draft that builds the same config", () => {
     const config = buildCampaignConfig(exploring(), catalog);
     const draft = draftFromConfig(config, catalog);
-    expect(draft.exploration).toMatchObject({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: "unlimited" });
+    expect(draft.exploration).toMatchObject({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: 4 });
     expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual(JSON.parse(JSON.stringify(config)));
     expect(presetConfigOf(exploring(), catalog).design_space_exploration).toEqual(config.design_space_exploration);
   });
@@ -118,8 +135,8 @@ describe("the config of a campaign that explores", () => {
   it("reads a preset that leaves the specification to the control node, and builds it again without one", () => {
     const draft = draftFromConfig(PRESET_13, catalog);
     expect(draft.steps).toEqual(["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"]);
-    expect(draft.exploration).toMatchObject({ specification: "", scope: "TS = 2, StaticObstacle = 0", maxFecs: 100, quota: 1, failureBudget: 0 });
-    expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual(PRESET_13);
+    expect(draft.exploration).toMatchObject({ specification: "", scope: "TS = 2, StaticObstacle = 0", maxFecs: 1000, timeoutS: 600, quota: 1, failureBudget: 2 });
+    expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual({ ...PRESET_13, resources: { priority: 0 }, policy: { retention: "all", keep_frames: false, seed: 20261110 } });
   });
 
   it("starts such a preset from the control node's default, which the wizard then shows and sends", () => {
@@ -161,6 +178,16 @@ describe("the checks of a campaign that explores", () => {
   it("does not ask for cases per FEC when the exploration runs alone", () => {
     const draft = exploring(["design_space_exploration"]);
     draft.exploration.quota = null;
+    expect(problems(draft)).toEqual([]);
+  });
+
+  it("asks for the exploration's own failure budget, also when it runs alone", () => {
+    const draft = exploring(["design_space_exploration"]);
+    for (const failureBudget of [null, -1, 21, 1.5]) {
+      draft.exploration.failureBudget = failureBudget;
+      expect(problems(draft)).toEqual([["exploration", "failure_budget", "The failure budget is a whole number from 0 to 20."]]);
+    }
+    draft.exploration.failureBudget = 20;
     expect(problems(draft)).toEqual([]);
   });
 });

@@ -105,10 +105,10 @@ describe("items from uploads", () => {
     expect(made).toMatchObject({ name: "head_on", source: { file: "head_on.json" }, uploadedAt: NOW, ref: { kind: "scene" } });
   });
 
-  it("makes a scenario with quota 1 and failure budget 0, a name without a slash and a name of its own", () => {
+  it("makes a scenario with quota 1, a name without a slash and a name of its own", () => {
     const functional = artifactRefSchema.parse(sampleArtifactRef({ kind: "functional_scenario", media_type: "text/plain" }));
     const made = scenarioFromUpload("my_head_on.problem", functional, ["my_head_on"], NOW);
-    expect(made).toMatchObject({ name: "my_head_on 2", fileName: "my_head_on.problem", quota: 1, failureBudget: 0, uploadedAt: NOW });
+    expect(made).toMatchObject({ name: "my_head_on 2", fileName: "my_head_on.problem", quota: 1, uploadedAt: NOW });
     expect(scenarioFromUpload("a/b.problem", functional, [], NOW).name).toBe("b");
   });
 });
@@ -153,7 +153,7 @@ describe("functional scenarios from the FECs an exploration found", () => {
     expect(exploredFecLabel("2vessel/head_on")).toBe("2vessel/head_on");
   });
 
-  it("makes a scenario with the entry's name, quota 1, failure budget 0 and its source", () => {
+  it("makes a scenario with the entry's name, quota 1 and its source", () => {
     const scenario = scenarioFromOutput("Two vessels", "x1", FEC, []);
     expect(scenario).toMatchObject({
       name: "Two vessels FEC 12",
@@ -161,7 +161,6 @@ describe("functional scenarios from the FECs an exploration found", () => {
       source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00012" },
       ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 },
       quota: 1,
-      failureBudget: 0,
       uploadedAt: null,
     });
     expect(scenario?.ref).not.toHaveProperty("pointer");

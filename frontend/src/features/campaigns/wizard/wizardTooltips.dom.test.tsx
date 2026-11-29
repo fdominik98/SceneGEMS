@@ -107,8 +107,8 @@ describe("every configuration field of the wizard has a tooltip", () => {
       { catalog: CATALOG },
       draftOf((draft) => {
         draft.input.scenarios = [
-          { id: "s1", fileName: "a.problem", name: "a", ref: FUNCTIONAL_SCENARIO, quota: 1, failureBudget: 0, uploadedAt: Date.now() },
-          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, quota: 1, failureBudget: "unlimited", uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" } },
+          { id: "s1", fileName: "a.problem", name: "a", ref: FUNCTIONAL_SCENARIO, quota: 1, uploadedAt: Date.now() },
+          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, quota: 1, uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" } },
         ];
       })
     ));
@@ -127,10 +127,10 @@ describe("every configuration field of the wizard has a tooltip", () => {
 
   it("on the Design space exploration page", () => check(ExplorationStep, {}, draftOf((draft) => void (draft.steps = ["design_space_exploration", "scene_generation"]))));
 
-  it("on the Scene generation page", () => check(ScenesStep, {}, draftOf()));
+  it("on the Scene generation page, monitored", () => check(ScenesStep, {}, draftOf((draft) => void (draft.sceneMonitor = "post_hoc"))));
 
   it("on the Trajectory generation page, both generators", () => {
-    check(TrajectoriesStep, { catalog: CATALOG }, draftOf());
+    check(TrajectoriesStep, { catalog: CATALOG }, draftOf((draft) => void (draft.trajectoryMonitor = "post_hoc")));
     check(TrajectoriesStep, { catalog: CATALOG }, draftOf((draft) => void (draft.trajectories.generator = "straight")));
   });
 
@@ -144,6 +144,8 @@ describe("every configuration field of the wizard has a tooltip", () => {
         const ardupilot = emptyRun("ardupilot_sim.replay", "post_hoc");
         const gazebo = emptyRun("gazebo_custom.replay", "post_hoc");
         gazebo.waves = {};
+        // Repeats and a post hoc monitor show every time limit of the step
+        ardupilot.repeats = 3;
         draft.runs = [usvNavigation, ardupilot, gazebo];
       })
     ));

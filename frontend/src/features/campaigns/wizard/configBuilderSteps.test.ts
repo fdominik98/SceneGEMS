@@ -5,7 +5,7 @@ import { sampleCatalogStacks } from "../../../test/fixtures/campaignCatalog";
 import { buildCampaignConfig, buildCampaignYaml, stagesOf, type BuilderCatalog } from "./configBuilder";
 import { emptyDraft, emptyRun, type InputItemDraft, type ScenarioFileDraft, type WizardDraft } from "./wizardState";
 
-/** The config for every choice of steps and every kind of input (design doc 6.3, format 3). */
+/** The config for every choice of steps and every kind of input (design doc 6.3; format 4). */
 
 const parsedCatalog = catalogStacksSchema.parse(sampleCatalogStacks);
 const catalog: BuilderCatalog = { stacks: parsedCatalog.stacks, generators: parsedCatalog.trajectory_generators };
@@ -17,7 +17,7 @@ const SHA_C = "c".repeat(64);
 function baseDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "partial";
-  draft.scope = [{ id: "s1", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2, failureBudget: 0 }];
+  draft.scope = [{ id: "s1", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
   draft.runs = [{ ...emptyRun("kinematic.usv_navigation", "post_hoc"), id: "r1", name: "usv" }];
   return draft;
 }
@@ -29,7 +29,6 @@ function scenario(overrides: Partial<ScenarioFileDraft> = {}): ScenarioFileDraft
     name: "my_head_on",
     ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" },
     quota: 3,
-    failureBudget: 1,
     uploadedAt: 1,
     ...overrides,
   };
@@ -51,9 +50,9 @@ function keysOf(draft: WizardDraft): string[] {
 }
 
 describe("buildCampaignConfig steps", () => {
-  it("writes format 3 and the steps in chain order", () => {
+  it("writes format 4 and the steps in chain order", () => {
     const config = buildCampaignConfig(baseDraft(), catalog);
-    expect(config.format).toBe(3);
+    expect(config.format).toBe(4);
     expect(config.steps).toEqual(["scene_generation", "trajectory_generation", "simulation"]);
   });
 
@@ -64,25 +63,26 @@ describe("buildCampaignConfig steps", () => {
     draft.trajectoryMonitor = "post_hoc";
     const config = buildCampaignConfig(draft, catalog);
     expect(Object.keys(config)).toEqual(["format", "name", "steps", "scope", "domain", "scene_generation", "resources", "policy"]);
-    expect(config.scene_generation).toEqual({ monitor: "post_hoc" });
+    expect(config.scene_generation).toEqual({ monitor: "post_hoc", timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 });
     expect(config.steps).toEqual(["scene_generation"]);
   });
 
-  it("leaves the scene monitor out while it is none, and the section with it", () => {
+  it("writes the scene section's limits while the campaign generates scenes, the monitor only while it is post hoc", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation", "trajectory_generation"];
+    expect(buildCampaignConfig(draft, catalog).scene_generation).toEqual({ timeout_s: 60, failure_budget: 2 });
+    draft.steps = ["trajectory_generation"];
+    draft.input.items = [item()];
     expect(keysOf(draft)).not.toContain("scene_generation");
-    draft.sceneMonitor = "post_hoc";
-    expect(keysOf(draft)).toContain("scene_generation");
   });
 
   it("writes the trajectory monitor last in the trajectories section, only when it is post hoc", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation", "trajectory_generation"];
-    expect(buildCampaignConfig(draft, catalog).trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 1800 });
+    expect(buildCampaignConfig(draft, catalog).trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 1800, failure_budget: 2 });
     draft.trajectoryMonitor = "post_hoc";
     const trajectories = buildCampaignConfig(draft, catalog).trajectories as Record<string, unknown>;
-    expect(Object.keys(trajectories)).toEqual(["generator", "timeout_s", "monitor"]);
+    expect(Object.keys(trajectories)).toEqual(["generator", "timeout_s", "monitor", "failure_budget", "monitor_timeout_s"]);
     expect(trajectories.monitor).toBe("post_hoc");
   });
 
@@ -95,6 +95,7 @@ describe("buildCampaignConfig steps", () => {
     draft.steps = ["trajectory_generation", "simulation"];
     draft.input.items = [item()];
     expect(keysOf(draft)).toEqual(["format", "name", "steps", "input", "trajectories", "execution", "resources", "policy"]);
+    expect(buildCampaignConfig(draft, catalog).execution).toMatchObject({ failure_budget: 2, monitor_timeout_s: 600 });
   });
 
   it("does not write the scene generation settings of the domain when the campaign starts later", () => {
@@ -146,16 +147,16 @@ describe("buildCampaignConfig input", () => {
     draft.steps = ["scene_generation"];
     draft.input.scenarios = [
       scenario(),
-      scenario({ id: "sc2", name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario", media_type: "application/json" }, quota: 1, failureBudget: null }),
-      scenario({ id: "sc3", name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2, failureBudget: "unlimited" }),
+      scenario({ id: "sc2", name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario", media_type: "application/json" }, quota: 1 }),
+      scenario({ id: "sc3", name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2 }),
     ];
     const config = buildCampaignConfig(draft, catalog);
-    expect(Object.keys(config)).toEqual(["format", "name", "steps", "scope", "input", "domain", "resources", "policy"]);
+    expect(Object.keys(config)).toEqual(["format", "name", "steps", "scope", "input", "domain", "scene_generation", "resources", "policy"]);
     expect(config.input).toEqual({
       functional_scenarios: [
-        { name: "my_head_on", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 3, failure_budget: 1 },
+        { name: "my_head_on", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 3 },
         { name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 1 },
-        { name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2, failure_budget: "unlimited" },
+        { name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2 },
       ],
     });
   });
@@ -164,29 +165,29 @@ describe("buildCampaignConfig input", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
     draft.input.scenarios = [
-      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null, quota: 2, failureBudget: 0 }),
+      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null, quota: 2 }),
     ];
     const config = buildCampaignConfig(draft, catalog);
     expect(config.input).toEqual({
-      functional_scenarios: [{ name: "Two vessels FEC 3", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 2, failure_budget: 0 }],
+      functional_scenarios: [{ name: "Two vessels FEC 3", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 2 }],
     });
   });
 
   it("drops scope entries that name nothing while scenario files give the campaign something to run, and the scope when none is left", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1, failureBudget: 0 }];
+    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1 }];
     draft.input.scenarios = [scenario()];
     expect(keysOf(draft)).not.toContain("scope");
-    draft.scope.push({ id: "real", classes: ["a/b"], patterns: [], quota: 2, failureBudget: 0 });
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ fecs: ["a/b"], quota: 2, failure_budget: 0 }]);
+    draft.scope.push({ id: "real", classes: ["a/b"], patterns: [], quota: 2 });
+    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ fecs: ["a/b"], quota: 2 }]);
   });
 
   it("keeps an empty scope entry when there are no scenario files, so the control node and the draft check report it", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1, failureBudget: 0 }];
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ quota: 1, failure_budget: 0 }]);
+    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1 }];
+    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ quota: 1 }]);
   });
 
   it("takes scene items from Campaign History or files for trajectory generation, without a scope", () => {
