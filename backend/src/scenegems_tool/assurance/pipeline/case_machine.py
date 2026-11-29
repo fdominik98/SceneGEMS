@@ -3,10 +3,10 @@
 The exploration case of a campaign that explores the design space (the one case of the class
 exploration) starts at explore_design_space. When its job succeeds, every FEC it found
 becomes a class explored/<index> of the campaign, pinned by its functional scenario artifact
-(which the exploration case holds), with the quota and failure budget of the config; the
-classes are open when later steps run their cases and complete at once otherwise. The
-exploration case is then ready and is completed without a verdict. An exploration that finds
-no FEC drops the case, which abandons its class and so ends the campaign.
+(which the exploration case holds), with the quota of the config; the classes are open when
+later steps run their cases and complete at once otherwise. The exploration case is then
+ready and is completed without a verdict. An exploration that finds no FEC drops the case,
+so its class ends partial and the campaign ends.
 
 Every other case starts active at the stage of the first step cases run, from its input:
 a catalog class's content, a functional scenario given as content or an explored FEC (generate_scene), an
@@ -19,26 +19,40 @@ set gets its monitor job beside the next step's job; the monitor's result is the
 pending verdict. Every move goes through CaseStore.move_case with the version the case was
 read at.
 
-It leaves the pipeline early as
+Tries (config format 4). Each job is one try of its task. A try fails when its job fails or
+expires (a timeout, a lost worker node, an error that is retryable), or when the job succeeds
+without a usable result: a scene that is not valid, trajectories that are not valid or not
+complete, an exploration that found no FEC because its time ran out or it was stopped. While
+the failure budget of the task's step (CampaignConfig.failure_budget_of, a monitor and a
+calibration under the step they judge) allows another, the task starts over in the same case:
+a new pipeline job and job (PayloadBuilder.retry_submission), with a new seed for a generation
+task. A failure a new try cannot change starts no new try: a failure that is not retryable (a
+refused payload, a missing artifact, an attended run nobody started), a cancel, an exploration
+that ended exhausted or unsatisfiable. The engine judges every try when its job ends
+(pipeline_job.outcome). The outputs of a try another follows are kept only under retention all
+(held by the case as try:<t>:<role>). Before format 4 every budget is 0: a job has three
+attempts with the same seed instead, and no task starts over.
+
+A case leaves the pipeline early, on its task's last try (from format 4 on its reason then
+starts with "on try n of m: "), as
 
     dropped    the scene is invalid, or the trajectory generator found no trajectory, or no
                complete one while a simulation follows (the reason is recorded;
                trajectories_complete says which); when trajectory generation is the last
                step, a valid but incomplete trajectory set (the best path found) completes
                the case with trajectories_complete false
-    failed     a job ended failed (out of attempts, or a failure that is not retryable), was
+    failed     a job ended failed (out of attempts or tries, or a failure that is not retryable), was
                cancelled by someone else, or returned a result its stage cannot use; the case
                is quarantined with the error
-    cancelled  the campaign stopped, or the coverage controller cut it (above the quota, or
-               its class was abandoned)
+    cancelled  the campaign stopped, or the coverage controller cut it (above the quota)
 
-Dropped and failed cases count against their class's failure budget (the class's dropped
-count). A final case keeps its state; later events of its jobs change nothing, and the jobs
-it still has are cancelled.
+A dropped or failed case is not replaced: its class ends partial when fewer than its quota of
+cases complete. A final case keeps its state; later events of its jobs change nothing, and the
+jobs it still has are cancelled.
 
-Events are processed once: the step of an event already in the case's progress is skipped,
-so a job with several terminal-looking events (an expired lease, then a failure) is handled
-once.
+Events are processed once: the step of an event already in the case's progress is skipped, and
+so is an event of a try other than the one that runs now, so a job with several
+terminal-looking events (an expired lease, then a failure) is handled once.
 """
 
 import logging
@@ -52,9 +66,10 @@ from scenegems_tool.assurance.campaign.campaign_inputs import explored_class_spe
 from scenegems_tool.assurance.pipeline import retention
 from scenegems_tool.assurance.pipeline.campaign_context import CampaignContext, CampaignContexts
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadError
-from scenegems_tool.assurance.pipeline.pipeline_queries import job_facts, unfinished_jobs_of_cases
+from scenegems_tool.assurance.pipeline.pipeline_queries import job_facts, job_record, unfinished_jobs_of_cases
 from scenegems_tool.assurance.pipeline.stage_graph import EXPLORATION_STEP, GENERATION_MONITORS, SCENE_MONITOR_STEP, SCENE_STEP, TRAJECTORIES_MONITOR_STEP, TRAJECTORIES_STEP, CaseProgress, Step
 from scenegems_tool.assurance.pipeline.verdicts import (
+    RESULT_FIELD_ROLES,
     ResultError,
     is_sensitive,
     new_calibration_result,
@@ -77,6 +92,7 @@ from scenegems_tool.persistence.schema import (
     MonitorImplementation,
     PipelineStage,
     StepKind,
+    TryOutcome,
     VerdictState,
 )
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, UNSET, AssuranceStores, CaseConflict, CaseRecord, NewCase, PipelineJobEvent
@@ -93,6 +109,9 @@ STOP_REASONS = {
     "timeout": "the time limit ended the exploration, there may be more",
     "stopped": "the exploration was stopped, there may be more",
 }
+# Stop reasons of an exploration that found no FEC for which a new try, with a new seed, may find one: it was cut short
+RETRIED_STOP_REASONS = ("timeout", "stopped")
+TRY_OUTCOMES = {SUCCEEDED: TryOutcome.SUCCEEDED, FAILED: TryOutcome.FAILED, CANCELLED: TryOutcome.CANCELLED}
 
 
 @dataclass
@@ -127,12 +146,20 @@ def _outcome_of(event: PipelineJobEvent) -> Optional[str]:
     return None
 
 
+def _retryable(event: PipelineJobEvent) -> bool:
+    """Whether a new try may change how the job failed: an expired lease (a lost worker node) or a failure reported retryable (a timeout, an error); not a refused payload, a missing artifact or an attended run nobody started."""
+    if event.kind == JobEventKind.EXPIRED:
+        return True
+    return event.kind == JobEventKind.FAILED and event.detail.get("retryable", True) is not False
+
+
 class CaseMachine:
     def __init__(self, stores: AssuranceStores, session: Session, contexts: CampaignContexts, outbox: StepOutbox):
         self.stores = stores
         self.session = session
         self.contexts = contexts
         self.outbox = outbox
+        self._judged: Optional[str] = None  # the job whose try the event being applied judged already
 
     # Starting cases
 
@@ -191,21 +218,18 @@ class CaseMachine:
         context = self.contexts.get(pipeline_job.campaign_id, self.session, case.config_version)
         if context is None:
             return
+        self._judged = None
         if case.state.is_final:
-            # A job of an ended case: its results are not needed, unless the campaign keeps everything
-            if outcome == SUCCEEDED and context.config.policy.retention != RetentionPolicy.ALL:
-                release_job_references(self.stores, self.session, event.job_id)
+            self._of_ended_case(context, case, event, outcome)
             return
         step = Step.of(pipeline_job.stage, pipeline_job.run_index, pipeline_job.repeat_index)
         progress = CaseProgress(case.progress)
-        if progress.handled(step):
-            return
+        if progress.handled(step) or pipeline_job.try_index != progress.current_try(step):
+            return  # a duplicate, or an event of an earlier try
         self.outbox.events_applied += 1
         progress.mark(step, outcome)
         if outcome != SUCCEEDED:
-            error = event.job_error or event.detail.get("reason") or "no error given"
-            verb = "was cancelled" if outcome == CANCELLED else "failed"
-            self.end(context, case, CaseState.FAILED, f"{step.name} job {event.job_id} {verb}: {error}", progress)
+            self._unsuccessful(context, case, progress, step, event, outcome)
             return
         result = event.job_result or {}
         try:
@@ -221,7 +245,97 @@ class CaseMachine:
             }[step.stage]
             handler(context, case, progress, step, event, result)
         except (ResultError, PayloadError) as error:
-            self.end(context, case, CaseState.FAILED, f"{step.name} job {event.job_id}: {error}", progress)
+            reason = f"{step.name} job {event.job_id}: {error}"
+            self._judge_once(event, TryOutcome.NO_USABLE_RESULT, reason)
+            self.end(context, case, CaseState.FAILED, self._on_try(context, step, pipeline_job.try_index) + reason, progress)
+            return
+        self._judge_once(event, TryOutcome.SUCCEEDED)
+
+    def _of_ended_case(self, context: CampaignContext, case: CaseRecord, event: PipelineJobEvent, outcome: str) -> None:
+        """A job of an ended case: its results are not needed, unless the campaign keeps everything; its try is judged as it ended."""
+        if outcome == SUCCEEDED and context.config.policy.retention != RetentionPolicy.ALL:
+            release_job_references(self.stores, self.session, event.job_id)
+        if event.pipeline_job.outcome is None:
+            self._judge(event, TRY_OUTCOMES[outcome], None if outcome == SUCCEEDED else f"its case was {case.state.value} already")
+
+    def _unsuccessful(self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, outcome: str) -> None:
+        """A job that failed or was cancelled: the next try of its task while one may change it and its budget allows, else the case fails."""
+        error = event.job_error or event.detail.get("reason") or "no error given"
+        verb = "was cancelled" if outcome == CANCELLED else "failed"
+        reason = f"{step.name} job {event.job_id} {verb}: {error}"
+        if outcome == FAILED and _retryable(event) and self._start_over(context, case, progress, step, event, TryOutcome.FAILED, reason):
+            return
+        self._judge(event, TRY_OUTCOMES[outcome], reason)
+        self.end(context, case, CaseState.FAILED, self._on_try(context, step, event.pipeline_job.try_index) + reason, progress)
+
+    # Tries
+
+    def _judge(self, event: PipelineJobEvent, outcome: TryOutcome, reason: Optional[str] = None) -> None:
+        self.stores.pipeline.judge_try(event.job_id, outcome, reason, session=self.session)
+        self._judged = event.job_id
+
+    def _judge_once(self, event: PipelineJobEvent, outcome: TryOutcome, reason: Optional[str] = None) -> None:
+        """Judges the event's try unless the handler of the event judged it already."""
+        if self._judged != event.job_id:
+            self._judge(event, outcome, reason)
+
+    @staticmethod
+    def _on_try(context: CampaignContext, step: Step, try_index: int) -> str:
+        """How the reason of a try that ends its case starts: "on try n of m: " from format 4 on, nothing before."""
+        if not context.config.has_step_tries:
+            return ""
+        return f"on try {try_index + 1} of {context.config.failure_budget_of(step.campaign_step) + 1}: "
+
+    def _start_over(
+        self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, outcome: TryOutcome, reason: str, result: Optional[Mapping[str, Any]] = None
+    ) -> bool:
+        """Starts the next try of the step's task when its step's failure budget allows one, judging this try; False, with nothing done, on the last try."""
+        try_index = event.pipeline_job.try_index
+        if try_index >= context.config.failure_budget_of(step.campaign_step):
+            return False
+        previous = job_record(self.session, event.job_id)
+        if previous is None:
+            return False
+        next_try = try_index + 1
+        key = step.idempotency_key(context.campaign_id, case.case_id, next_try)
+        submission = context.builder.retry_submission(step, previous, next_try, case.seed, key)
+        self._judge(event, outcome, reason)
+        self._keep_or_release(context, case, event, result or {}, try_index)
+        progress.start_over(step, next_try)
+        if step.stage == PipelineStage.EXPLORE_DESIGN_SPACE:
+            self._move(case, progress=progress.to_json())  # the exploration case stays at its one stage
+            self.outbox.touched_classes.add((context.campaign_id, case.class_id))
+        else:
+            self._save(context, case, progress)
+        self.stores.pipeline.add_intent(
+            context.campaign_id,
+            case.case_id,
+            step.stage,
+            key,
+            run_index=step.run_index,
+            repeat_index=step.repeat_index,
+            submission=submission.model_dump(mode="json"),
+            try_index=next_try,
+            session=self.session,
+        )
+        logger.info("Case %s (%s): try %d of %s did not succeed (%s); try %d starts", case.case_id, context.scenario_name(case), try_index + 1, step.name, reason, next_try + 1)
+        return True
+
+    def _keep_or_release(self, context: CampaignContext, case: CaseRecord, event: PipelineJobEvent, result: Mapping[str, Any], try_index: int) -> None:
+        """The outputs of a try another follows: held by the case as try:<t>:<role> under retention all, released otherwise."""
+        if context.config.policy.retention != RetentionPolicy.ALL:
+            release_job_references(self.stores, self.session, event.job_id)
+            return
+        if result:
+            roles = {name: f"try:{try_index}:{RESULT_FIELD_ROLES.get(name, name)}" for name in result}
+            record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id, roles)
+
+    def _no_usable_result(self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, reason: str, result: Mapping[str, Any]) -> bool:
+        """A try whose job succeeded without a usable result: True when the task starts over; False on its last try, judged, for the caller to end the case."""
+        if self._start_over(context, case, progress, step, event, TryOutcome.NO_USABLE_RESULT, reason, result):
+            return True
+        self._judge(event, TryOutcome.NO_USABLE_RESULT, reason)
+        return False
 
     def _design_space_explored(self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
         """The exploration's result: one class per FEC found, pinned by its functional scenario artifact, and the exploration case ready."""
@@ -235,7 +349,13 @@ class CaseMachine:
         outcome = STOP_REASONS.get(stop_reason, stop_reason or "no stop reason given")
         if not scenarios:
             message = f": {result['message']}" if result.get("message") else ""
-            self.end(context, case, CaseState.DROPPED, f"the exploration found no FEC ({outcome}){message}", progress)
+            reason = f"the exploration found no FEC ({outcome}){message}"
+            if stop_reason in RETRIED_STOP_REASONS:
+                if self._no_usable_result(context, case, progress, step, event, reason, result):
+                    return
+            else:
+                self._judge(event, TryOutcome.NO_USABLE_RESULT, reason)  # the same specification and scope explore the same: no new try
+            self.end(context, case, CaseState.DROPPED, self._on_try(context, step, event.pipeline_job.try_index) + reason, progress)
             return
         specs = []
         for index, (scenario, counts) in enumerate(zip(scenarios, fecs)):
@@ -258,11 +378,15 @@ class CaseMachine:
         logger.info("Campaign %s explored %d FECs (%s)", context.campaign_id, len(specs), outcome)
 
     def _scene_generated(self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
+        if not result.get("valid") or result.get("evaluation_data") is None:
+            reason = "the scene generation found no valid scene"
+            if self._no_usable_result(context, case, progress, step, event, reason, result):
+                return
+            roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
+            self.end(context, case, CaseState.DROPPED, self._on_try(context, step, event.pipeline_job.try_index) + reason, progress, scene_artifact=roles.get("scene", UNSET))
+            return
         roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
         scene = roles.get("scene", UNSET)
-        if not result.get("valid") or result.get("evaluation_data") is None:
-            self.end(context, case, CaseState.DROPPED, "the scene generation found no valid scene", progress, scene_artifact=scene)
-            return
         due = []
         if context.graph.scene_monitored:
             due.append((SCENE_MONITOR_STEP, context.builder.scene_monitoring(f"{context.scenario_name(case)}#scene", result)))
@@ -272,25 +396,27 @@ class CaseMachine:
         self._intents(context, case, due)
 
     def _trajectories_generated(self, context: CampaignContext, case: CaseRecord, progress: CaseProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
-        roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
-        trajectories = roles.get("trajectory_data", UNSET)
         valid, complete = bool(result.get("valid")), bool(result.get("complete"))
+        on_try = self._on_try(context, step, event.pipeline_job.try_index)
         if not valid or result.get("trajectory_data") is None:
             reason = "the trajectory generator found no trajectories" + (f": {result['error_message']}" if result.get("error_message") else "")
-            self.end(context, case, CaseState.DROPPED, reason, progress, trajectories_artifact=trajectories, trajectories_complete=False)
+            if self._no_usable_result(context, case, progress, step, event, reason, result):
+                return
+            roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
+            self.end(context, case, CaseState.DROPPED, on_try + reason, progress, trajectories_artifact=roles.get("trajectory_data", UNSET), trajectories_complete=False)
             return
         simulates = context.graph.runs_step(CampaignStep.SIMULATION)
-        if not complete and simulates:
-            self.end(
-                context,
-                case,
-                CaseState.DROPPED,
-                "the trajectory generator found no complete trajectories (its best path ends early or still fails a COLREGS rule)",
-                progress,
-                trajectories_artifact=trajectories,
-                trajectories_complete=False,
-            )
-            return
+        if not complete:
+            reason = "the trajectory generator found no complete trajectories (its best path ends early or still fails a COLREGS rule)"
+            if self._no_usable_result(context, case, progress, step, event, reason, result):
+                return
+            if simulates:
+                roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
+                self.end(context, case, CaseState.DROPPED, on_try + reason, progress, trajectories_artifact=roles.get("trajectory_data", UNSET), trajectories_complete=False)
+                return
+            self._judge(event, TryOutcome.SUCCEEDED, reason)  # the last step keeps the incomplete set: it is the case's output
+        roles = record_references(self.stores, self.session, result, ArtifactHolderKind.CASE, case.case_id, context.campaign_id, event.job_id)
+        trajectories = roles.get("trajectory_data", UNSET)
         due = []
         if context.graph.trajectories_monitored:
             due.append((TRAJECTORIES_MONITOR_STEP, context.builder.trajectory_monitoring(f"{context.scenario_name(case)}#trajectories", result)))
@@ -371,7 +497,11 @@ class CaseMachine:
 
     def _repeat_results(self, case: CaseRecord, run_index: int, current_job_id: str, current: Mapping[str, Any]) -> List[Mapping[str, Any]]:
         """The simulation results of every repeat of the run, in repeat order."""
-        jobs = [job for job in self.stores.pipeline.pipeline_jobs_of_case(case.case_id, session=self.session) if job.stage == PipelineStage.SIMULATE and job.run_index == run_index]
+        latest: Dict[int, Any] = {}  # per repeat, its last try: the one that succeeded
+        for job in self.stores.pipeline.pipeline_jobs_of_case(case.case_id, session=self.session):
+            if job.stage == PipelineStage.SIMULATE and job.run_index == run_index and (job.repeat_index not in latest or job.try_index > latest[job.repeat_index].try_index):
+                latest[job.repeat_index] = job
+        jobs = list(latest.values())
         facts = job_facts(self.session, [job.job_id for job in jobs if job.job_id is not None and job.job_id != current_job_id])
         results = []
         for job in sorted(jobs, key=lambda job: job.repeat_index):

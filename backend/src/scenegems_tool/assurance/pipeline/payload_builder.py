@@ -42,6 +42,12 @@ into the payload as it is, except that a trajectory_data item without a pointer 
 artifact store) or with references in their declared fields; both work. Every payload is
 checked with its job type's model (references for shape only) before the engine writes the
 intent, so a payload the control node would refuse never reaches the queue.
+
+Every submission has the config's max_attempts: 1 from format 4 on, where a failed task starts
+over as a new try in its case (retry_submission), and the job default of 3 attempts with the
+same seed before. A new try copies the previous try's job (payload, requirements, priority,
+worker nodes) under its own key; only the seed of a generation stage changes, to
+try_seed(case seed, try), so a simulation, a monitor and a calibration run as they did.
 """
 
 import hashlib
@@ -61,10 +67,11 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     InputRef,
     RunConfig,
     stack_with_retired_entry,
+    try_seed,
 )
 from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, is_explored_class
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
-from scenegems_tool.assurance.pipeline.stage_graph import StageGraph, Step
+from scenegems_tool.assurance.pipeline.stage_graph import SEED_FIELDS, StageGraph, Step
 from scenegems_tool.cluster.fingerprints.comparison import fingerprints_of
 from scenegems_tool.cluster.fingerprints.components import ComponentId, SimulationRunner, images_of
 from scenegems_tool.cluster.protocol.artifacts import ArtifactContent, encode_document, is_reference
@@ -358,8 +365,34 @@ class PayloadBuilder:
             payload=payload,
             requirements=requirements,
             priority=step.priority(resources.priority, self.priority_offsets),
+            max_attempts=self.config.max_attempts,
             idempotency_key=key,
             allowed_worker_nodes=list(resources.worker_nodes),
+        )
+
+    def retry_submission(self, step: Step, previous: Any, try_index: int, case_seed: int, key: str) -> JobSubmission:
+        """The job of a new try of the step's task, from the previous try's job (a JobRecord): the same payload, requirements, priority and worker nodes, under the new key.
+
+        A generation stage gets the seed try_seed(case_seed, try_index); every other stage keeps the
+        previous payload as it was. The payload is checked again, as at the first try.
+        """
+        if try_index < 1:
+            raise ValueError(f"a new try has a try index from 1 up, got {try_index}")
+        if previous.job_type != self.graph.job_type_of(step):
+            raise PayloadError(f"the previous try of {step.name} is a {previous.job_type.value} job, not {self.graph.job_type_of(step).value}")
+        payload = dict(previous.payload)
+        seed_field = SEED_FIELDS.get(step.stage)
+        if seed_field is not None:
+            payload[seed_field] = try_seed(case_seed, try_index)
+        validate_payload(previous.job_type, payload)
+        return JobSubmission(
+            job_type=previous.job_type,
+            payload=payload,
+            requirements=previous.requirements.model_copy(deep=True),
+            priority=previous.priority,
+            max_attempts=self.config.max_attempts,
+            idempotency_key=key,
+            allowed_worker_nodes=list(previous.allowed_worker_nodes),
         )
 
     # Helpers

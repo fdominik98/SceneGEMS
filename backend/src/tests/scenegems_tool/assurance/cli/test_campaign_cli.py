@@ -34,7 +34,7 @@ def campaign_json(**changes) -> dict:
 
 def detail_json(**changes) -> dict:
     classes = [
-        {"fec_id": CLASS_A, "state": "open", "quota": 5, "complete": 3, "dropped": 1, "in_flight": 2, "failure_budget_left": 4, "verdicts": {"0": {"passed": 2, "failed": 1}}},
+        {"fec_id": CLASS_A, "state": "open", "quota": 5, "complete": 3, "dropped": 1, "in_flight": 2, "verdicts": {"0": {"passed": 2, "failed": 1}}},
         {
             "fec_id": "3vessel_0obstacle_scenarios/fec2",
             "state": "complete",
@@ -42,7 +42,6 @@ def detail_json(**changes) -> dict:
             "complete": 5,
             "dropped": 0,
             "in_flight": 0,
-            "failure_budget_left": 5,
             "verdicts": {"0": {"passed": 5}},
         },
     ]
@@ -52,6 +51,7 @@ def detail_json(**changes) -> dict:
         "fecs": 2,
         "fecs_open": 1,
         "fecs_complete": 1,
+        "fecs_partial": 0,
         "fecs_abandoned": 0,
         "quota": 10,
         "complete": 8,
@@ -99,7 +99,7 @@ def test_create_sends_the_yaml_with_its_content_type(tmp_path):
     (request,) = server.requests
     assert request.headers["content-type"] == "application/yaml" and request.content == config.read_bytes()
     assert dict(request.url.params) == {"name": "my name", "start": "true", "kind": "campaign", "origin": "cli"}
-    assert f"campaign smoke ({CAMPAIGN})" in out and "FECs 2: open 1, complete 1, abandoned 0" in out
+    assert f"campaign smoke ({CAMPAIGN})" in out and "FECs 2: open 1, complete 1, partial 0, abandoned 0" in out
 
 
 def test_create_without_options_sends_only_kind_and_origin(tmp_path):
@@ -150,18 +150,21 @@ def test_show_prints_the_summary_and_a_coverage_table():
     assert "desired running, actual running" in out and "started 2026-10-25T12:05:00+00:00" in out
     assert "cases: 8 complete of quota 10, 1 dropped, 2 in flight" in out and "monitor result summaries: failed 1, passed 7" in out
     table_lines = out.split("\n\n", 1)[1].splitlines()
-    assert table_lines[0].split() == ["FEC", "state", "quota", "complete", "dropped", "in", "flight", "budget", "left", "failed", "passed"]
-    assert table_lines[1].split() == [CLASS_A, "open", "5", "3", "1", "2", "4", "1", "2"]
+    assert table_lines[0].split() == ["FEC", "state", "quota", "complete", "dropped", "in", "flight", "failed", "passed"], "a FEC has no failure budget"
+    assert table_lines[1].split() == [CLASS_A, "open", "5", "3", "1", "2", "1", "2"]
     assert table_lines[2].split()[-2:] == ["0", "5"]
 
 
-def test_show_prints_an_unlimited_failure_budget():
+def test_show_counts_partial_fecs_and_reads_an_older_control_node_without_them():
     detail = detail_json()
-    detail["fecs"][0]["failure_budget_left"] = None
+    detail["totals"]["fecs_partial"] = 3
     server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}"): json_response(detail)})
+    assert "FECs 2: open 1, complete 1, partial 3, abandoned 0" in run(server, "show", CAMPAIGN)[1]
+    older = detail_json()
+    del older["totals"]["fecs_partial"]
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}"): json_response(older)})
     code, out, _ = run(server, "show", CAMPAIGN)
-    assert code == 0
-    assert out.split("\n\n", 1)[1].splitlines()[1].split()[:7] == [CLASS_A, "open", "5", "3", "1", "2", "unlimited"]
+    assert code == 0 and "partial 0" in out
 
 
 @pytest.mark.parametrize("control, path", [("start", "start"), ("pause", "pause"), ("drain", "drain"), ("resume", "resume"), ("stop", "stop")])

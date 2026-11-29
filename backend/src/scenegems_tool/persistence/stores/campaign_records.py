@@ -22,6 +22,7 @@ from scenegems_tool.persistence.schema import (
     PipelineStage,
     ScenarioCaseRow,
     StepKind,
+    TryOutcome,
     VerdictState,
 )
 
@@ -32,14 +33,13 @@ EXPLORED_CLASS_PREFIX = "explored/"
 
 @dataclass(frozen=True)
 class ClassSpec:
-    """A class as a new campaign takes it: from the catalog, with its quota and failure budget (None: unlimited)."""
+    """A class as a new campaign takes it: from the catalog, with its quota (the cases it starts)."""
 
     class_id: str
     content_hash: str
     vessel_count: int
     obstacle_count: int
     quota: int
-    failure_budget: Optional[int]
 
 
 @dataclass(frozen=True)
@@ -106,19 +106,14 @@ class ClassRecord:
     vessel_count: int
     obstacle_count: int
     quota: int
-    failure_budget: Optional[int]  # None: unlimited, the class is never abandoned
     complete_count: int
-    dropped_count: int  # dropped and failed cases: the failure budget's use
+    dropped_count: int  # dropped and failed cases
     in_flight_count: int
     state: CampaignClassState
     state_reason: Optional[str]
     created_at: datetime
     updated_at: datetime
     finished_at: Optional[datetime]
-
-    @property
-    def failure_budget_left(self) -> Optional[int]:
-        return None if self.failure_budget is None else self.failure_budget - self.dropped_count
 
     @classmethod
     def from_row(cls, row: CampaignClassRow) -> "ClassRecord":
@@ -129,7 +124,6 @@ class ClassRecord:
             vessel_count=row.vessel_count,
             obstacle_count=row.obstacle_count,
             quota=row.quota,
-            failure_budget=row.failure_budget,
             complete_count=row.complete_count,
             dropped_count=row.dropped_count,
             in_flight_count=row.in_flight_count,
@@ -272,6 +266,8 @@ class OutputRecord:
 
 @dataclass(frozen=True)
 class PipelineJobRecord:
+    """One try of a task of a case: try 0 has the task's idempotency key, try t its key with :try:<t>."""
+
     pipeline_job_id: int
     idempotency_key: str
     campaign_id: str
@@ -283,6 +279,9 @@ class PipelineJobRecord:
     job_id: Optional[str]  # None while it is an intent
     created_at: datetime
     submitted_at: Optional[datetime]
+    try_index: int = 0
+    outcome: Optional[TryOutcome] = None  # how the engine judged the try once its job ended
+    outcome_reason: Optional[str] = None
 
     @property
     def is_intent(self) -> bool:
@@ -302,6 +301,9 @@ class PipelineJobRecord:
             job_id=row.job_id,
             created_at=row.created_at,
             submitted_at=row.submitted_at,
+            try_index=row.try_index,
+            outcome=row.outcome,
+            outcome_reason=row.outcome_reason,
         )
 
 

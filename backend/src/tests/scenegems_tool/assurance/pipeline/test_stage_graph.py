@@ -5,9 +5,12 @@ import pytest
 from scenegems_tool.assurance.campaign import campaign_config_from_dict
 from scenegems_tool.assurance.campaign.campaign_config import DEFAULT_STEPS, CampaignStep
 from scenegems_tool.assurance.pipeline.stage_graph import (
+    JOB_STAGES,
     SCENE_MONITOR_STEP,
     SCENE_STEP,
+    SEED_FIELDS,
     STAGE_PRIORITY_OFFSET,
+    STEP_OF_STAGE,
     TRAJECTORIES_MONITOR_STEP,
     TRAJECTORIES_STEP,
     CaseProgress,
@@ -189,3 +192,36 @@ def test_later_starts_begin_at_their_first_step():
     assert graph.first_stage() == SIMULATE and graph.stage_of(progress) == SIMULATE
     progress.mark(Step(SIMULATE, 0, 0), "recorded")
     assert graph.stage_of(progress) == MONITOR and not graph.ready(progress)
+
+
+def test_a_later_try_of_a_task_has_the_task_s_key_with_its_try():
+    step = Step(SIMULATE, 1, 2)
+    assert step.idempotency_key("c1", 42, 0) == step.idempotency_key("c1", 42) == "campaign:c1:case:42:simulate:1:2", "try 0 keeps the key a job always had"
+    assert step.idempotency_key("c1", 42, 3) == "campaign:c1:case:42:simulate:1:2:try:3"
+    assert SCENE_STEP.idempotency_key("c1", 42, 1) == "campaign:c1:case:42:generate_scene:try:1"
+    with pytest.raises(ValueError):
+        step.idempotency_key("c1", 42, -1)
+
+
+def test_monitors_and_calibrations_use_the_budget_of_the_step_they_judge():
+    assert set(STEP_OF_STAGE) == set(JOB_STAGES), "every stage that runs a job has a step whose budget its tries use"
+    assert STEP_OF_STAGE[PipelineStage.MONITOR_SCENE] == SCENE_MONITOR_STEP.campaign_step == CampaignStep.SCENE_GENERATION
+    assert TRAJECTORIES_MONITOR_STEP.campaign_step == TRAJECTORIES_STEP.campaign_step == CampaignStep.TRAJECTORY_GENERATION
+    assert {Step(MONITOR, 0).campaign_step, Step(CALIBRATE, 0).campaign_step, Step(SIMULATE, 0, 0).campaign_step} == {CampaignStep.SIMULATION}
+    assert Step(PipelineStage.EXPLORE_DESIGN_SPACE).campaign_step == CampaignStep.DESIGN_SPACE_EXPLORATION
+
+
+def test_only_the_generation_stages_change_their_seed_on_a_new_try():
+    assert SEED_FIELDS == {PipelineStage.EXPLORE_DESIGN_SPACE: "random_seed", PipelineStage.GENERATE_SCENE: "seed", PipelineStage.GENERATE_TRAJECTORIES: "seed"}
+
+
+def test_a_task_that_starts_over_is_not_handled_and_its_try_is_kept_in_the_progress():
+    progress = CaseProgress()
+    progress.mark(SCENE_STEP, "succeeded")
+    assert "tries" not in progress.to_json(), "the progress of a case without tries keeps its shape"
+    progress.start_over(SCENE_STEP, 1)
+    assert not progress.handled(SCENE_STEP) and progress.current_try(SCENE_STEP) == 1 and progress.current_try(TRAJECTORIES_STEP) == 0
+    stored = CaseProgress(progress.to_json())
+    assert stored.to_json()["tries"] == {"generate_scene": 1} and stored.current_try(SCENE_STEP) == 1
+    graph = StageGraph(campaign_config_from_dict(config_dict()))
+    assert graph.stage_of(stored) == PipelineStage.GENERATE_SCENE, "the case is back at the stage of the task that starts over"

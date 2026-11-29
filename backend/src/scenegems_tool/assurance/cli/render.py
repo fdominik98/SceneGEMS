@@ -45,7 +45,8 @@ def campaign_summary(campaign: Dict[str, Any]) -> str:
     totals = campaign.get("totals")
     if totals:
         verdicts = ", ".join(f"{state} {count}" for state, count in sorted(totals["verdicts"].items())) or "none yet"
-        lines.append(f"FECs {totals['fecs']}: open {totals['fecs_open']}, complete {totals['fecs_complete']}, abandoned {totals['fecs_abandoned']}")
+        partial = totals.get("fecs_partial", 0)  # absent from an older control node
+        lines.append(f"FECs {totals['fecs']}: open {totals['fecs_open']}, complete {totals['fecs_complete']}, partial {partial}, abandoned {totals['fecs_abandoned']}")
         lines.append(f"cases: {totals['complete']} complete of quota {totals['quota']}, {totals['dropped']} dropped, {totals['in_flight']} in flight")
         lines.append(f"monitor result summaries: {verdicts}")
     return "\n".join(lines)
@@ -117,16 +118,11 @@ def findings_summary(findings: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _budget_left(entry: Dict[str, Any]) -> Any:
-    """The FEC's failure budget left, or unlimited."""
-    return "unlimited" if entry["failure_budget_left"] is None else entry["failure_budget_left"]
-
-
 def coverage_table(classes: List[Dict[str, Any]]) -> str:
     states = sorted({state for entry in classes for state in verdicts_of(entry)})
-    headers = ["FEC", "state", "quota", "complete", "dropped", "in flight", "budget left"] + states
+    headers = ["FEC", "state", "quota", "complete", "dropped", "in flight"] + states
     rows = []
     for entry in classes:
         counts = verdicts_of(entry)
-        rows.append([entry["fec_id"], entry["state"], entry["quota"], entry["complete"], entry["dropped"], entry["in_flight"], _budget_left(entry)] + [counts.get(state, 0) for state in states])
+        rows.append([entry["fec_id"], entry["state"], entry["quota"], entry["complete"], entry["dropped"], entry["in_flight"]] + [counts.get(state, 0) for state in states])
     return table(headers, rows)

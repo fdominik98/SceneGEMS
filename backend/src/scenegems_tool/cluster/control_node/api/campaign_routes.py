@@ -6,7 +6,7 @@ pipeline engine in the control node (P4.4) converges a campaign onto the desired
 routes set. Without Postgres stores the control node mounts unavailable_router instead.
 
     POST CAMPAIGNS_PATH/validate           the same body as create, nothing is created: 200 with {"valid": true, "name", "config_hash",
-                                           "fecs" (fec_id, content hash, counts, quota, failure budget: null when it is unlimited), "cases_planned" (the quotas' sum),
+                                           "fecs" (fec_id, content hash, counts, quota), "cases_planned" (the quotas' sum),
                                            "runs" (index, name, repeatability tier, warnings)}, or the 422 create answers
     POST CAMPAIGNS_PATH?name=&start=&kind=&origin=       create from a config; 201 with the campaign. The body is the config as
                                            YAML text (Content-Type application/yaml, text/yaml or application/x-yaml;
@@ -31,8 +31,8 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
     DELETE <id>                            deletes a final campaign with its rows and references: 204, 404, or 409 until it is
                                            stopped or completed
     GET  <id>                              the campaign with its FECs (fecs: counts, state, verdicts per run and state) and totals
-                                           (fecs, fecs_open, ...); a FEC's failure_budget and failure_budget_left are null when its
-                                           failure budget is unlimited. The class of a design space exploration (exploration) is listed
+                                           (fecs, fecs_open, fecs_complete, fecs_partial, fecs_abandoned, ...); a FEC has no failure
+                                           budget (it starts its quota of cases). The class of a design space exploration (exploration) is listed
                                            in fecs and left out of the totals
     GET  <id>/fecs                         the FECs alone
     GET  <id>/cases?fec_id=&state=&stage=&limit=&offset=      cases by FEC and index

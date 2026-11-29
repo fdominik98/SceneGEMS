@@ -1,6 +1,6 @@
 """Queries the engine needs beyond the store API, on the session of the engine's transaction.
 
-They read jobs by id or key, retire an intent whose case ended before it was submitted, pin
+They read jobs by id or key (a whole job, for the next try of its task), retire an intent whose case ended before it was submitted, pin
 a campaign's fingerprints, and find the jobs of final cases that still run. Each takes the
 caller's session, so it joins the engine's transaction.
 """
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from scenegems_tool.cluster.protocol.jobs import JobState
 from scenegems_tool.persistence.schema import CampaignRow, CaseState, JobRow, PipelineJobRow, ScenarioCaseRow
+from scenegems_tool.persistence.stores import JobRecord
 
 UNFINISHED_JOB_STATES = (JobState.QUEUED, JobState.LEASED, JobState.RUNNING)
 
@@ -62,6 +63,12 @@ def job_facts(session: Session, job_ids: Collection[str]) -> Dict[str, JobFacts]
         )
         for row in rows
     }
+
+
+def job_record(session: Session, job_id: str) -> Optional[JobRecord]:
+    """The job as it is stored now (payload, requirements, priority, worker nodes): what the next try of its task copies."""
+    row = session.execute(select(JobRow).where(JobRow.id == job_id).execution_options(populate_existing=True)).scalar_one_or_none()
+    return None if row is None else JobRecord.from_row(row)
 
 
 def job_id_by_key(session: Session, idempotency_key: str) -> Optional[str]:

@@ -250,7 +250,6 @@ class CaseStore:
                     vessel_count=spec.vessel_count,
                     obstacle_count=spec.obstacle_count,
                     quota=spec.quota,
-                    failure_budget=spec.failure_budget,
                     complete_count=0,
                     dropped_count=0,
                     in_flight_count=0,

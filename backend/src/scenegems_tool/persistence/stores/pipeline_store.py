@@ -4,6 +4,8 @@ Submission is two steps around JobStore.submit: add_intent writes the pipeline j
 idempotency key (in the transaction that moves the case), link_job records the job id once
 the job store returned it. A crash in between leaves an intent without a job; the engine
 resubmits it under the same key, and the job store returns the job it may have created.
+Each try of a task is a pipeline job of its own (try_index); judge_try records how the engine
+judged it once its job ended.
 
 The cursor is a position (transaction id, event id) in job_event. events_after returns the
 events of pipeline jobs after a position, joined with their pipeline job and the job's
@@ -24,7 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from scenegems_tool.cluster.protocol.jobs import JobState
 from scenegems_tool.persistence.clock import Clock, utc_now
-from scenegems_tool.persistence.schema import JobEventKind, JobEventRow, JobRow, PipelineCursorRow, PipelineJobRow, PipelineStage
+from scenegems_tool.persistence.schema import JobEventKind, JobEventRow, JobRow, PipelineCursorRow, PipelineJobRow, PipelineStage, TryOutcome
 from scenegems_tool.persistence.stores.campaign_records import START_OF_EVENTS, CursorPosition, EventBatch, IntentOutcome, PipelineJobEvent, PipelineJobRecord
 from scenegems_tool.persistence.stores.store_session import session_scope
 
@@ -62,14 +64,15 @@ class PipelineStore:
         run_index: Optional[int] = None,
         repeat_index: Optional[int] = None,
         submission: Optional[Dict] = None,
+        try_index: int = 0,
         *,
         session: Optional[Session] = None,
     ) -> IntentOutcome:
         """Writes the intent to submit a job for the case's stage, once per idempotency key.
 
-        submission is the JobSubmission as JSON, kept until the job is linked. A second
-        intent with the same key returns the first one; one that names another case, stage
-        or run raises PipelineJobConflict.
+        submission is the JobSubmission as JSON, kept until the job is linked; try_index
+        numbers the tries of the task. A second intent with the same key returns the first
+        one; one that names another case, stage, run or try raises PipelineJobConflict.
         """
         if stage == PipelineStage.VERDICT:
             raise ValueError("the verdict stage runs no job")
@@ -84,6 +87,7 @@ class PipelineStore:
                     stage=stage,
                     run_index=run_index,
                     repeat_index=repeat_index,
+                    try_index=try_index,
                     submission=submission,
                     created_at=now,
                 )
@@ -92,8 +96,8 @@ class PipelineStore:
             )
             created = scope.execute(statement).scalar_one_or_none() is not None
             row = self._by_key(scope, idempotency_key)
-            if not created and (row.campaign_id, row.case_id, row.stage, row.run_index, row.repeat_index) != (campaign_id, case_id, stage, run_index, repeat_index):
-                raise PipelineJobConflict(f"idempotency key {idempotency_key!r} belongs to case {row.case_id}, stage {row.stage.value}, run {row.run_index}")
+            if not created and (row.campaign_id, row.case_id, row.stage, row.run_index, row.repeat_index, row.try_index) != (campaign_id, case_id, stage, run_index, repeat_index, try_index):
+                raise PipelineJobConflict(f"idempotency key {idempotency_key!r} belongs to case {row.case_id}, stage {row.stage.value}, run {row.run_index}, try {row.try_index}")
             return IntentOutcome(pipeline_job=PipelineJobRecord.from_row(row), created=created)
 
     def link_job(self, idempotency_key: str, job_id: str, *, session: Optional[Session] = None) -> PipelineJobRecord:
@@ -112,6 +116,16 @@ class PipelineStore:
                 scope.flush()
             return PipelineJobRecord.from_row(row)
 
+    def judge_try(self, job_id: str, outcome: TryOutcome, reason: Optional[str] = None, *, session: Optional[Session] = None) -> Optional[PipelineJobRecord]:
+        """Records how the try whose job this is ended; None when no pipeline job has the job. Judging it again overwrites the first judgement."""
+        with session_scope(self._sessions, session) as scope:
+            row = scope.execute(select(PipelineJobRow).where(PipelineJobRow.job_id == job_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+            if row is None:
+                return None
+            row.outcome, row.outcome_reason = outcome, reason
+            scope.flush()
+            return PipelineJobRecord.from_row(row)
+
     def intents_without_job(self, campaign_id: Optional[str] = None, limit: Optional[int] = None, *, session: Optional[Session] = None) -> List[PipelineJobRecord]:
         """Intents not linked to a job yet, oldest first: the ones to (re)submit."""
         with session_scope(self._sessions, session) as scope:
@@ -127,12 +141,12 @@ class PipelineStore:
 
     def get_by_job_id(self, job_id: str, *, session: Optional[Session] = None) -> Optional[PipelineJobRecord]:
         with session_scope(self._sessions, session) as scope:
-            row = scope.execute(select(PipelineJobRow).where(PipelineJobRow.job_id == job_id)).scalar_one_or_none()
+            row = scope.execute(select(PipelineJobRow).where(PipelineJobRow.job_id == job_id).execution_options(populate_existing=True)).scalar_one_or_none()
             return None if row is None else PipelineJobRecord.from_row(row)
 
     def pipeline_jobs_of_case(self, case_id: int, *, session: Optional[Session] = None) -> List[PipelineJobRecord]:
         with session_scope(self._sessions, session) as scope:
-            query = select(PipelineJobRow).where(PipelineJobRow.case_id == case_id).order_by(PipelineJobRow.id)
+            query = select(PipelineJobRow).where(PipelineJobRow.case_id == case_id).order_by(PipelineJobRow.id).execution_options(populate_existing=True)
             return [PipelineJobRecord.from_row(row) for row in scope.execute(query).scalars()]
 
     def job_ids_of_campaign(self, campaign_id: str, states: Optional[Collection[JobState]] = None, *, session: Optional[Session] = None) -> List[str]:

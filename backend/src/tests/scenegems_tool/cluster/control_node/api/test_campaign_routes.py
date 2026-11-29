@@ -190,18 +190,18 @@ def test_showing_a_campaign_gives_coverage_per_class(client, stores):
     by_class = {entry["fec_id"]: entry for entry in view["fecs"]}
     assert by_class[CLASS_A]["complete"] == 2 and by_class[CLASS_A]["verdicts"] == {"0": {"passed": 1, "failed": 1}}
     assert by_class[CLASS_B]["in_flight"] == 1 and by_class[CLASS_B]["verdicts"] == {} and by_class[CLASS_B]["state"] == "open"
-    assert by_class[CLASS_A]["failure_budget_left"] == 1
+    assert "failure_budget" not in by_class[CLASS_A] and "failure_budget_left" not in by_class[CLASS_A], "a FEC has no failure budget"
     assert view["totals"]["verdicts"] == {"passed": 1, "failed": 1} and view["totals"]["complete"] == 2
     assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json() == view["fecs"]
 
 
-def test_an_unlimited_failure_budget_is_null_in_the_views(client):
+def test_a_stored_unlimited_failure_budget_stays_in_the_config_and_reaches_no_view(client):
     config = small_config(scope=[{"classes": [CLASS_A], "quota": 2, "failure_budget": "unlimited"}])
     validated = client.post(f"{CAMPAIGNS_PATH}/validate", content=config, headers=YAML).json()
-    assert [(entry["fec_id"], entry["failure_budget"]) for entry in validated["fecs"]] == [(CLASS_A, None)]
+    assert validated["fecs"][0]["fec_id"] == CLASS_A and "failure_budget" not in validated["fecs"][0]
     campaign_id = create(client, config).json()["campaign_id"]
     (entry,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json()
-    assert (entry["quota"], entry["failure_budget"], entry["failure_budget_left"]) == (2, None, None)
+    assert entry["quota"] == 2 and "failure_budget" not in entry and "failure_budget_left" not in entry
     (version,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/config").json()["versions"]
     assert version["config"]["scope"][0]["failure_budget"] == "unlimited"
 
@@ -340,6 +340,19 @@ def test_run_records_are_filtered(client, stores):
     assert len(client.get(path, params={"limit": 1}).json()) == 1
 
 
+def test_a_partial_fec_is_counted_in_the_totals_and_its_event_is_fec_partial(client, stores):
+    from scenegems_tool.persistence.schema import CampaignClassState, CampaignEventKind
+
+    campaign_id = create(client).json()["campaign_id"]
+    stores.cases.set_class_state(campaign_id, CLASS_A, CampaignClassState.PARTIAL, "1 of 2 cases complete, 1 dropped or failed")
+    stores.campaigns.append_event(campaign_id, CampaignEventKind.CLASS_PARTIAL, {"reason": "1 of 2 cases complete, 1 dropped or failed"}, class_id=CLASS_A)
+    view = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}").json()
+    assert (view["totals"]["fecs_partial"], view["totals"]["fecs_open"], view["totals"]["fecs_abandoned"]) == (1, 1, 0)
+    assert {entry["fec_id"]: entry["state"] for entry in view["fecs"]}[CLASS_A] == "partial"
+    (event,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/events", params={"newest": 1}).json()
+    assert (event["kind"], event["fec_id"]) == ("fec_partial", CLASS_A)
+
+
 def test_events_come_after_an_event_id(client):
     campaign_id = create(client).json()["campaign_id"]
     client.post(f"{CAMPAIGNS_PATH}/{campaign_id}/start")
@@ -420,7 +433,7 @@ def test_validating_a_config_creates_nothing_and_describes_what_a_campaign_would
     view = response.json()
     assert view["valid"] is True and view["name"] == "phase 4 exit campaign"
     assert len(view["config_hash"]) == 64
-    assert [(entry["fec_id"], entry["quota"], entry["failure_budget"]) for entry in view["fecs"]] == [(CLASS_A, 2, 1), (CLASS_B, 2, 1)]
+    assert [(entry["fec_id"], entry["quota"]) for entry in view["fecs"]] == [(CLASS_A, 2), (CLASS_B, 2)]
     assert all(len(entry["content_hash"]) == 64 and entry["vessel_count"] == 2 and entry["obstacle_count"] == 0 for entry in view["fecs"])
     assert view["cases_planned"] == 4
     assert [(run["run_index"], run["repeatability_tier"], run["warnings"]) for run in view["runs"]] == [(0, "exact", [])]

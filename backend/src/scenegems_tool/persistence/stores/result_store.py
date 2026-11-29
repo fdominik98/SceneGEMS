@@ -249,7 +249,6 @@ class ResultStore:
                     class_id=row.class_id,
                     state=row.state,
                     quota=row.quota,
-                    failure_budget=row.failure_budget,
                     complete=row.complete_count,
                     dropped=row.dropped_count,
                     in_flight=row.in_flight_count,

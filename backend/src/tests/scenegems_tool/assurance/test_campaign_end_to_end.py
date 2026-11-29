@@ -39,17 +39,20 @@ QUOTA = 4
 RUNS = ["replay_post_hoc", "usv_navigation_live", "replay_empty"]
 
 STRAIGHT_CAMPAIGN = f"""
-format: 1
+format: 4
 name: local rehearsal, straight
 scope:
-  - classes: [{", ".join(STRAIGHT_CLASSES)}]
+  - fecs: [{", ".join(STRAIGHT_CLASSES)}]
     quota: {QUOTA}
-    failure_budget: 8
+scene_generation:
+  failure_budget: 8
 trajectories:
   generator: straight
   timespan_s: 120
   timeout_s: 300
+  failure_budget: 8
 execution:
+  failure_budget: 8
   runs:
     - name: replay_post_hoc
       stack: {{simulation_layer: kinematic, mode: replay}}
@@ -264,8 +267,8 @@ def test_campaigns_through_every_stage_survive_a_control_node_restart(cluster, a
         left = [job for job in _all(api, "/cluster/jobs", state=state) if job["idempotency_key"].startswith("campaign:")]
         assert left == [], f"{len(left)} campaign jobs are still {state}"
 
-    # The RRT campaign finished too; a class may be abandoned when its searches find no complete plan
+    # The RRT campaign finished too; a class ends partial when its case's searches find no complete plan
     view = finished[rrt["campaign_id"]]
     assert view["actual_state"] == "completed"
-    assert all(entry["state"] in ("complete", "abandoned") for entry in view["fecs"])
+    assert all(entry["state"] in ("complete", "partial") for entry in view["fecs"])
     assert all(entry["complete"] == 1 for entry in view["fecs"] if entry["state"] == "complete")

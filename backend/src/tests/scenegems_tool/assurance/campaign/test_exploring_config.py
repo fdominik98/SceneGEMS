@@ -119,7 +119,7 @@ def test_an_exploring_campaign_starts_with_the_exploration_class_alone():
     validated = validate_campaign_config(campaign_config_from_dict(exploring()))
     (spec,) = validated.classes
     assert spec == exploration_class_spec(validated.config.design_space_exploration)
-    assert (spec.class_id, spec.quota, spec.failure_budget, spec.vessel_count, spec.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0, 0)
+    assert (spec.class_id, spec.quota, spec.vessel_count, spec.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0)
     assert spec.content_hash == exploration_hash(SPECIFICATION, "A = 1, B = 0..2")
     assert validated.runs == ()  # no simulation step, so no run is resolved
 
@@ -139,10 +139,10 @@ def test_the_runs_of_an_exploring_campaign_that_simulates_are_resolved_at_creati
     assert len(validate_campaign_config(campaign_config_from_dict(config)).runs) == 1
 
 
-def test_explored_classes_are_numbered_and_take_the_sections_quota_and_budget():
+def test_explored_classes_are_numbered_and_take_the_sections_quota_alone():
     section = campaign_config_from_dict(exploring(section={**SECTION, "quota": 4, "failure_budget": "unlimited"})).design_space_exploration
     spec = explored_class_spec(12, "b" * 64, 3, 1, section)
-    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota, spec.failure_budget) == ("explored/00012", "b" * 64, 3, 1, 4, None)
+    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota) == ("explored/00012", "b" * 64, 3, 1, 4), "no FEC has a failure budget"
     assert explored_class_id(0) == "explored/00000" and explored_class_id(123456) == "explored/123456"
     assert is_explored_class("explored/00000") and not is_explored_class(EXPLORATION_CLASS_ID) and not is_explored_class("2vessel_0obstacle_scenarios/fec0")
 

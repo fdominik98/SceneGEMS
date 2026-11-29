@@ -11,7 +11,7 @@ steps the campaign does not run are not checked (no runs are resolved without th
 simulation step). Every problem is reported with its reason; nothing is dropped silently.
 
 The result carries what creating the campaign needs: the config as JSON and its hash, and
-the classes with their pinned content hashes, quotas and failure budgets: catalog classes
+the classes with their pinned content hashes and quotas: catalog classes
 in scope order, then the functional scenarios given as content, then the items.
 """
 
@@ -31,7 +31,6 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     InputRef,
     RunConfig,
     StackConfig,
-    budget_limit,
 )
 from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, exploration_class_spec, item_class_spec, scenario_class_spec
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
@@ -174,7 +173,7 @@ def resolve_run(run: RunConfig, run_index: int, resolver: StackResolver, attende
 
 
 def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[ClassSpec, ...], List[str]]:
-    """The classes of the scope in order, each once, with their entry's quota and failure budget."""
+    """The classes of the scope in order, each once, with their entry's quota."""
     reasons: List[str] = []
     chosen: Dict[str, Tuple[int, ClassSpec]] = {}
     for entry_index, entry in enumerate(config.scope):
@@ -201,7 +200,6 @@ def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[
                 vessel_count=scenario_class.vessel_count,
                 obstacle_count=scenario_class.obstacle_count,
                 quota=entry.quota,
-                failure_budget=budget_limit(entry.failure_budget),
             )
             chosen[scenario_class.class_id] = (entry_index, spec)
     return tuple(spec for _, spec in chosen.values()), reasons

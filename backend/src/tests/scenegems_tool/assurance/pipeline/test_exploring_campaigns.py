@@ -5,10 +5,11 @@ from collections import Counter
 import pytest
 
 from scenegems_tool.assurance.campaign import campaign_config_from_dict, validate_campaign_config
+from scenegems_tool.assurance.campaign.campaign_config import try_seed
 from scenegems_tool.assurance.pipeline.case_machine import NO_LATER_STEP
 from scenegems_tool.assurance.pipeline.pipeline_engine import WorkerNodeAvailability
 from scenegems_tool.cluster.protocol.jobs import JobType
-from scenegems_tool.persistence.schema import ArtifactHolderKind, CampaignActualState, CampaignClassState, CampaignEventKind, CampaignKind, CampaignOrigin, CaseState, PipelineStage
+from scenegems_tool.persistence.schema import ArtifactHolderKind, CampaignActualState, CampaignClassState, CampaignEventKind, CampaignKind, CampaignOrigin, CaseState, PipelineStage, TryOutcome
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
 from scenegems_tool.subsystems.design_space_exploration.design_space import exploration_hash
 from tests.scenegems_tool.assurance.pipeline.checks import assert_consistent
@@ -75,7 +76,7 @@ def test_a_new_exploring_campaign_has_the_exploration_class_alone(make_harness):
     harness = make_harness(references=True)
     campaign = _create(harness, exploring_dict(FULL_CHAIN))
     (record,) = _classes(harness, campaign).values()
-    assert (record.class_id, record.quota, record.failure_budget, record.vessel_count, record.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0, 0)
+    assert (record.class_id, record.quota, record.vessel_count, record.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0)
     assert record.content_hash == exploration_hash(SPECIFICATION, SCOPE)
 
 
@@ -98,10 +99,10 @@ def test_the_fecs_an_exploration_finds_run_through_the_rest_of_the_chain(make_ha
     classes = _classes(harness, campaign)
     assert sorted(classes) == [EXPLORATION_CLASS_ID, *EXPLORED]
     assert all(record.state == CampaignClassState.COMPLETE for record in classes.values())
-    assert [(classes[class_id].vessel_count, classes[class_id].obstacle_count, classes[class_id].quota, classes[class_id].failure_budget) for class_id in EXPLORED] == [
-        (2, 0, 2, 1),
-        (2, 0, 2, 1),
-        (3, 1, 2, 1),
+    assert [(classes[class_id].vessel_count, classes[class_id].obstacle_count, classes[class_id].quota) for class_id in EXPLORED] == [
+        (2, 0, 2),
+        (2, 0, 2),
+        (3, 1, 2),
     ]
 
     # Every explored FEC is pinned by its functional scenario artifact, which the exploration case holds
@@ -167,7 +168,7 @@ def test_an_exploration_that_finds_no_fec_drops_its_case_and_ends_the_campaign(m
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"dropped": 1}
     (record,) = _classes(harness, campaign).values()
-    assert (record.class_id, record.state) == (EXPLORATION_CLASS_ID, CampaignClassState.ABANDONED)
+    assert (record.class_id, record.state) == (EXPLORATION_CLASS_ID, CampaignClassState.PARTIAL)
     (exploration,) = _cases(harness, campaign)
     assert exploration.reason == "the exploration found no FEC (the specification has no model): the partial model is inconsistent"
     assert harness.stores.cases.list_explored(campaign.campaign_id) == [] and harness.stores.cases.count_explored(campaign.campaign_id) == 0
@@ -179,7 +180,7 @@ def test_an_exploration_that_fails_ends_the_campaign_without_fecs(make_harness):
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"failed": 1}
     (record,) = _classes(harness, campaign).values()
-    assert record.state == CampaignClassState.ABANDONED
+    assert record.state == CampaignClassState.PARTIAL
     (exploration,) = _cases(harness, campaign)
     assert "explore_design_space job" in exploration.reason and "scripted failure" in exploration.reason
 
@@ -202,19 +203,67 @@ def test_a_fec_without_a_vessel_fails_the_exploration_case_and_adds_no_class(mak
     assert sorted(_classes(harness, campaign)) == [EXPLORATION_CLASS_ID]
 
 
-def test_a_dropped_case_of_an_explored_fec_is_replaced_within_the_configured_failure_budget(make_harness):
-    scripts = {("explored/00000", 0): CaseScript(scene_valid=False), ("explored/00001", 0): CaseScript(scene_valid=False), ("explored/00001", 1): CaseScript(scene_valid=False)}
+def test_a_dropped_case_of_an_explored_fec_is_not_replaced(make_harness):
+    scripts = {("explored/00000", 0): CaseScript(scene_valid=False), ("explored/00001", 1): CaseScript(scene_valid=False)}
     harness = make_harness(references=True, scripts=scripts)
-    campaign = _create(harness, exploring_dict(["design_space_exploration", "scene_generation"], quota=1, failure_budget=1))
+    campaign = _create(harness, exploring_dict(["design_space_exploration", "scene_generation"], quota=2, failure_budget=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
-    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 3, "dropped": 3}
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 5, "dropped": 2}
     classes = _classes(harness, campaign)
     assert (classes["explored/00000"].state, classes["explored/00001"].state, classes["explored/00002"].state) == (
-        CampaignClassState.COMPLETE,
-        CampaignClassState.ABANDONED,
+        CampaignClassState.PARTIAL,
+        CampaignClassState.PARTIAL,
         CampaignClassState.COMPLETE,
     )
     assert [case.state for case in _cases(harness, campaign, "explored/00000")] == [CaseState.DROPPED, CaseState.COMPLETE]
+
+
+def _format_4(config, budget: int = 2):
+    """An exploring config in format 4: the exploration's failure budget is its own tries."""
+    config = dict(config, format=4)
+    config["design_space_exploration"] = dict(config["design_space_exploration"], failure_budget=budget)
+    return config
+
+
+def _exploration_tries(harness, case):
+    tries = sorted(harness.stores.pipeline.pipeline_jobs_of_case(case.case_id), key=lambda pipeline_job: pipeline_job.try_index)
+    return [(pipeline_job, harness.job_store.get(pipeline_job.job_id)) for pipeline_job in tries]
+
+
+def test_an_exploration_whose_time_ran_out_without_a_fec_starts_over_with_the_strided_seed(make_harness):
+    script = CaseScript(explored=[], stop_reason="timeout", tries={1: CaseScript()})
+    harness = make_harness(references=True, scripts={EXPLORATION: script})
+    campaign = _create(harness, _format_4(exploring_dict(["design_space_exploration"])))
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    assert_consistent(harness.stores, campaign.campaign_id)
+    (exploration,) = _cases(harness, campaign)
+    first, second = _exploration_tries(harness, exploration)
+    assert [job.payload["random_seed"] for _, job in (first, second)] == [exploration.seed, try_seed(exploration.seed, 1)]
+    assert (first[0].outcome, second[0].outcome) == (TryOutcome.NO_USABLE_RESULT, TryOutcome.SUCCEEDED)
+    assert first[0].outcome_reason == "the exploration found no FEC (the time limit ended the exploration, there may be more)"
+    assert (exploration.state, exploration.stage, exploration.progress["tries"]) == (CaseState.COMPLETE, PipelineStage.VERDICT, {"explore_design_space": 1})
+    assert sorted(_classes(harness, campaign)) == [EXPLORATION_CLASS_ID, *EXPLORED]
+
+
+def test_an_exhausted_exploration_without_a_fec_starts_no_new_try(make_harness):
+    harness = make_harness(references=True, scripts={EXPLORATION: CaseScript(explored=[], stop_reason="exhausted")})
+    campaign = _create(harness, _format_4(exploring_dict(FULL_CHAIN)))
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    (exploration,) = _cases(harness, campaign)
+    ((pipeline_job, _),) = _exploration_tries(harness, exploration)
+    assert exploration.state == CaseState.DROPPED and exploration.reason == "on try 1 of 3: the exploration found no FEC (every FEC of the design space)"
+    assert pipeline_job.outcome == TryOutcome.NO_USABLE_RESULT
+
+
+def test_a_failed_exploration_starts_over_within_its_own_budget(make_harness):
+    harness = make_harness(references=True, scripts={EXPLORATION: CaseScript(retryable_failures={EXPLORE: 2})})
+    campaign = _create(harness, _format_4(exploring_dict(["design_space_exploration"]), budget=1))
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"failed": 1}
+    (exploration,) = _cases(harness, campaign)
+    assert exploration.reason.startswith("on try 2 of 2: explore_design_space job ")
+    assert [pipeline_job.outcome for pipeline_job, _ in _exploration_tries(harness, exploration)] == [TryOutcome.FAILED, TryOutcome.FAILED]
+    assert _classes(harness, campaign)[EXPLORATION_CLASS_ID].state == CampaignClassState.PARTIAL
 
 
 def test_an_exploring_campaign_stalls_while_no_worker_node_explores(make_harness):

@@ -34,10 +34,20 @@ generated output, not its verdict.
 A run's verdict judges its repeat 0; the other repeats exist for the calibration. Every repeat
 gets a run record.
 
+Each job of a case is a task; from config format 4 on a task whose try fails starts over as a
+new try, a job of its own (pipeline_job.try_index), within the failure budget of its step
+(STEP_OF_STAGE: a monitor and a calibration count under the step they judge). Try 0 has the
+task's idempotency key, try t the key with :try:<t>. A new try of a generation task (exploration,
+scene, trajectories) gets the seed try_seed(case seed, t) in its seed field (SEED_FIELDS); the
+other tasks keep their payload as it was.
+
 A case's progress (scenario_case.progress) records what the engine has handled:
 
     steps     step name (generate_scene, monitor_scene, simulate:0:1, monitor:0, ...) to the job's
               outcome; an event of a step already there is a duplicate and changes nothing
+    tries     step name to the try that runs now, for a task that started over; absent while no
+              task did, so the progress of a case without tries keeps its shape. An event of an
+              earlier try is a duplicate
     runs      per run index: run_records (repeat index to run record id), verdict (the pending
               verdict until the coverage controller completes the case), tier (the stack's
               repeatability tier), calibrated
@@ -83,6 +93,24 @@ JOB_STAGES = tuple(STAGE_JOB_TYPES)
 PER_RUN_STAGES = (PipelineStage.SIMULATE, PipelineStage.MONITOR, PipelineStage.CALIBRATE)
 # The monitor stage of each generation step, and the verdict step it judges
 GENERATION_MONITORS = {PipelineStage.MONITOR_SCENE: StepKind.SCENE, PipelineStage.MONITOR_TRAJECTORIES: StepKind.TRAJECTORIES}
+# The step whose failure budget a stage's tries use: a monitor and a calibration count under the step whose outputs they judge
+STEP_OF_STAGE = {
+    PipelineStage.EXPLORE_DESIGN_SPACE: CampaignStep.DESIGN_SPACE_EXPLORATION,
+    PipelineStage.GENERATE_SCENE: CampaignStep.SCENE_GENERATION,
+    PipelineStage.MONITOR_SCENE: CampaignStep.SCENE_GENERATION,
+    PipelineStage.GENERATE_TRAJECTORIES: CampaignStep.TRAJECTORY_GENERATION,
+    PipelineStage.MONITOR_TRAJECTORIES: CampaignStep.TRAJECTORY_GENERATION,
+    PipelineStage.SIMULATE: CampaignStep.SIMULATION,
+    PipelineStage.MONITOR: CampaignStep.SIMULATION,
+    PipelineStage.CALIBRATE: CampaignStep.SIMULATION,
+}
+# The payload field that holds the seed of a generation stage; a new try sets it to try_seed(case seed, try). The other stages keep theirs
+SEED_FIELDS = {
+    PipelineStage.EXPLORE_DESIGN_SPACE: "random_seed",
+    PipelineStage.GENERATE_SCENE: "seed",
+    PipelineStage.GENERATE_TRAJECTORIES: "seed",
+}
+TRY_KEY_INFIX = ":try:"  # the idempotency key of try t > 0 is the task's key, this and t
 
 
 def stage_priority_offsets(scene_monitored: bool = False, trajectories_monitored: bool = False) -> Dict[PipelineStage, int]:
@@ -134,9 +162,17 @@ class Step:
     def job_type(self) -> JobType:
         return STAGE_JOB_TYPES[self.stage]
 
-    def idempotency_key(self, campaign_id: str, case_id: int) -> str:
-        """The key of the step's pipeline job and job: campaign:<id>:case:<case id>:<step name>."""
-        return f"campaign:{campaign_id}:case:{case_id}:{self.name}"
+    def idempotency_key(self, campaign_id: str, case_id: int, try_index: int = 0) -> str:
+        """The key of the step's pipeline job and job: campaign:<id>:case:<case id>:<step name>, with :try:<t> for a later try t."""
+        if try_index < 0:
+            raise ValueError(f"try indexes start at 0, got {try_index}")
+        key = f"campaign:{campaign_id}:case:{case_id}:{self.name}"
+        return key if try_index == 0 else f"{key}{TRY_KEY_INFIX}{try_index}"
+
+    @property
+    def campaign_step(self) -> CampaignStep:
+        """The step whose failure budget the task's tries use."""
+        return STEP_OF_STAGE[self.stage]
 
     def priority(self, campaign_priority: int, offsets: Mapping[PipelineStage, int] = STAGE_PRIORITY_OFFSET) -> int:
         """The job's priority; the scene and trajectory monitors have one only with their graph's offsets (StageGraph.priority_offsets)."""
@@ -162,11 +198,14 @@ class CaseProgress:
         self.steps: Dict[str, str] = dict(progress.get("steps", {}))
         self.runs: Dict[str, Dict[str, Any]] = {run: dict(state) for run, state in progress.get("runs", {}).items()}
         self.verdicts: Dict[str, Dict[str, Any]] = {step: dict(pending) for step, pending in progress.get("verdicts", {}).items()}
+        self.tries: Dict[str, int] = {step: int(try_index) for step, try_index in progress.get("tries", {}).items()}
 
     def to_json(self) -> Dict[str, Any]:
         progress: Dict[str, Any] = {"steps": dict(self.steps), "runs": {run: dict(state) for run, state in sorted(self.runs.items(), key=lambda item: int(item[0]))}}
         if self.verdicts:
             progress["verdicts"] = {step: dict(pending) for step, pending in self.verdicts.items()}
+        if self.tries:
+            progress["tries"] = dict(self.tries)
         return progress
 
     def handled(self, step: Step) -> bool:
@@ -174,6 +213,15 @@ class CaseProgress:
 
     def mark(self, step: Step, outcome: str) -> None:
         self.steps[step.name] = outcome
+
+    def current_try(self, step: Step) -> int:
+        """The try of the step's task that runs now (0 until it started over)."""
+        return self.tries.get(step.name, 0)
+
+    def start_over(self, step: Step, try_index: int) -> None:
+        """The task starts over as try try_index: the step is not handled any more, and events of earlier tries are duplicates."""
+        self.steps.pop(step.name, None)
+        self.tries[step.name] = try_index
 
     def run(self, run_index: int) -> Dict[str, Any]:
         return self.runs.setdefault(str(run_index), {})

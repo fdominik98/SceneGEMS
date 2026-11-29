@@ -17,7 +17,7 @@ stores take an optional session, so several calls commit together (store_session
     campaign_records.py   snapshots of campaigns, classes, cases, step outputs, pipeline jobs, cursor positions
     campaign_store.py     campaigns with config versions and classes, kinds, states, events, totals, deletion
     case_store.py         classes with their counts and states, cases and their optimistic moves, step outputs
-    pipeline_store.py     intents and links of a case's jobs, the cursor over the job events
+    pipeline_store.py     intents and links of a case's jobs (one per try), how each try ended, the cursor over the job events
     result_records.py     run records, verdicts, coverage and findings
     result_store.py       run records and step verdicts, written once, queries, coverage per class, findings per step
     artifact_records.py   artifact records and references, expiring uploads, unreferenced artifacts for the sweep

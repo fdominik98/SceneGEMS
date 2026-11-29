@@ -46,7 +46,7 @@ Desired and actual states:
              stall_after_s: actual stalled with the
              reason, back to running (or draining) once one appears; a stalled campaign starts
              no new cases
-    complete every class complete or abandoned: actual completed
+    complete every class complete, partial or abandoned: actual completed
 
 A campaign that explores the design space starts with the class exploration alone. Its one
 case runs the exploration; when that succeeds the case machine adds a class per FEC found,
@@ -110,6 +110,8 @@ logger = logging.getLogger(__name__)
 EVENT_KINDS = (JobEventKind.SUCCEEDED, JobEventKind.FAILED, JobEventKind.CANCELLED, JobEventKind.EXPIRED)
 DRAINED = "drained"
 STOPPED_REASON = "the campaign was stopped"
+# The event of each state the coverage controller closes a class in; the stop abandons open classes itself
+CLASS_EVENT_KINDS = {CampaignClassState.COMPLETE: CampaignEventKind.CLASS_COMPLETE, CampaignClassState.PARTIAL: CampaignEventKind.CLASS_PARTIAL}
 
 
 @dataclass(frozen=True)
@@ -503,16 +505,15 @@ class PipelineEngine:
         if record is None or record.state != CampaignClassState.OPEN:
             return True
         cases = self.stores.cases.list_cases(campaign_id, class_id, session=session)
-        decision = decide_class(cases, record.quota, record.failure_budget, record.dropped_count)
+        decision = decide_class(cases, record.quota)
         by_id = {case.case_id: case for case in cases}
         if not all(self._complete(machine, session, context, by_id[case_id]) for case_id in decision.complete):
             return False
-        cut_reason = "above the FEC's quota" if decision.close == CampaignClassState.COMPLETE else "its FEC was abandoned"
         for case_id in decision.cancel:
-            machine.cancel(context, self.stores.cases.get_case(case_id, session=session), cut_reason)
+            machine.cancel(context, self.stores.cases.get_case(case_id, session=session), "above the FEC's quota")
         if decision.close is not None:
             self.stores.cases.set_class_state(campaign_id, class_id, decision.close, decision.reason, session=session)
-            kind = CampaignEventKind.CLASS_COMPLETE if decision.close == CampaignClassState.COMPLETE else CampaignEventKind.CLASS_ABANDONED
+            kind = CLASS_EVENT_KINDS[decision.close]
             self._event(session, campaign_id, kind, {"reason": decision.reason, "cancelled_cases": len(decision.cancel)}, class_id)
         return True
 

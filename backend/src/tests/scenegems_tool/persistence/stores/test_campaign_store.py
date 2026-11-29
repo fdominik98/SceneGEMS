@@ -33,26 +33,25 @@ def test_create_a_campaign_with_its_config_and_classes(stores, campaign):
     assert (config.version, config.config, config.config_hash) == (1, {"name": "lab campaign"}, CONFIG_HASH)
     assert stores.campaigns.config_versions(campaign.campaign_id) == [config]
     classes = stores.cases.list_classes(campaign.campaign_id)
-    assert [(c.class_id, c.quota, c.failure_budget, c.vessel_count, c.obstacle_count, c.state) for c in classes] == [
-        (CLASS_A, 3, 2, 2, 0, CampaignClassState.OPEN),
-        (CLASS_B, 2, 1, 3, 1, CampaignClassState.OPEN),
+    assert [(c.class_id, c.quota, c.vessel_count, c.obstacle_count, c.state) for c in classes] == [
+        (CLASS_A, 3, 2, 0, CampaignClassState.OPEN),
+        (CLASS_B, 2, 3, 1, CampaignClassState.OPEN),
     ]
     assert all((c.complete_count, c.dropped_count, c.in_flight_count) == (0, 0, 0) for c in classes)
     (created,) = stores.campaigns.list_events(campaign.campaign_id)
     assert created.kind == CampaignEventKind.CREATED and created.detail == {"config_hash": CONFIG_HASH, "classes": 2, "desired_state": "paused", "kind": "campaign"}
 
 
-def test_a_class_with_an_unlimited_failure_budget(stores):
-    created = stores.campaigns.create_campaign("unlimited", {}, CONFIG_HASH, [make_class_spec(CLASS_A, quota=2, failure_budget=None)])
+def test_a_class_has_a_quota_and_no_failure_budget(stores):
+    created = stores.campaigns.create_campaign("quota", {}, CONFIG_HASH, [make_class_spec(CLASS_A, quota=2)])
     (record,) = stores.cases.list_classes(created.campaign_id)
-    assert (record.quota, record.failure_budget, record.failure_budget_left) == (2, None, None)
     (coverage,) = stores.results.coverage(created.campaign_id)
-    assert coverage.failure_budget is None
+    assert (record.quota, coverage.quota) == (2, 2) and not hasattr(record, "failure_budget") and not hasattr(coverage, "failure_budget")
 
 
 def test_creation_is_one_transaction(stores):
     # The second class breaks a constraint, so neither the campaign nor its first class remain
-    broken = ClassSpec(class_id=CLASS_B, content_hash=sha256_of(CLASS_B), vessel_count=2, obstacle_count=0, quota=0, failure_budget=0)
+    broken = ClassSpec(class_id=CLASS_B, content_hash=sha256_of(CLASS_B), vessel_count=2, obstacle_count=0, quota=0)
     with pytest.raises(IntegrityError):
         stores.campaigns.create_campaign("broken", {}, CONFIG_HASH, [make_class_spec(CLASS_A), broken])
     assert stores.campaigns.list_campaigns() == []
@@ -64,7 +63,7 @@ def test_creation_is_one_transaction(stores):
         ([], CONFIG_HASH),
         ([make_class_spec(CLASS_A), make_class_spec(CLASS_A)], CONFIG_HASH),
         ([make_class_spec(CLASS_A)], "ABC"),
-        ([ClassSpec(CLASS_A, "f" * 63, 2, 0, 1, 0)], CONFIG_HASH),
+        ([ClassSpec(CLASS_A, "f" * 63, 2, 0, 1)], CONFIG_HASH),
     ],
 )
 def test_creation_checks_its_input(stores, classes, hash_):
@@ -261,9 +260,7 @@ def test_campaign_totals_count_cases_by_state_and_verdicts_by_step(stores, campa
 
 
 def test_campaign_totals_leave_out_the_case_of_the_design_space_exploration(stores):
-    exploring = stores.campaigns.create_campaign(
-        "explore", {"name": "explore"}, CONFIG_HASH, [make_class_spec(EXPLORATION_CLASS_ID, quota=1, failure_budget=0, vessels=0), make_class_spec(CLASS_A, quota=1)]
-    )
+    exploring = stores.campaigns.create_campaign("explore", {"name": "explore"}, CONFIG_HASH, [make_class_spec(EXPLORATION_CLASS_ID, quota=1, vessels=0), make_class_spec(CLASS_A, quota=1)])
     (exploration,) = stores.cases.create_cases(exploring.campaign_id, [NewCase(EXPLORATION_CLASS_ID, 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
     assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].cases == {}, "a running exploration is no scenario's case"
     stores.cases.move_case(exploration.case_id, exploration.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE)
