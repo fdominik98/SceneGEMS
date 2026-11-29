@@ -9,7 +9,10 @@ runs, so a payload that names an artifact nobody stored fails the test.
 What a job returns is scripted per case (class id, case index) with a CaseScript: an invalid
 scene, a partial or missing trajectory, a failed verdict (of every monitor, or of the scene,
 trajectory or run monitor alone), a failure of some stage (retryable or not), the FECs a
-design space exploration finds and why it stopped. Unscripted
+design space exploration finds and why it stopped. A script may differ per try of a task
+(CaseScript.tries: the script of try t, from config format 4 on); retryable_failures counts the
+executions of a task over its attempts and its tries, so the first n fail whichever retries
+them (a job's attempts before format 4, the engine's tries from format 4 on). Unscripted
 cases pass every stage; an unscripted exploration finds three FECs. A case of an input class gets its input from the artifact store: the
 scenario's text, an item's scene or trajectories, as the worker node resolves them.
 """
@@ -58,6 +61,10 @@ class CaseScript:
     stopped_early_at: Optional[int] = None  # the live monitor's early stop
     explored: Optional[List[str]] = None  # the exploration case: the FEC texts it finds (three FECs when None)
     stop_reason: str = "exhausted"  # the exploration case: why the exploration stopped
+    tries: Dict[int, "CaseScript"] = field(default_factory=dict)  # the script of a later try t of every task of the case; this one otherwise
+
+    def of_try(self, try_index: int) -> "CaseScript":
+        return self.tries.get(try_index, self)
 
 
 class FakeArtifactStore:
@@ -105,7 +112,7 @@ class FakeExecutor:
         self.scripts: Dict[Tuple[str, int], CaseScript] = dict(scripts or {})
         self.artifacts = FakeArtifactStore()
         self.reports: List[Report] = []
-        self.attempts: Dict[str, int] = {}
+        self.attempts: Dict[tuple, int] = {}  # executions per task (case id, stage, run, repeat), over attempts and tries
         self.payloads: Dict[str, Dict[str, Any]] = {}
         self.worker_node = worker_node_store.register(make_hello(worker_node_id, slots=slots or ALL_SLOTS, fingerprints=fingerprints or EXPECTED, labels=labels, components=components))
 
@@ -136,16 +143,17 @@ class FakeExecutor:
         assert pipeline_job is not None, f"job {job.job_id} is not a pipeline job"
         case = self.stores.cases.get_case(pipeline_job.case_id)
         key = (case.class_id, case.case_index)
-        script = self.scripts.get(key, CaseScript())
+        script = self.scripts.get(key, CaseScript()).of_try(pipeline_job.try_index)
         payload = resolve_references(job.payload, artifact_input_fields(job.job_type), self.artifacts.load)
         self.payloads[job.job_id] = payload
         stage = pipeline_job.stage
-        attempts = self.attempts[job.job_id] = self.attempts.get(job.job_id, 0) + 1
+        task = (case.case_id, stage, pipeline_job.run_index, pipeline_job.repeat_index)
+        attempts = self.attempts[task] = self.attempts.get(task, 0) + 1
         if script.fail == stage:
             return self._finish(lease, stage, key, JobOutcome.FAILED, error=f"scripted failure of {stage.value}", retryable=False)
         if attempts <= script.retryable_failures.get(stage, 0):
             return self._finish(lease, stage, key, JobOutcome.FAILED, error=f"scripted retryable failure {attempts} of {stage.value}", retryable=True)
-        result = RESULTS[stage](self, script, case, payload)
+        result = RESULTS[stage](self, script, case, payload, pipeline_job.try_index)
         if self.references:
             result = store_results(result, artifact_result_fields(job.job_type), self.artifacts.put)
             self._record_uploads(job, result)
@@ -192,8 +200,15 @@ def fec_text(index: int, target_ships: int = 1, obstacles: int = 0) -> str:
 DEFAULT_EXPLORED = [fec_text(0), fec_text(1), fec_text(2, target_ships=2, obstacles=1)]
 
 
-def _exploration(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[str, Any]:
-    assert payload["random_seed"] == case.seed, "the exploration runs with the exploration case's seed"
+def _seed_of_try(case, try_index: int) -> int:
+    """The seed a generation task's try runs with: the case seed on try 0, strided on a later try."""
+    from scenegems_tool.assurance.campaign.campaign_config import try_seed
+
+    return try_seed(case.seed, try_index)
+
+
+def _exploration(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0) -> Dict[str, Any]:
+    assert payload["random_seed"] == _seed_of_try(case, try_index), "the exploration runs with the exploration case's seed (strided on a later try)"
     assert payload["problem"] and payload["scopes"], "the exploration gets the specification and the scope's entries"
     texts = DEFAULT_EXPLORED if script.explored is None else script.explored
     from scenegems_tool.subsystems.design_space_exploration.design_space import count_instances
@@ -212,8 +227,8 @@ def _exploration(executor: FakeExecutor, script: CaseScript, case, payload) -> D
     }
 
 
-def _scene(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[str, Any]:
-    assert payload["seed"] == case.seed, "scene generation runs with the case seed"
+def _scene(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0) -> Dict[str, Any]:
+    assert payload["seed"] == _seed_of_try(case, try_index), "scene generation runs with the case seed (strided on a later try)"
     if case.class_id.startswith("explored/"):
         assert payload["functional_scenario_content"] == _input_text(executor, case), "scene generation gets the explored FEC's functional scenario"
     if case.class_id.startswith("scenario/"):
@@ -222,7 +237,8 @@ def _scene(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[st
     return {"request_id": "fake", "valid": script.scene_valid, "evaluation_data": evaluation_data}
 
 
-def _trajectories(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[str, Any]:
+def _trajectories(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0) -> Dict[str, Any]:
+    assert payload["seed"] == _seed_of_try(case, try_index), "trajectory generation runs with the case seed (strided on a later try)"
     if case.class_id.startswith("item/"):
         assert payload["scenario_content"] == _input_text(executor, case), "trajectory generation gets the item's scene"
     else:
@@ -241,7 +257,7 @@ def _outcomes(script: CaseScript, stage: PipelineStage = PipelineStage.MONITOR) 
     return {"rules": rules, "failed_rules": failed, "encounters": {"OS_0 - TS_1": ["HEAD_ON", "OTHER"]}, "encounter_roles": roles, "passed": passed}
 
 
-def _simulation(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[str, Any]:
+def _simulation(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0) -> Dict[str, Any]:
     assert payload["trajectories"]["scene_list"], "the simulation gets the generated trajectories"
     digest = hashlib.sha256(f"{case.seed}:{payload['seed']}".encode("utf-8")).hexdigest()
     if "simulation_layer" in payload:
@@ -285,7 +301,7 @@ def _ardupilot_simulation(script: CaseScript, payload, digest: str) -> Dict[str,
     return result
 
 
-def _monitoring(executor: FakeExecutor, script: CaseScript, case, payload, stage: PipelineStage = PipelineStage.MONITOR) -> Dict[str, Any]:
+def _monitoring(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0, stage: PipelineStage = PipelineStage.MONITOR) -> Dict[str, Any]:
     if stage == PipelineStage.MONITOR_SCENE:
         assert payload["scene"]["best_scene"]["case"] == f"{case.class_id}#{case.case_index}" and "trajectories" not in payload, "the scene monitor gets the case's scene"
     else:
@@ -296,7 +312,7 @@ def _monitoring(executor: FakeExecutor, script: CaseScript, case, payload, stage
     return result
 
 
-def _calibration(executor: FakeExecutor, script: CaseScript, case, payload) -> Dict[str, Any]:
+def _calibration(executor: FakeExecutor, script: CaseScript, case, payload, try_index: int = 0) -> Dict[str, Any]:
     repeats = payload["trajectories"]
     assert all(repeat["scene_list"] for repeat in repeats)
     exact = payload["stack"].get("simulation_layer") == "kinematic"  # an ArduPilot stack is bounded: its repeats differ

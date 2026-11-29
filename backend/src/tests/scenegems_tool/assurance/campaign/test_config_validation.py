@@ -28,7 +28,7 @@ def _rejection(config, **arguments) -> str:
 def test_the_exit_campaign_has_70_classes_and_1050_cases():
     validated = validate_campaign_config(load_campaign_config(EXIT_CAMPAIGN))
     assert len(validated.classes) == 70 and validated.total_quota == 1050
-    assert {(spec.quota, spec.failure_budget) for spec in validated.classes} == {(15, 15)}
+    assert {spec.quota for spec in validated.classes} == {15}
     assert {spec.vessel_count for spec in validated.classes} == {2, 3}
     catalog = ClassCatalog.default()
     assert all(spec.content_hash == catalog.get(spec.class_id).content_hash for spec in validated.classes)
@@ -41,12 +41,12 @@ def test_the_exit_campaign_has_70_classes_and_1050_cases():
 
 def test_classes_come_as_the_store_takes_them():
     (spec,) = validate_campaign_config(_config()).classes
-    assert spec == ClassSpec(class_id=CLASS, content_hash=ClassCatalog.default().get(CLASS).content_hash, vessel_count=2, obstacle_count=0, quota=2, failure_budget=1)
+    assert spec == ClassSpec(class_id=CLASS, content_hash=ClassCatalog.default().get(CLASS).content_hash, vessel_count=2, obstacle_count=0, quota=2)
 
 
-def test_an_unlimited_failure_budget_reaches_the_store_as_none():
+def test_a_failure_budget_of_a_scope_entry_before_format_4_loads_but_does_not_reach_the_store():
     (spec,) = validate_campaign_config(_config([{"classes": [CLASS], "quota": 2, "failure_budget": "unlimited"}])).classes
-    assert (spec.quota, spec.failure_budget) == (2, None)
+    assert spec.quota == 2 and not hasattr(spec, "failure_budget"), "a FEC starts its quota of cases; it has no failure budget"
 
 
 def test_a_class_named_twice_in_one_entry_counts_once():
@@ -167,15 +167,15 @@ def test_scene_generation_takes_catalog_classes_and_scenarios_given_as_content()
     validated = _validate(config)
     catalog_class, scenario = validated.classes
     assert catalog_class.class_id == CLASS
-    assert scenario == ClassSpec(class_id="scenario/my_head_on", content_hash=SCENARIO_SHA, vessel_count=2, obstacle_count=0, quota=2, failure_budget=1)
+    assert scenario == ClassSpec(class_id="scenario/my_head_on", content_hash=SCENARIO_SHA, vessel_count=2, obstacle_count=0, quota=2)
     assert validated.runs == ()  # no simulation, no runs resolved
     assert validated.config_json["steps"] == ["scene_generation"] and validated.config_hash == config.config_hash()
 
 
-def test_a_scenario_given_as_content_takes_an_unlimited_failure_budget():
+def test_a_scenario_given_as_content_still_loads_with_an_unlimited_failure_budget_before_format_4():
     scenario = dict(_scenario(), failure_budget="unlimited")
     (spec,) = _validate(_partial(["scene_generation"], input={"functional_scenarios": [scenario]})).classes
-    assert (spec.class_id, spec.failure_budget) == ("scenario/my_head_on", None)
+    assert (spec.class_id, spec.quota) == ("scenario/my_head_on", 2)
 
 
 def test_scenarios_alone_need_no_scope():
@@ -185,9 +185,9 @@ def test_scenarios_alone_need_no_scope():
 
 def test_trajectory_generation_takes_scene_items():
     validated = _validate(_partial(["trajectory_generation"], input={"items": [_item(), _item(name="second")]}))
-    assert [(spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota, spec.failure_budget) for spec in validated.classes] == [
-        ("item/0", SCENE_SHA, 2, 1, 1, 0),
-        ("item/1", SCENE_SHA, 2, 1, 1, 0),
+    assert [(spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota) for spec in validated.classes] == [
+        ("item/0", SCENE_SHA, 2, 1, 1),
+        ("item/1", SCENE_SHA, 2, 1, 1),
     ]
 
 

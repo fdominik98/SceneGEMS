@@ -30,6 +30,7 @@ from scenegems_tool.persistence.schema import (
     RunSource,
     StepKind,
     TrajectoryGeneratorImplementation,
+    TryOutcome,
     VerdictState,
     WorkerNodeStatus,
 )
@@ -61,10 +62,48 @@ def test_migrations_live_in_the_package():
 
 def test_revisions_form_one_line():
     scripts = _scripts()
-    assert scripts.get_heads() == ["0017"]
+    assert scripts.get_heads() == ["0018"]
     revisions = list(scripts.walk_revisions())
-    assert [revision.revision for revision in revisions] == ["0017", "0016", "0015", "0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"]
-    assert [revision.down_revision for revision in revisions] == ["0016", "0015", "0014", "0013", "0012", "0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001", None]
+    assert [revision.revision for revision in revisions] == [
+        "0018",
+        "0017",
+        "0016",
+        "0015",
+        "0014",
+        "0013",
+        "0012",
+        "0011",
+        "0010",
+        "0009",
+        "0008",
+        "0007",
+        "0006",
+        "0005",
+        "0004",
+        "0003",
+        "0002",
+        "0001",
+    ]
+    assert [revision.down_revision for revision in revisions] == [
+        "0017",
+        "0016",
+        "0015",
+        "0014",
+        "0013",
+        "0012",
+        "0011",
+        "0010",
+        "0009",
+        "0008",
+        "0007",
+        "0006",
+        "0005",
+        "0004",
+        "0003",
+        "0002",
+        "0001",
+        None,
+    ]
     assert all(len(revision.revision) == 4 and revision.revision.isdigit() for revision in revisions)
 
 
@@ -83,6 +122,7 @@ def test_revision_enum_values_match_the_code():
     # Each enum is checked against the latest revision that names its values.
     first, second, fifth, eighth = _revision("0001_cluster_tables"), _revision("0002_campaigns"), _revision("0005_partial_campaigns"), _revision("0008_split_ardupilot_simulation")
     ninth, twelfth = _revision("0009_simulation_job_and_node_components"), _revision("0012_design_space_exploration")
+    eighteenth = _revision("0018_step_tries")
     assert set(first.JOB_TYPES) == set(second.PREVIOUS_JOB_TYPES)
     assert set(second.JOB_TYPES) == set(eighth.PREVIOUS_JOB_TYPES)
     assert set(eighth.JOB_TYPES) == set(ninth.PREVIOUS_JOB_TYPES)
@@ -93,7 +133,9 @@ def test_revision_enum_values_match_the_code():
     assert set(first.JOB_EVENT_KINDS) == _values(JobEventKind)
     assert set(second.CAMPAIGN_DESIRED_STATES) == _values(CampaignDesiredState)
     assert set(second.CAMPAIGN_ACTUAL_STATES) == _values(CampaignActualState)
-    assert set(second.CAMPAIGN_CLASS_STATES) == _values(CampaignClassState)
+    assert set(second.CAMPAIGN_CLASS_STATES) == set(eighteenth.PREVIOUS_CAMPAIGN_CLASS_STATES)
+    assert set(eighteenth.CAMPAIGN_CLASS_STATES) == _values(CampaignClassState)
+    assert set(eighteenth.TRY_OUTCOMES) == _values(TryOutcome)
     assert set(second.PIPELINE_STAGES) == set(fifth.PREVIOUS_PIPELINE_STAGES)
     assert set(fifth.PIPELINE_STAGES) == set(twelfth.PREVIOUS_PIPELINE_STAGES)
     assert set(twelfth.PIPELINE_STAGES) == _values(PipelineStage)
@@ -101,7 +143,8 @@ def test_revision_enum_values_match_the_code():
     assert set(second.TRAJECTORY_GENERATORS) == _values(TrajectoryGeneratorImplementation)
     assert set(second.MONITORS) == _values(MonitorImplementation)
     assert set(second.VERDICT_STATES) == _values(VerdictState)
-    assert set(second.CAMPAIGN_EVENT_KINDS) == _values(CampaignEventKind)
+    assert set(second.CAMPAIGN_EVENT_KINDS) == set(eighteenth.PREVIOUS_CAMPAIGN_EVENT_KINDS)
+    assert set(eighteenth.CAMPAIGN_EVENT_KINDS) == _values(CampaignEventKind)
     assert set(second.ARTIFACT_HOLDER_KINDS) == set(fifth.PREVIOUS_ARTIFACT_HOLDER_KINDS)
     assert set(fifth.ARTIFACT_HOLDER_KINDS) == _values(ArtifactHolderKind)
     assert set(fifth.CAMPAIGN_KINDS) == _values(CampaignKind)
@@ -145,7 +188,7 @@ def test_upgrade_on_an_empty_database(empty_database_url):
     try:
         assert set(inspect(engine).get_table_names()) == ALL_TABLES | {"alembic_version"}
         with engine.connect() as connection:
-            assert MigrationContext.configure(connection).get_current_revision() == "0017"
+            assert MigrationContext.configure(connection).get_current_revision() == "0018"
     finally:
         engine.dispose()
 
@@ -664,9 +707,10 @@ def test_the_design_space_exploration_values_come_and_go_with_revision_0012(empt
             with pytest.raises(IntegrityError):
                 connection.execute(text(campaign_class), {**explored, "campaign": "plain", "class_id": "exploration"})
             connection.rollback()
-        command.upgrade(config, "head")
+        command.upgrade(config, "0017")  # the statement names the failure budget, which revision 0018 drops
         with engine.begin() as connection:
             connection.execute(text(campaign_class), {**explored, "campaign": "plain", "class_id": "exploration"})
+        command.upgrade(config, "head")
     finally:
         engine.dispose()
 
@@ -933,3 +977,119 @@ def test_revision_0017_stops_the_open_live_session_entries_that_have_no_run(empt
         command.upgrade(config, "head")
     finally:
         engine.dispose()
+
+
+def _insert_a_campaign_of_revision_0017(connection, campaign_id: str, config_format: int, at, class_state: str = "open") -> int:
+    """A campaign of the given config format with one FEC (failure budget 2), one case and its scene job's pipeline job; returns the case id."""
+    connection.execute(
+        text(
+            "INSERT INTO campaign (id, name, kind, origin, desired_state, actual_state, config_version, pinned_fingerprints, created_at, updated_at)"
+            " VALUES (:id, :id, 'campaign', 'wizard', 'running', 'running', 1, '{}', :at, :at)"
+        ),
+        {"id": campaign_id, "at": at},
+    )
+    connection.execute(
+        text("INSERT INTO campaign_config_version (campaign_id, version, config, config_hash, created_at) VALUES (:id, 1, :config, :sha, :at)"),
+        {"id": campaign_id, "config": json.dumps({"format": config_format, "name": campaign_id}), "sha": SHA, "at": at},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO campaign_class (campaign_id, class_id, content_hash, vessel_count, obstacle_count, quota, failure_budget, complete_count, dropped_count,"
+            " in_flight_count, state, created_at, updated_at, finished_at) VALUES (:id, 'a/b', :sha, 2, 0, 1, 2, 0, 0, 1, :state, :at, :at, :finished)"
+        ),
+        {"id": campaign_id, "sha": SHA, "at": at, "state": class_state, "finished": None if class_state == "open" else at},
+    )
+    case_id = connection.execute(
+        text(
+            "INSERT INTO scenario_case (campaign_id, class_id, case_index, seed, config_version, stage, state, version, progress, created_at, updated_at)"
+            " VALUES (:id, 'a/b', 0, 7, 1, 'generate_scene', 'active', 1, '{}', :at, :at) RETURNING id"
+        ),
+        {"id": campaign_id, "at": at},
+    ).scalar_one()
+    connection.execute(
+        text("INSERT INTO pipeline_job (idempotency_key, campaign_id, case_id, stage, created_at) VALUES (:key, :id, :case, 'generate_scene', :at)"),
+        {"key": f"campaign:{campaign_id}:case:{case_id}:generate_scene", "id": campaign_id, "case": case_id, "at": at},
+    )
+    return case_id
+
+
+@pytest.mark.postgres
+def test_revision_0018_numbers_the_tries_drops_the_fec_budget_and_back(empty_database_url):
+    """Up: every stored pipeline job is a first try, not judged yet, and no FEC has a failure budget. Down: format 4 campaigns, later tries and partial FECs go."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "0017")
+    at = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+    engine = create_engine(empty_database_url)
+
+    def columns(table):
+        return {column["name"] for column in inspect(engine).get_columns(table)}
+
+    def indexes():
+        return {index["name"] for index in inspect(engine).get_indexes("artifact_reference")}
+
+    try:
+        with engine.begin() as connection:
+            _insert_a_campaign_of_revision_0017(connection, "stored", 3, at)
+        command.upgrade(config, "0018")
+        assert "failure_budget" not in columns("campaign_class") and {"try_index", "outcome", "outcome_reason"} <= columns("pipeline_job")
+        assert "ix_artifact_reference_campaign_id_id" in indexes() and "ix_artifact_reference_campaign_id" not in indexes()
+        with engine.begin() as connection:
+            assert connection.execute(text("SELECT try_index, outcome, outcome_reason FROM pipeline_job")).one() == (0, None, None), "a stored pipeline job is a first try, not judged"
+            case_id = _insert_a_campaign_of_revision_0017_without_budget(connection, "tries", 4, at)
+            connection.execute(
+                text("INSERT INTO pipeline_job (idempotency_key, campaign_id, case_id, stage, try_index, created_at) VALUES (:key, 'tries', :case, 'generate_scene', 1, :at)"),
+                {"key": f"campaign:tries:case:{case_id}:generate_scene:try:1", "case": case_id, "at": at},
+            )
+            connection.execute(text("UPDATE campaign_class SET state = 'partial', finished_at = :at WHERE campaign_id = 'stored'"), {"at": at})
+            connection.execute(text("INSERT INTO campaign_event (campaign_id, at, kind, class_id, detail) VALUES ('stored', :at, 'class_partial', 'a/b', '{}')"), {"at": at})
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(text("UPDATE pipeline_job SET try_index = -1"))
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(text("UPDATE pipeline_job SET outcome = 'failed'"))  # judged only once linked to a job
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(text("UPDATE campaign_class SET state = 'lost'"))
+        command.downgrade(config, "0017")
+        assert "failure_budget" in columns("campaign_class") and not {"try_index", "outcome", "outcome_reason"} & columns("pipeline_job")
+        assert "ix_artifact_reference_campaign_id" in indexes() and "ix_artifact_reference_campaign_id_id" not in indexes()
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT id FROM campaign")).scalars().all() == ["stored"], "a format 4 campaign is deleted"
+            assert connection.execute(text("SELECT state, failure_budget FROM campaign_class")).one() == ("abandoned", 0), "a partial FEC is abandoned, with the budget 0"
+            assert connection.execute(text("SELECT kind FROM campaign_event WHERE campaign_id = 'stored'")).scalars().all() == ["class_abandoned"]
+            assert connection.execute(text("SELECT count(*) FROM pipeline_job")).scalar_one() == 1
+        command.upgrade(config, "head")
+    finally:
+        engine.dispose()
+
+
+def _insert_a_campaign_of_revision_0017_without_budget(connection, campaign_id: str, config_format: int, at) -> int:
+    """_insert_a_campaign_of_revision_0017 as revision 0018 stores it: the FEC without a failure budget."""
+    connection.execute(
+        text(
+            "INSERT INTO campaign (id, name, kind, origin, desired_state, actual_state, config_version, pinned_fingerprints, created_at, updated_at)"
+            " VALUES (:id, :id, 'campaign', 'wizard', 'running', 'running', 1, '{}', :at, :at)"
+        ),
+        {"id": campaign_id, "at": at},
+    )
+    connection.execute(
+        text("INSERT INTO campaign_config_version (campaign_id, version, config, config_hash, created_at) VALUES (:id, 1, :config, :sha, :at)"),
+        {"id": campaign_id, "config": json.dumps({"format": config_format, "name": campaign_id}), "sha": SHA, "at": at},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO campaign_class (campaign_id, class_id, content_hash, vessel_count, obstacle_count, quota, complete_count, dropped_count,"
+            " in_flight_count, state, created_at, updated_at) VALUES (:id, 'a/b', :sha, 2, 0, 1, 0, 0, 1, 'open', :at, :at)"
+        ),
+        {"id": campaign_id, "sha": SHA, "at": at},
+    )
+    case_id = connection.execute(
+        text(
+            "INSERT INTO scenario_case (campaign_id, class_id, case_index, seed, config_version, stage, state, version, progress, created_at, updated_at)"
+            " VALUES (:id, 'a/b', 0, 7, 1, 'generate_scene', 'active', 1, '{}', :at, :at) RETURNING id"
+        ),
+        {"id": campaign_id, "at": at},
+    ).scalar_one()
+    connection.execute(
+        text("INSERT INTO pipeline_job (idempotency_key, campaign_id, case_id, stage, created_at) VALUES (:key, :id, :case, 'generate_scene', :at)"),
+        {"key": f"campaign:{campaign_id}:case:{case_id}:generate_scene", "id": campaign_id, "case": case_id, "at": at},
+    )
+    return case_id

@@ -31,7 +31,10 @@ CLASS_C = "3vessel_0obstacle_scenarios/fec0"
 
 
 def config_dict(classes=(CLASS_A,), quota: int = 2, failure_budget: Union[int, str] = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
-    """A small campaign: the classes with one quota and budget, straight trajectories unless sections say otherwise."""
+    """A small format 1 campaign: the classes with one quota and budget, straight trajectories unless sections say otherwise.
+
+    The budget is a format 1 field that nothing reads any more: a FEC starts its quota of cases, and a format 1 job retries
+    with its three attempts (format4_dict gives each step its tries)."""
     config: Dict[str, Any] = {
         "name": "pipeline test",
         "scope": [{"classes": list(classes), "quota": quota, "failure_budget": failure_budget}],
@@ -47,6 +50,27 @@ def format2_dict(steps, classes=(CLASS_A,), quota: int = 2, failure_budget: Unio
     """config_dict in format 2 with the given steps; a campaign that starts after scene generation has no scope."""
     config = config_dict(classes, quota, failure_budget, runs)
     config.update(format=2, steps=list(steps))
+    if steps[0] != "scene_generation":
+        del config["scope"]
+    config.update(sections)
+    return config
+
+
+FULL_CHAIN = ("scene_generation", "trajectory_generation", "simulation")
+
+
+def format4_dict(steps=FULL_CHAIN, classes=(CLASS_A,), quota: int = 2, budget: int = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
+    """A small format 4 campaign: each step with the failure budget given, straight trajectories; a campaign that starts after scene generation has no scope."""
+    config: Dict[str, Any] = {
+        "name": "pipeline test",
+        "format": 4,
+        "steps": list(steps),
+        "scope": [{"fecs": list(classes), "quota": quota}],
+        "scene_generation": {"failure_budget": budget},
+        "trajectories": {"generator": "straight", "timespan_s": 10, "failure_budget": budget},
+        "execution": {"runs": runs or [{"monitor": "post_hoc"}], "failure_budget": budget},
+        "policy": {"seed": 7},
+    }
     if steps[0] != "scene_generation":
         del config["scope"]
     config.update(sections)

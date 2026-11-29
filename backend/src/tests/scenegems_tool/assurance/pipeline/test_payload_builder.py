@@ -15,7 +15,7 @@ from scenegems_tool.assurance.pipeline.payload_builder import (
     trajectories_of_trajectory_result,
     validate_payload,
 )
-from scenegems_tool.assurance.pipeline.stage_graph import SCENE_MONITOR_STEP, SCENE_STEP, TRAJECTORIES_MONITOR_STEP, Step
+from scenegems_tool.assurance.pipeline.stage_graph import SCENE_MONITOR_STEP, SCENE_STEP, TRAJECTORIES_MONITOR_STEP, TRAJECTORIES_STEP, Step
 from scenegems_tool.cluster.fingerprints.components import SCENE_GENERATION_IMAGE, SIMULATION_IMAGE
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.persistence.schema import PipelineStage
@@ -325,3 +325,65 @@ def test_an_attended_run_keeps_its_own_timeouts_in_format_4():
     assert payload["runner"] == "attended" and payload["timeout_s"] == 300.0
     unset = campaign_config_from_dict({"format": 4, "name": "lab", "scope": [{"fecs": [CLASS_A], "quota": 1}], "execution": {"runs": [{"stack": attended(setup())}], "timeout_s": 900}})
     assert "timeout_s" not in PayloadBuilder(unset).simulation(5, 0, {"trajectory_data": {"trajectories": trajectories_data()}})  # the runner's default
+
+
+def _job_of(submission):
+    """The previous try's job as the job store keeps it, as far as a new try reads it."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        job_type=submission.job_type, payload=dict(submission.payload), requirements=submission.requirements, priority=submission.priority, allowed_worker_nodes=tuple(submission.allowed_worker_nodes)
+    )
+
+
+def test_a_job_has_one_attempt_from_format_4_on_and_three_before():
+    for config_format, attempts in ((3, 3), (4, 1)):
+        builder = PayloadBuilder(campaign_config_from_dict(_chain_config(config_format)))
+        submission = builder.submission(SCENE_STEP, builder.scene_generation("scenario/mine", SCENARIO_REF["sha256"], 3), "key", EXPECTED)
+        assert submission.max_attempts == attempts, config_format
+
+
+def test_a_new_try_of_a_generation_task_gets_the_strided_seed_and_keeps_the_rest():
+    from scenegems_tool.assurance.campaign.campaign_config import TRY_SEED_STRIDE, try_seed
+
+    builder = PayloadBuilder(campaign_config_from_dict(_chain_config(4, resources={"worker_nodes": ["lab-1"], "required_labels": {"site": "lab"}, "priority": 4})))
+    first = builder.submission(SCENE_STEP, builder.scene_generation("scenario/mine", SCENARIO_REF["sha256"], 3), "campaign:c:case:1:generate_scene", EXPECTED)
+    retried = builder.retry_submission(SCENE_STEP, _job_of(first), 1, 3, "campaign:c:case:1:generate_scene:try:1")
+    assert retried.payload["seed"] == try_seed(3, 1) == 3 + TRY_SEED_STRIDE
+    assert {**retried.payload, "seed": 3} == first.payload, "only the seed changes"
+    assert (retried.requirements, retried.priority, retried.allowed_worker_nodes, retried.max_attempts) == (first.requirements, first.priority, ["lab-1"], 1)
+    assert retried.idempotency_key == "campaign:c:case:1:generate_scene:try:1"
+    trajectories = builder.submission(TRAJECTORIES_STEP, builder.trajectory_generation(3, {"evaluation_data": SCENE_REF}), "k", EXPECTED)
+    assert builder.retry_submission(TRAJECTORIES_STEP, _job_of(trajectories), 2, 3, "k:try:2").payload["seed"] == try_seed(3, 2)
+
+
+def test_a_new_try_of_the_exploration_gets_the_strided_seed_in_its_own_field():
+    from scenegems_tool.assurance.campaign.campaign_config import try_seed
+    from scenegems_tool.assurance.pipeline.stage_graph import EXPLORATION_STEP
+    from tests.scenegems_tool.assurance.campaign.test_exploring_config import SECTION, exploring
+
+    builder = PayloadBuilder(campaign_config_from_dict(dict(exploring(section=SECTION), format=4)))
+    first = builder.submission(EXPLORATION_STEP, builder.design_space_exploration(9), "k", EXPECTED)
+    retried = builder.retry_submission(EXPLORATION_STEP, _job_of(first), 1, 9, "k:try:1")
+    assert retried.payload["random_seed"] == try_seed(9, 1) and "seed" not in retried.payload
+    assert {**retried.payload, "random_seed": 9} == first.payload
+
+
+def test_a_new_try_of_a_run_a_monitor_or_a_calibration_keeps_its_payload_and_its_seed():
+    builder = PayloadBuilder(campaign_config_from_dict(_chain_config(4)))
+    payloads = _every_payload(builder)
+    tasks = [
+        (Step(PipelineStage.SIMULATE, 0, 0), payloads["runs"][0]),
+        (Step(PipelineStage.MONITOR, 0), payloads["monitor"]),
+        (Step(PipelineStage.CALIBRATE, 0), payloads["calibration"]),
+        (SCENE_MONITOR_STEP, payloads["scene_monitor"]),
+        (TRAJECTORIES_MONITOR_STEP, payloads["trajectories_monitor"]),
+    ]
+    for step, payload in tasks:
+        first = builder.submission(step, payload, "k", EXPECTED)
+        retried = builder.retry_submission(step, _job_of(first), 1, 3, "k:try:1")
+        assert retried.payload == first.payload and retried.requirements == first.requirements, step.name
+    with pytest.raises(PayloadError, match="is a simulation job"):
+        builder.retry_submission(SCENE_STEP, _job_of(builder.submission(tasks[0][0], tasks[0][1], "k", EXPECTED)), 1, 3, "k:try:1")
+    with pytest.raises(ValueError):
+        builder.retry_submission(SCENE_STEP, _job_of(builder.submission(tasks[0][0], tasks[0][1], "k", EXPECTED)), 0, 3, "k")

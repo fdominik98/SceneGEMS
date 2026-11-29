@@ -65,7 +65,7 @@ def test_a_scenario_given_as_content_is_a_class_of_its_own():
     config = _config(["scene_generation"], scenarios=[{"name": "my_head_on", "ref": {"sha256": SHA, "size_bytes": len(content), "kind": "functional_scenario"}, "quota": 3, "failure_budget": 1}])
     (scenario,) = config.input.functional_scenarios
     spec = scenario_class_spec(scenario, content.replace("\n", "\r\n").encode("utf-8"))
-    assert spec == ClassSpec(class_id="scenario/my_head_on", content_hash=SHA, vessel_count=3, obstacle_count=1, quota=3, failure_budget=1)
+    assert spec == ClassSpec(class_id="scenario/my_head_on", content_hash=SHA, vessel_count=3, obstacle_count=1, quota=3)
     assert scenario_class_id("my_head_on") == "scenario/my_head_on"
     assert input_of_class(config, "scenario/my_head_on") == scenario and input_of_class(config, "scenario/other") is None
 
@@ -81,9 +81,9 @@ def test_a_scenario_without_vessels_is_refused():
 def test_an_item_is_a_class_of_quota_1_without_a_failure_budget():
     config = _config(["simulation"], items=[_item("trajectories"), _item("trajectory_data", pointer="/trajectories")])
     first, second = config.input.items
-    assert item_class_spec(0, first, _bytes({"scene_list": [scene(3)], "time_step": 1})) == ClassSpec("item/0", SHA, 3, 0, 1, 0)
+    assert item_class_spec(0, first, _bytes({"scene_list": [scene(3)], "time_step": 1})) == ClassSpec("item/0", SHA, 3, 0, 1)
     # the pointer leads into the document
-    assert item_class_spec(1, second, _bytes({"trajectories": {"scene_list": [scene(2, 2)], "time_step": 1}})) == ClassSpec("item/1", SHA, 2, 2, 1, 0)
+    assert item_class_spec(1, second, _bytes({"trajectories": {"scene_list": [scene(2, 2)], "time_step": 1}})) == ClassSpec("item/1", SHA, 2, 2, 1)
     assert item_class_id(7) == "item/7"
     assert input_of_class(config, "item/1") == second and input_of_class(config, "item/2") is None and input_of_class(config, "item/x") is None
     assert input_of_class(config, CLASS) is None

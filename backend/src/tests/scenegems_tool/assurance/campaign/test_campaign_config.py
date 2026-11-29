@@ -30,7 +30,6 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     RetentionPolicy,
     RunConfig,
     SceneGenerationConfig,
-    budget_limit,
     campaign_config_from_dict,
     case_seed,
     hashed_form,
@@ -182,15 +181,15 @@ def test_invalid_configs_are_rejected_with_the_reason(data, reason):
     assert reason in _reasons(data)
 
 
-def test_an_unlimited_failure_budget():
+def test_an_unlimited_failure_budget_still_loads_before_format_4():
     config = parse_campaign_config("name: lab\nscope:\n  - patterns: [2vessel_*_scenarios]\n    quota: 3\n    failure_budget: unlimited\n")
     (entry,) = config.scope
-    assert entry.failure_budget == "unlimited" and budget_limit(entry.failure_budget) is None
+    assert entry.failure_budget == "unlimited"
     assert config.to_json()["scope"][0]["failure_budget"] == "unlimited"
     assert campaign_config_from_dict(config.to_json()) == config
     numbered = campaign_config_from_dict(_with(scope=[{"patterns": ["2vessel_*_scenarios"], "quota": 3, "failure_budget": 0}]))
     assert config.config_hash() != numbered.config_hash()
-    assert budget_limit(numbered.scope[0].failure_budget) == 0 and numbered.to_json()["scope"][0]["failure_budget"] == 0
+    assert numbered.scope[0].failure_budget == 0 and numbered.to_json()["scope"][0]["failure_budget"] == 0
 
 
 def test_every_problem_is_reported():
@@ -415,7 +414,7 @@ def test_input_with_scenarios_and_items():
     (scenario,) = scenarios.input.functional_scenarios
     assert (scenario.name, scenario.quota, scenario.failure_budget, scenario.ref.sha256) == ("my_head_on", 3, 1, SHA)
     unlimited = campaign_config_from_dict(_format2(input={"functional_scenarios": [{"name": "my_head_on", "ref": SCENARIO_REF, "quota": 3, "failure_budget": "unlimited"}]}))
-    assert budget_limit(unlimited.input.functional_scenarios[0].failure_budget) is None
+    assert unlimited.input.functional_scenarios[0].failure_budget == "unlimited"
 
 
 @pytest.mark.parametrize(

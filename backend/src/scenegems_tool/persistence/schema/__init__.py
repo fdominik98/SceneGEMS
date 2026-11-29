@@ -34,6 +34,7 @@ from scenegems_tool.persistence.schema.campaign_tables import (
     ScenarioCaseRow,
     StepKind,
     TrajectoryGeneratorImplementation,
+    TryOutcome,
     VerdictRow,
     VerdictState,
 )
@@ -79,6 +80,7 @@ __all__ = [
     "ScenarioCaseRow",
     "StepKind",
     "TrajectoryGeneratorImplementation",
+    "TryOutcome",
     "VerdictRow",
     "VerdictState",
 ]

@@ -4,8 +4,11 @@ Plain dictionaries with ISO times (UTC, as stored), in the style of views.py. En
 are their wire strings, and a verdict count map is keyed by the run index as a string.
 
 The API calls what the stores call a class a FEC (functional equivalence class): fec_id,
-fecs, fecs_open and so on, and the event kinds fec_complete and fec_abandoned (stored as
-class_complete and class_abandoned).
+fecs, fecs_open and so on, and the event kinds fec_complete, fec_partial and fec_abandoned
+(stored as class_complete, class_partial and class_abandoned). A FEC starts its quota of
+cases: it is complete when they all complete, partial when they all ended with fewer
+complete, abandoned when the campaign stopped first. It has no failure budget: each step's
+failure budget gives its tasks new tries inside their case.
 
 A list row (campaign_row_view) also says what the campaign's config says: the steps it runs, its input
 and the campaigns its items came from, read from the stored config JSON so that this module needs no
@@ -141,8 +144,6 @@ def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None) ->
         "vessel_count": record.vessel_count,
         "obstacle_count": record.obstacle_count,
         "quota": record.quota,
-        "failure_budget": record.failure_budget,
-        "failure_budget_left": record.failure_budget_left,
         "complete": record.complete_count,
         "dropped": record.dropped_count,
         "in_flight": record.in_flight_count,
@@ -177,6 +178,7 @@ def campaign_detail_view(campaign: CampaignRecord, classes: List[Dict[str, Any]]
         "fecs": len(counted),
         "fecs_open": sum(1 for entry in counted if entry["state"] == "open"),
         "fecs_complete": sum(1 for entry in counted if entry["state"] == "complete"),
+        "fecs_partial": sum(1 for entry in counted if entry["state"] == "partial"),
         "fecs_abandoned": sum(1 for entry in counted if entry["state"] == "abandoned"),
         "quota": sum(entry["quota"] for entry in counted),
         "complete": sum(entry["complete"] for entry in counted),
@@ -302,7 +304,7 @@ def verdict_row(verdict: VerdictRecord) -> List[Any]:
 
 
 # Event kinds and detail keys the API names after FECs; the stored ones keep their names
-EVENT_KIND_NAMES = {"class_complete": "fec_complete", "class_abandoned": "fec_abandoned"}
+EVENT_KIND_NAMES = {"class_complete": "fec_complete", "class_partial": "fec_partial", "class_abandoned": "fec_abandoned"}
 EVENT_DETAIL_KEYS = {"classes": "fecs"}
 
 
@@ -392,7 +394,6 @@ def validated_campaign_view(validated: Any) -> Dict[str, Any]:
                 "vessel_count": spec.vessel_count,
                 "obstacle_count": spec.obstacle_count,
                 "quota": spec.quota,
-                "failure_budget": spec.failure_budget,
             }
             for spec in validated.classes
         ],

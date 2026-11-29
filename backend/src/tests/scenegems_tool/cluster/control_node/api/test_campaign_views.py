@@ -18,20 +18,22 @@ def fec(fec_id, state="open", quota=1, complete=0, dropped=0, in_flight=0, verdi
 def test_the_totals_sum_the_fecs_and_their_verdicts_over_every_run():
     classes = [
         fec("2vessel_0obstacle_scenarios/fec0", "complete", quota=2, complete=2, verdicts={"0": {"passed": 1, "failed": 1}, "1": {"passed": 2}}),
-        fec("2vessel_0obstacle_scenarios/fec1", "abandoned", quota=2, dropped=3),
+        fec("2vessel_0obstacle_scenarios/fec1", "abandoned", quota=2, dropped=1),
         fec("2vessel_0obstacle_scenarios/fec2", quota=3, complete=1, in_flight=2, verdicts={"0": {"failed": 1}}),
+        fec("3vessel_0obstacle_scenarios/fec0", "partial", quota=2, complete=1, dropped=1, verdicts={"0": {"passed": 1}}),
     ]
     view = campaign_detail_view(CAMPAIGN, classes)
     assert view["totals"] == {
-        "fecs": 3,
+        "fecs": 4,
         "fecs_open": 1,
         "fecs_complete": 1,
+        "fecs_partial": 1,
         "fecs_abandoned": 1,
-        "quota": 7,
-        "complete": 3,
-        "dropped": 3,
+        "quota": 9,
+        "complete": 4,
+        "dropped": 2,
         "in_flight": 2,
-        "verdicts": {"passed": 3, "failed": 2},
+        "verdicts": {"passed": 4, "failed": 2},
     }
     assert view["fecs"] == classes and view["name"] == "moos planner"
 
@@ -39,13 +41,14 @@ def test_the_totals_sum_the_fecs_and_their_verdicts_over_every_run():
 def test_the_totals_leave_out_the_class_of_the_design_space_exploration_which_stays_listed():
     # The campaign in which every scenario case failed or dropped: its one complete case was the exploration's
     exploration = fec(EXPLORATION_CLASS_ID, "complete", quota=1, complete=1)
-    explored = [fec(f"{EXPLORED_CLASS_PREFIX}{index:05d}", "abandoned", quota=1, dropped=1) for index in range(28)]
+    explored = [fec(f"{EXPLORED_CLASS_PREFIX}{index:05d}", "partial", quota=1, dropped=1) for index in range(28)]
     view = campaign_detail_view(CAMPAIGN, [exploration, *explored])
     assert view["totals"] == {
         "fecs": 28,
         "fecs_open": 0,
         "fecs_complete": 0,
-        "fecs_abandoned": 28,
+        "fecs_partial": 28,
+        "fecs_abandoned": 0,
         "quota": 28,
         "complete": 0,
         "dropped": 28,

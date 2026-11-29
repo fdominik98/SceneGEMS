@@ -73,7 +73,7 @@ class ArtifactReferenceRow(Base):
         UniqueConstraint("artifact_hash", "holder_kind", "holder_id", "role"),
         CheckConstraint("(holder_kind = 'upload') = (expires_at IS NOT NULL)", name="uploads_expire"),
         Index("ix_artifact_reference_holder_kind_holder_id", "holder_kind", "holder_id"),
-        Index("ix_artifact_reference_campaign_id", "campaign_id"),
+        Index("ix_artifact_reference_campaign_id_id", "campaign_id", "id"),  # a campaign's references in order, page by page (the export)
         Index("ix_artifact_reference_expires_at", "expires_at", postgresql_where=text("expires_at IS NOT NULL")),
     )
 

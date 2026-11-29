@@ -1,10 +1,11 @@
 """Campaigns, their classes and cases, the jobs of each case, and what the runs produced.
 
 A campaign runs one immutable, versioned config over a set of classes (functional
-scenarios), each with a quota of complete cases and a failure budget. A case is one
-scenario of one class, numbered per class, with a seed derived from the campaign seed. The
-pipeline engine moves each case through its stages; pipeline_job links a case to the jobs
-it submitted, and pipeline_cursor is how far the engine has read the job events. Run
+scenarios), each with a quota of cases. A case is one scenario of one class, numbered per
+class, with a seed derived from the campaign seed. The pipeline engine moves each case
+through its stages; pipeline_job links a case to the jobs it submitted, one row per try of
+each task (try_index; from config format 4 on a failed or timed-out task starts over in the
+same case as a new try), and pipeline_cursor is how far the engine has read the job events. Run
 records and verdicts are the results, one per case and run (and repeat, for run records).
 
 A campaign runs a consecutive part of the chain scene generation, trajectory generation,
@@ -85,7 +86,8 @@ class CampaignActualState(str, Enum):
 class CampaignClassState(str, Enum):
     OPEN = "open"
     COMPLETE = "complete"  # its quota of complete cases is known
-    ABANDONED = "abandoned"  # its failure budget is used up, or the campaign stopped first
+    PARTIAL = "partial"  # its quota of cases ended, fewer of them complete
+    ABANDONED = "abandoned"  # the campaign stopped before its cases ended
 
 
 class PipelineStage(str, Enum):
@@ -105,8 +107,8 @@ class PipelineStage(str, Enum):
 class CaseState(str, Enum):
     ACTIVE = "active"  # started, in flight
     COMPLETE = "complete"  # every run has its verdict
-    DROPPED = "dropped"  # invalid scene or no complete trajectory; replaced within the failure budget
-    FAILED = "failed"  # a job ran out of attempts; quarantined with the error, counts against the failure budget
+    DROPPED = "dropped"  # invalid scene or no complete trajectory on the last try; not replaced
+    FAILED = "failed"  # a job failed on the last try (or for good); quarantined with the error, not replaced
     CANCELLED = "cancelled"  # above the quota, or the campaign stopped
 
     @property
@@ -142,9 +144,19 @@ class CampaignEventKind(str, Enum):
     STOPPED = "stopped"
     COMPLETED = "completed"
     CLASS_COMPLETE = "class_complete"
+    CLASS_PARTIAL = "class_partial"
     CLASS_ABANDONED = "class_abandoned"
     ENGINE_STARTED = "engine_started"  # the engine (re)started and reconciled the campaign
     NOTE = "note"
+
+
+class TryOutcome(str, Enum):
+    """How one try of a task ended, as the engine judged it."""
+
+    SUCCEEDED = "succeeded"  # its result was used
+    NO_USABLE_RESULT = "no_usable_result"  # the job succeeded, but its result could not be used (no valid scene, no complete trajectories, no FEC)
+    FAILED = "failed"  # the job failed or expired: a timeout, a lost worker node, an error
+    CANCELLED = "cancelled"
 
 
 # A campaign's origin is the wizard or the CLI, a workbench entry's one of the others
@@ -199,15 +211,15 @@ class CampaignClassRow(Base):
     vessels) from its creation and gets a class explored/<index> per FEC the exploration finds.
 
     The counts follow the case states (the case store updates them with every case change):
-    complete counts complete cases, dropped counts dropped and failed ones (the failure
-    budget's use), in flight counts active ones.
+    complete counts complete cases, dropped counts dropped and failed ones, in flight counts
+    active ones. A class starts quota cases and replaces none: it is complete when they all
+    complete, partial when they have all ended and fewer completed.
     """
 
     __tablename__ = "campaign_class"
     __table_args__ = (
         CheckConstraint(sha256_hex_check("content_hash"), name="content_hash_is_sha256_hex"),
         CheckConstraint("quota >= 1", name="quota_positive"),
-        CheckConstraint("failure_budget >= 0", name="failure_budget_not_negative"),
         CheckConstraint("vessel_count >= 0 AND obstacle_count >= 0", name="counts_of_the_scenario"),  # 0 vessels: the class of a design space exploration itself
         CheckConstraint("complete_count >= 0 AND dropped_count >= 0 AND in_flight_count >= 0", name="case_counts_not_negative"),
         CheckConstraint("state = 'open' OR finished_at IS NOT NULL", name="finished_when_closed"),
@@ -220,7 +232,6 @@ class CampaignClassRow(Base):
     vessel_count: Mapped[int] = mapped_column(Integer)
     obstacle_count: Mapped[int] = mapped_column(Integer)
     quota: Mapped[int] = mapped_column(Integer)
-    failure_budget: Mapped[Optional[int]] = mapped_column(Integer)  # NULL: unlimited, the class is never abandoned
     complete_count: Mapped[int] = mapped_column(Integer)
     dropped_count: Mapped[int] = mapped_column(Integer)
     in_flight_count: Mapped[int] = mapped_column(Integer)
@@ -269,11 +280,12 @@ class ScenarioCaseRow(Base):
 
 
 class PipelineJobRow(Base):
-    """A job a case needs, written as an intent before submission and linked to the job after it.
+    """One try of a job a case needs, written as an intent before submission and linked to the job after it.
 
     The engine writes the intent with its idempotency key first, so a crash between the
     intent and the submission resubmits under the same key, which the job store
-    deduplicates.
+    deduplicates. Try 0 of a task has the task's key; a later try t (config format 4) has
+    <key>:try:<t>. The engine judges a try when its job ends (outcome, outcome_reason).
     """
 
     __tablename__ = "pipeline_job"
@@ -281,6 +293,8 @@ class PipelineJobRow(Base):
         CheckConstraint("run_index IS NULL OR run_index >= 0", name="run_index_not_negative"),
         CheckConstraint("stage <> 'verdict'", name="stage_runs_as_a_job"),
         CheckConstraint("(job_id IS NULL) = (submitted_at IS NULL)", name="submitted_when_linked"),
+        CheckConstraint("try_index >= 0", name="try_index_not_negative"),
+        CheckConstraint("outcome IS NULL OR job_id IS NOT NULL", name="judged_when_linked"),
         Index("ix_pipeline_job_case_id", "case_id"),
         Index("ix_pipeline_job_campaign_id_stage", "campaign_id", "stage"),
         Index("ix_pipeline_job_intents", "campaign_id", "id", postgresql_where=text("job_id IS NULL")),
@@ -293,10 +307,13 @@ class PipelineJobRow(Base):
     stage: Mapped[PipelineStage] = mapped_column(enum_column(PipelineStage, "stage"))
     run_index: Mapped[Optional[int]] = mapped_column(Integer)  # for the per-run stages
     repeat_index: Mapped[Optional[int]] = mapped_column(Integer)
+    try_index: Mapped[int] = mapped_column(Integer, server_default=text("0"))  # 0 for the first try of the task
     submission: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB)  # the JobSubmission to send, kept until the job is linked
     job_id: Mapped[Optional[str]] = mapped_column(ForeignKey("job.id"), unique=True)
     created_at: Mapped[datetime] = mapped_column(utc_timestamp())
     submitted_at: Mapped[Optional[datetime]] = mapped_column(utc_timestamp())
+    outcome: Mapped[Optional[TryOutcome]] = mapped_column(enum_column(TryOutcome, "outcome"))  # NULL until the engine judged the ended job (and before revision 0018)
+    outcome_reason: Mapped[Optional[str]] = mapped_column(Text)  # why the try did not succeed
 
 
 class PipelineCursorRow(Base):

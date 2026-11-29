@@ -1,10 +1,11 @@
 """The classes of a campaign's input: functional scenarios given as content, and items.
 
 A functional scenario given as content is a class of its own with id scenario/<name>, its
-content pinned by its reference's hash, its quota and failure budget from the config. An
-item (a scene for trajectory generation, trajectories for simulation) is a class with id
-item/<index>, the index of the item in input.items, its content hash the item's sha256,
-quota 1 and failure budget 0. The vessel and obstacle counts are read from the content:
+content pinned by its reference's hash, its quota from the config. An item (a scene for
+trajectory generation, trajectories for simulation) is a class with id item/<index>, the
+index of the item in input.items, its content hash the item's sha256, quota 1. A class
+starts its quota of cases and replaces none (a failed task starts over in its case instead,
+from config format 4 on). The vessel and obstacle counts are read from the content:
 from the instances a functional scenario declares, or from the actors of the item's
 (initial) scene.
 
@@ -14,13 +15,14 @@ A campaign that explores the design space starts with one class, exploration: th
 exploration itself, one case, pinned by the hash of its specification and scope. Each FEC
 the exploration finds becomes a class explored/<index> (five digits, the order they were
 found in), its content hash the sha256 of its functional scenario artifact, with the quota
-and failure budget of the config's design_space_exploration section.
+of the config's design_space_exploration section (its failure_budget is the exploration's own
+tries from format 4 on, no FEC's).
 """
 
 import json
 from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
-from scenegems_tool.assurance.campaign.campaign_config import ITEM_CLASS_PREFIX, CampaignConfig, DesignSpaceExplorationConfig, FunctionalScenarioInput, InputItem, budget_limit
+from scenegems_tool.assurance.campaign.campaign_config import ITEM_CLASS_PREFIX, CampaignConfig, DesignSpaceExplorationConfig, FunctionalScenarioInput, InputItem
 from scenegems_tool.assurance.campaign.class_catalog import count_instances
 from scenegems_tool.cluster.protocol.artifacts import json_pointer
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, EXPLORED_CLASS_PREFIX, ClassSpec
@@ -52,8 +54,8 @@ def is_explored_class(class_id: str) -> bool:
 
 
 def exploration_class_spec(section: DesignSpaceExplorationConfig) -> ClassSpec:
-    """The class of the exploration itself: one case, no retry (the same specification and scope explore the same)."""
-    return ClassSpec(class_id=EXPLORATION_CLASS_ID, content_hash=exploration_hash(section.specification, section.scope), vessel_count=0, obstacle_count=0, quota=1, failure_budget=0)
+    """The class of the exploration itself: one case (a new try of its task gets a new seed, from format 4 on)."""
+    return ClassSpec(class_id=EXPLORATION_CLASS_ID, content_hash=exploration_hash(section.specification, section.scope), vessel_count=0, obstacle_count=0, quota=1)
 
 
 def explored_class_spec(index: int, sha256: str, vessel_count: int, obstacle_count: int, section: DesignSpaceExplorationConfig) -> ClassSpec:
@@ -64,7 +66,6 @@ def explored_class_spec(index: int, sha256: str, vessel_count: int, obstacle_cou
         vessel_count=vessel_count,
         obstacle_count=obstacle_count,
         quota=section.quota,
-        failure_budget=budget_limit(section.failure_budget),
     )
 
 
@@ -144,13 +145,12 @@ def scenario_class_spec(scenario: FunctionalScenarioInput, content: bytes) -> Cl
         vessel_count=vessels,
         obstacle_count=obstacles,
         quota=scenario.quota,
-        failure_budget=budget_limit(scenario.failure_budget),
     )
 
 
 def item_class_spec(index: int, item: InputItem, content: bytes) -> ClassSpec:
-    """The class of the item at index in input.items: quota 1, no failure budget."""
+    """The class of the item at index in input.items: quota 1."""
     vessels, obstacles = scene_counts(_document(content, item.ref.pointer))
     if vessels < 1:
         raise InputContentError("the scene has no vessel")
-    return ClassSpec(class_id=item_class_id(index), content_hash=item.ref.sha256, vessel_count=vessels, obstacle_count=obstacles, quota=1, failure_budget=0)
+    return ClassSpec(class_id=item_class_id(index), content_hash=item.ref.sha256, vessel_count=vessels, obstacle_count=obstacles, quota=1)

@@ -122,11 +122,18 @@ def test_counts_follow_the_case_states(stores, campaign, final, counts):
     assert stores.cases.class_counts_from_cases(campaign.campaign_id)[CLASS_A] == counts
 
 
-def test_failure_budget_left(stores, campaign):
+def test_dropped_and_failed_cases_count_as_dropped(stores, campaign):
     first, second = _create(stores, campaign, indexes=(0, 1))
     stores.cases.move_case(first.case_id, first.version, state=CaseState.DROPPED)
-    stores.cases.move_case(second.case_id, second.version, state=CaseState.FAILED, reason="out of attempts: simulator crashed")
-    assert stores.cases.get_class(campaign.campaign_id, CLASS_A).failure_budget_left == 0
+    stores.cases.move_case(second.case_id, second.version, state=CaseState.FAILED, reason="on try 3 of 3: simulator crashed")
+    record = stores.cases.get_class(campaign.campaign_id, CLASS_A)
+    assert (record.dropped_count, record.in_flight_count) == (2, 0) and not hasattr(record, "failure_budget_left")
+
+
+def test_a_class_closes_partial(stores, campaign):
+    stores.cases.set_class_state(campaign.campaign_id, CLASS_A, CampaignClassState.PARTIAL, reason="1 of 3 cases complete, 2 dropped or failed")
+    record = stores.cases.get_class(campaign.campaign_id, CLASS_A)
+    assert (record.state, record.state_reason) == (CampaignClassState.PARTIAL, "1 of 3 cases complete, 2 dropped or failed") and record.finished_at is not None
 
 
 def test_recount_repairs_counts_that_drifted(stores, campaign, session_factory):
@@ -330,16 +337,16 @@ def _explored_specs(stores, count=2, quota=2):
     for index in range(count):
         sha = sha256_of(f"explored fec {index}")
         stores.artifacts.insert_if_absent(sha, "functional_scenario", 40 + index, "text/plain; charset=utf-8")
-        specs.append(ClassSpec(f"explored/{index:05d}", sha, 2 + index, index, quota, 1))
+        specs.append(ClassSpec(f"explored/{index:05d}", sha, 2 + index, index, quota))
     return specs
 
 
 def test_added_classes_are_open_and_take_cases(stores, campaign, clock):
     specs = _explored_specs(stores)
     added = stores.cases.add_classes(campaign.campaign_id, specs)
-    assert [(record.class_id, record.state, record.quota, record.failure_budget, record.vessel_count, record.obstacle_count) for record in added] == [
-        ("explored/00000", CampaignClassState.OPEN, 2, 1, 2, 0),
-        ("explored/00001", CampaignClassState.OPEN, 2, 1, 3, 1),
+    assert [(record.class_id, record.state, record.quota, record.vessel_count, record.obstacle_count) for record in added] == [
+        ("explored/00000", CampaignClassState.OPEN, 2, 2, 0),
+        ("explored/00001", CampaignClassState.OPEN, 2, 3, 1),
     ]
     assert all(record.finished_at is None and (record.complete_count, record.dropped_count, record.in_flight_count) == (0, 0, 0) for record in added)
     (case,) = stores.cases.create_cases(campaign.campaign_id, [NewCase("explored/00001", 0, 7, input_artifact=specs[1].content_hash)])
@@ -362,7 +369,7 @@ def test_a_class_is_added_once_and_needs_a_sha256_hash(stores, campaign):
     with pytest.raises(IntegrityError):
         stores.cases.add_classes(campaign.campaign_id, specs)
     with pytest.raises(ValueError):
-        stores.cases.add_classes(campaign.campaign_id, [ClassSpec("explored/00007", "not a hash", 2, 0, 1, 0)])
+        stores.cases.add_classes(campaign.campaign_id, [ClassSpec("explored/00007", "not a hash", 2, 0, 1)])
 
 
 def test_the_explored_fecs_are_listed_in_index_order_with_their_artifact_once_the_exploration_case_exists(stores, campaign):
@@ -370,7 +377,7 @@ def test_the_explored_fecs_are_listed_in_index_order_with_their_artifact_once_th
     stores.cases.add_classes(campaign.campaign_id, specs)
     assert stores.cases.list_explored(campaign.campaign_id) == []  # no exploration case: nothing was explored
     assert stores.cases.count_explored(campaign.campaign_id) == 3
-    stores.cases.add_classes(campaign.campaign_id, [type(specs[0])("exploration", sha256_of("the exploration"), 0, 0, 1, 0)])
+    stores.cases.add_classes(campaign.campaign_id, [type(specs[0])("exploration", sha256_of("the exploration"), 0, 0, 1)])
     (exploration,) = stores.cases.create_cases(campaign.campaign_id, [NewCase("exploration", 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
     outputs = stores.cases.list_explored(campaign.campaign_id)
     assert [(output.class_id, output.case_index, output.case_id, output.vessel_count, output.obstacle_count) for output in outputs] == [
@@ -388,7 +395,7 @@ def test_the_explored_fecs_are_listed_in_index_order_with_their_artifact_once_th
 def test_the_exploration_case_is_no_output_of_the_other_steps(stores, campaign):
     from scenegems_tool.persistence.stores import ClassSpec
 
-    stores.cases.add_classes(campaign.campaign_id, [ClassSpec("exploration", sha256_of("the exploration"), 0, 0, 1, 0)])
+    stores.cases.add_classes(campaign.campaign_id, [ClassSpec("exploration", sha256_of("the exploration"), 0, 0, 1)])
     (exploration,) = stores.cases.create_cases(campaign.campaign_id, [NewCase("exploration", 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
     (scenario,) = _create(stores, campaign)
     stores.cases.move_case(exploration.case_id, exploration.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE)

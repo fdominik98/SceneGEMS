@@ -11,9 +11,9 @@ Sections:
                     budget (before format 4 every FEC's it finds, from format 4 on the exploration's own); such
                     a campaign names no scope and no input, its FECs come from the exploration
     scope           FECs, functional equivalence classes (catalog ids or folder patterns), each entry
-                    with a quota and, before format 4, a failure budget (a number of cases, or unlimited:
-                    the FEC is never abandoned); formats 3 and 4 list them under fecs, formats 1 and 2
-                    under classes
+                    with a quota (the cases the FEC starts) and, before format 4, a failure budget that
+                    nothing reads any more (it kept a FEC replacing lost cases); formats 3 and 4 list
+                    them under fecs, formats 1 and 2 under classes
     input           format 2: functional scenarios given as content (a campaign that starts with scene
                     generation) or items, outputs of earlier steps or uploaded files (one that starts later)
     domain          COLREGS constants, vessel types and obstacle types as content (defaults: the
@@ -155,13 +155,9 @@ def _case_count_or_unlimited(value: Any, handler: ValidatorFunctionWrapHandler) 
         raise ValueError(f"a failure budget is a number of cases from 0 up or {UNLIMITED_FAILURE_BUDGET!r}, not {value!r}") from error
 
 
-# The dropped and failed cases a class may use up before it is abandoned; unlimited: it is never abandoned
+# Before format 4: the dropped and failed cases a class could use up before it was abandoned, or unlimited. Configs of
+# formats 1 to 3 keep the field, so their hashes stay; no FEC has a failure budget any more (a FEC starts its quota of cases)
 FailureBudget = Annotated[Union[int, Literal["unlimited"]], WrapValidator(_case_count_or_unlimited)]
-
-
-def budget_limit(failure_budget: Union[int, str]) -> Optional[int]:
-    """The dropped and failed cases a class may use up before it is abandoned; None for an unlimited failure budget."""
-    return failure_budget if isinstance(failure_budget, int) else None
 
 
 # Tries and timeouts of a step (format 4)
@@ -223,7 +219,7 @@ class ScopeEntry(ConfigModel):
     fecs: Tuple[str, ...] = ()
     patterns: Tuple[str, ...] = ()
     quota: int = Field(ge=1)  # complete cases (with a verdict per run) the FEC needs
-    failure_budget: FailureBudget = 0  # before format 4: dropped and failed cases the FEC may use up before it is abandoned
+    failure_budget: FailureBudget = 0  # before format 4 only, kept for the stored hashes; read by nothing since a FEC starts its quota of cases
 
     @model_validator(mode="after")
     def _names_fecs(self) -> "ScopeEntry":
@@ -339,7 +335,7 @@ class DesignSpaceExplorationConfig(ConfigModel):
     max_fecs: Optional[int] = Field(default=1000, ge=1)  # the exploration stops at this many FECs; None: every FEC
     timeout_s: float = Field(default=600.0, gt=0)  # the exploration's time limit; the FECs found until then are used
     quota: int = Field(default=1, ge=1)  # complete cases each explored FEC needs
-    failure_budget: FailureBudget = 0  # before format 4: an explored FEC's (dropped and failed cases); from format 4 on: the exploration's new tries
+    failure_budget: FailureBudget = 0  # before format 4 read by nothing (it was an explored FEC's); from format 4 on: the exploration's new tries
 
     @field_validator("specification")
     @classmethod

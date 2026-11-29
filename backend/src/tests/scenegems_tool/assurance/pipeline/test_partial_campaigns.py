@@ -121,7 +121,7 @@ def test_a_scene_campaign_over_catalog_classes_and_a_scenario_with_its_monitor(m
 
 def test_an_invalid_scene_drops_without_its_monitor(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(scene_valid=False)})
-    campaign = _create(harness, format2_dict(["scene_generation"], quota=1, failure_budget=1, scene_generation=POST_HOC))
+    campaign = _create(harness, format2_dict(["scene_generation"], quota=2, failure_budget=1, scene_generation=POST_HOC))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 1, "dropped": 1}
     dropped, complete = sorted(_cases(harness, campaign), key=lambda case: case.case_index)
@@ -163,7 +163,7 @@ def test_scene_and_trajectory_steps_with_both_monitors(make_harness):
 def test_a_last_trajectory_step_keeps_a_partial_path_and_drops_no_path(make_harness):
     scripts = {(CLASS_A, 0): CaseScript(trajectories="partial"), (CLASS_A, 1): CaseScript(trajectories="none")}
     harness = make_harness(references=True, scripts=scripts)
-    config = format2_dict(["scene_generation", "trajectory_generation"], quota=2, failure_budget=1, trajectories=STRAIGHT, policy={"seed": 7, "retention": "verdicts_only"})
+    config = format2_dict(["scene_generation", "trajectory_generation"], quota=3, failure_budget=1, trajectories=STRAIGHT, policy={"seed": 7, "retention": "verdicts_only"})
     campaign = _create(harness, config)
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 2, "dropped": 1}
@@ -221,7 +221,7 @@ def test_a_simulation_campaign_over_trajectory_items(make_harness):
     assert finished.actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 2, "failed": 1}
     classes = {record.class_id: record.state for record in harness.stores.cases.list_classes(campaign.campaign_id)}
-    assert classes == {"item/0": CampaignClassState.COMPLETE, "item/1": CampaignClassState.COMPLETE, "item/2": CampaignClassState.ABANDONED}
+    assert classes == {"item/0": CampaignClassState.COMPLETE, "item/1": CampaignClassState.COMPLETE, "item/2": CampaignClassState.PARTIAL}
     assert len(_cases(harness, campaign)) == 3  # the failed item runs no spare
     cases = {case.class_id: case for case in _cases(harness, campaign)}
     first_job = next(job for pipeline_job, job in _jobs_of(harness, cases["item/0"]) if pipeline_job.stage == SIMULATE)
