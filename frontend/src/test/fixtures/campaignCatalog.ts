@@ -35,7 +35,6 @@ const usvNavigationGroup = {
 
 const runStackParameters = [
   parameter("dt", "number", "time step of the run; the trajectories' time step when absent", { unit: "s", exclusive_minimum: 0 }),
-  parameter("steps", "integer", "number of steps; the trajectories' timespan when absent", { minimum: 1 }),
 ];
 
 const triple = (software: string) => ({ asv_system: software, control_layer: "none", simulation_layer: "kinematic" });
@@ -43,7 +42,6 @@ const ardupilotTriple = { asv_system: "replay", control_layer: "ardupilot", simu
 const customTriple = { asv_system: "replay", control_layer: "custom", simulation_layer: "gazebo" };
 const lockstepParameters = [
   parameter("dt", "number", "time step of the run in whole seconds", { unit: "s", exclusive_minimum: 0 }),
-  parameter("steps", "integer", "number of steps; the trajectories' timespan when absent", { minimum: 1 }),
 ];
 
 export const sampleCatalogStacks = {
@@ -97,8 +95,7 @@ export const sampleCatalogStacks = {
       parameters: [
         parameter("speedup", "integer", "SITL's requested pace as a multiple of real time", { default: 1, minimum: 1 }),
         parameter("dt", "number", "time step of the run in whole seconds", { unit: "s", exclusive_minimum: 0 }),
-        parameter("steps", "integer", "number of steps; the trajectories' timespan when absent", { minimum: 1 }),
-      ],
+            ],
       groups: [
         {
           key: "geofence",

@@ -160,6 +160,18 @@ describe("buildCampaignConfig input", () => {
     });
   });
 
+  it("writes a FEC an exploration of Campaign History found as a functional scenario, without its source (the config has no field for it)", () => {
+    const draft = baseDraft();
+    draft.steps = ["scene_generation"];
+    draft.input.scenarios = [
+      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null, quota: 2, failureBudget: 0 }),
+    ];
+    const config = buildCampaignConfig(draft, catalog);
+    expect(config.input).toEqual({
+      functional_scenarios: [{ name: "Two vessels FEC 3", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 2, failure_budget: 0 }],
+    });
+  });
+
   it("drops scope entries that name nothing while scenario files give the campaign something to run, and the scope when none is left", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];

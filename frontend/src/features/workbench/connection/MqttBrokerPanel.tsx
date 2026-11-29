@@ -12,6 +12,18 @@ import { ReferenceGeofenceMap } from "./ReferenceGeofenceMap";
 
 const PRESET_ORDER: (MqttConnectionPresetKey | "")[] = ["control_node_broker", "waraps_tls_broker", ""];
 
+/** What each setting of the page does: its tooltip, and the description of its field. */
+const TIPS = {
+  broker:
+    "The MQTT broker a real vessel's agent is on. The control node's own broker needs no address: a simulation job already knows it. Another broker is named by the address below.",
+  user: "The user name on the broker; with no user and no password the job connects without credentials.",
+  password: "The password of that user on the broker.",
+  host: "The broker's host name or address as the containers of a simulation on the worker node dial it, which may differ from how this browser reaches it.",
+  port: "The broker's port: usually 1883 for plain MQTT and 8883 for MQTT over TLS.",
+  tls: "Connect to the broker over TLS. The broker's certificate must then be signed by an authority the worker node trusts, unless Allow certificates is on.",
+  allowCertificates: "With TLS: take the broker's certificate without verifying it, for a broker with a self-signed certificate. Off, the certificate is verified.",
+} as const;
+
 /**
  * The Connections page: the settings of a simulation that reaches outside the cluster. The MQTT
  * broker is where a real vessel's agent is found, and the reference area is where the scenario's
@@ -43,9 +55,9 @@ export function MqttBrokerPanel() {
       />
 
       <section className="panel mqtt-broker-panel">
-        <label className="field">
-          <span>Broker</span>
-          <select value={selectedPreset} onChange={(e) => choosePreset(e.target.value as MqttConnectionPresetKey | "")}>
+        <label className="field" title={TIPS.broker}>
+          <span className="has-tip">Broker</span>
+          <select value={selectedPreset} aria-description={TIPS.broker} onChange={(e) => choosePreset(e.target.value as MqttConnectionPresetKey | "")}>
             {PRESET_ORDER.map((preset) => (
               <option key={preset || "other"} value={preset}>
                 {PRESET_LABELS[preset]}
@@ -86,18 +98,19 @@ function BrokerAddressFields() {
   const markCustom = () => form.setSelectedPreset("");
   return (
     <div className="mqtt-broker-panel">
-      <label className="field">
-        <span>User</span>
-        <input value={form.user} onChange={(e) => form.setUser(e.target.value)} placeholder="username" />
+      <label className="field" title={TIPS.user}>
+        <span className="has-tip">User</span>
+        <input value={form.user} aria-description={TIPS.user} onChange={(e) => form.setUser(e.target.value)} placeholder="username" />
       </label>
-      <label className="field">
-        <span>Password</span>
-        <input type="password" value={form.password} onChange={(e) => form.setPassword(e.target.value)} placeholder="password" />
+      <label className="field" title={TIPS.password}>
+        <span className="has-tip">Password</span>
+        <input type="password" aria-description={TIPS.password} value={form.password} onChange={(e) => form.setPassword(e.target.value)} placeholder="password" />
       </label>
-      <label className="field">
-        <span>Broker host (as the worker node's containers dial it)</span>
+      <label className="field" title={TIPS.host}>
+        <span className="has-tip">Broker host (as the worker node's containers dial it)</span>
         <input
           value={form.agentBroker}
+          aria-description={TIPS.host}
           onChange={(e) => {
             markCustom();
             form.setAgentBroker(e.target.value);
@@ -105,11 +118,12 @@ function BrokerAddressFields() {
           placeholder="broker.example.org"
         />
       </label>
-      <label className="field">
-        <span>Port</span>
+      <label className="field" title={TIPS.port}>
+        <span className="has-tip">Port</span>
         <input
           type="number"
           value={form.port}
+          aria-description={TIPS.port}
           onChange={(e) => {
             markCustom();
             form.setPort(Number(e.target.value));
@@ -119,13 +133,13 @@ function BrokerAddressFields() {
         />
       </label>
       <div className="mqtt-broker-options">
-        <label className="check">
-          <input type="checkbox" checked={form.tlsConnection} onChange={(e) => form.setTlsConnection(e.target.checked)} />
-          <span>TLS connection</span>
+        <label className="check" title={TIPS.tls}>
+          <input type="checkbox" checked={form.tlsConnection} aria-description={TIPS.tls} onChange={(e) => form.setTlsConnection(e.target.checked)} />
+          <span className="has-tip">TLS connection</span>
         </label>
-        <label className="check">
-          <input type="checkbox" checked={form.allowCertificates} onChange={(e) => form.setAllowCertificates(e.target.checked)} />
-          <span>Allow certificates</span>
+        <label className="check" title={TIPS.allowCertificates}>
+          <input type="checkbox" checked={form.allowCertificates} aria-description={TIPS.allowCertificates} onChange={(e) => form.setAllowCertificates(e.target.checked)} />
+          <span className="has-tip">Allow certificates</span>
         </label>
       </div>
     </div>

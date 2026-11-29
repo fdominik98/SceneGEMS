@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { campaignRowSchema } from "../../../domain/cluster/schemas";
 import { outputRowSchema, type OutputRow } from "../../../domain/cluster/historyApi";
 import { OperatorApiError } from "../../../domain/cluster/operatorApi";
-import { sampleArtifactRef, sampleCampaignRow, sampleDroppedOutput, sampleSceneOutput, sampleTrajectoryOutput, sampleWorkbenchRow } from "../../../test/fixtures/historyViews";
+import { sampleArtifactRef, sampleCampaignRow, sampleDroppedOutput, sampleExploredOutput, sampleSceneOutput, sampleTrajectoryOutput, sampleWorkbenchRow } from "../../../test/fixtures/historyViews";
 import { InputStep } from "./InputStep";
 import { parseReasons } from "./reasons";
 import type { CatalogState } from "./stepTypes";
@@ -48,6 +48,12 @@ function file(name: string, text: string): File {
   return new File([text], name, { type: "application/json" });
 }
 
+/** Opens the input selector for outputs of Campaign History and gives its dialog. */
+async function openHistory(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Choose from Campaign History..." }));
+  return screen.getByRole("dialog");
+}
+
 beforeEach(() => {
   mocks.uploadArtifact.mockReset();
   mocks.listHistory.mockReset();
@@ -63,13 +69,14 @@ describe("Input for a start with scene generation", () => {
     expect(mocks.uploadArtifact).toHaveBeenCalledWith(mocks.client, "problem p { }", "functional_scenario", "text/plain");
     expect(latest().input.scenarios[0]).toMatchObject({ name: "my_head_on", fileName: "my_head_on.problem", quota: 1, failureBudget: 0, ref: { sha256: SCENE_SHA, kind: "functional_scenario" } });
 
-    const card = screen.getByRole("region", { name: "Scenario file 1" });
-    expect(within(card).getByText(/the control node deletes it in about 24 hours unless a campaign uses it/)).toBeVisible();
-    const quota = within(card).getByRole("spinbutton", { name: "Quota" });
+    const row = screen.getByRole("row", { name: "Functional scenario 1" });
+    expect(within(row).getByText(/the control node deletes it in about 24 hours unless a campaign uses it/)).toBeVisible();
+    expect(within(row).getByText(/file my_head_on\.problem/)).toBeVisible();
+    const quota = within(row).getByRole("spinbutton", { name: "Quota of functional scenario 1" });
     await user.clear(quota);
     await user.type(quota, "4");
     expect(latest().input.scenarios[0].quota).toBe(4);
-    await user.click(within(card).getByRole("button", { name: "Remove file" }));
+    await user.click(within(row).getByRole("button", { name: "Remove functional scenario 1" }));
     expect(latest().input.scenarios).toEqual([]);
   });
 
@@ -105,13 +112,100 @@ describe("Input for a start with scene generation", () => {
       },
       parseReasons(["input.functional_scenarios.0 (a): no artifact abc in the artifact store"])
     );
-    expect(within(screen.getByRole("region", { name: "Scenario file 1" })).getByRole("alert")).toHaveTextContent("no artifact abc in the artifact store");
+    expect(within(screen.getByRole("row", { name: "Functional scenario 1" })).getByRole("alert")).toHaveTextContent("no artifact abc in the artifact store");
   });
 
-  it("keeps the catalog scope below the scenario files", () => {
+  it("keeps the catalog scope below the functional scenarios", () => {
     setup(() => undefined);
     expect(screen.getByRole("heading", { name: "Catalog FECs" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Functional scenario files" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Functional scenarios" })).toBeVisible();
+  });
+
+  describe("from the FECs a design space exploration of Campaign History found", () => {
+    const exploration = campaignRowSchema.parse(sampleWorkbenchRow({ campaign_id: "x1", name: "Two vessels", steps: ["design_space_exploration"] }));
+    const empty = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "x2", name: "Nothing found", steps: ["design_space_exploration", "scene_generation"] }));
+    const scenes = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c1", name: "Head-on scenes" }));
+    const fecs: OutputRow[] = [
+      outputRowSchema.parse(sampleExploredOutput({ fec_id: "explored/00000", artifact: ref({ sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain" }) })),
+      outputRowSchema.parse(
+        sampleExploredOutput({ fec_id: "explored/00001", case_index: 1, vessel_count: 3, obstacle_count: 1, artifact: ref({ sha256: "b".repeat(64), kind: "functional_scenario", media_type: "text/plain" }) })
+      ),
+    ];
+
+    function explorations() {
+      mocks.listHistory.mockResolvedValue({ items: [exploration, empty, scenes], total: 3 });
+      mocks.listOutputs.mockImplementation(async (_client, id: string) => (id === "x1" ? { items: fecs, total: fecs.length } : { items: [], total: 0 }));
+    }
+
+    it("lists only the entries that explored, with their FECs, and adds a FEC as a functional scenario with its source", async () => {
+      explorations();
+      const { latest, user } = setup(() => undefined);
+      const dialog = await openHistory(user);
+      expect(within(dialog).getByRole("heading", { name: "FECs from Campaign History" })).toBeVisible();
+      expect(await within(dialog).findByText("Two vessels")).toBeVisible();
+      // The entry without the exploration has no FECs to offer
+      expect(within(dialog).queryByText("Head-on scenes")).not.toBeInTheDocument();
+      // An exploration that found nothing is listed but cannot be chosen
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Choose Nothing found" })).toBeDisabled());
+      expect(within(dialog).getByText("none yet")).toBeVisible();
+      expect(await within(dialog).findByText("2 FECs")).toBeVisible();
+
+      await user.click(within(dialog).getByRole("button", { name: "Choose Two vessels" }));
+      expect(await within(dialog).findByText("2 outputs in design space exploration")).toBeVisible();
+      expect(mocks.listOutputs).toHaveBeenCalledWith(mocks.client, "x1", { step: "design_space_exploration", limit: 25, offset: 0 }, expect.anything());
+      const second = within(dialog).getByRole("row", { name: /FEC 1 3 1/ });
+      expect(second).toBeVisible();
+
+      await user.click(within(dialog).getByRole("button", { name: "Add FEC 0" }));
+      expect(latest().input.scenarios).toHaveLength(1);
+      expect(latest().input.scenarios[0]).toMatchObject({
+        name: "Two vessels FEC 0",
+        ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain" },
+        source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00000" },
+        quota: 1,
+        failureBudget: 0,
+        uploadedAt: null,
+      });
+      expect(within(dialog).getByRole("button", { name: "Added FEC 0" })).toBeDisabled();
+      expect(within(dialog).getByText("1 functional scenario chosen for this campaign")).toBeVisible();
+
+      await user.click(within(dialog).getByRole("button", { name: "Add every output (2)" }));
+      await waitFor(() => expect(latest().input.scenarios).toHaveLength(2));
+      expect(await within(dialog).findByText("Added 1 output.")).toBeVisible();
+
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const row = screen.getByRole("row", { name: "Functional scenario 2" });
+      expect(within(row).getByText(/FEC 1 of Two vessels, bbbbbbbbbb/)).toBeVisible();
+      expect(within(row).getByText("Kept by the control node with the entry it came from.")).toBeVisible();
+    });
+
+    it("sets one quota and failure budget for every scenario", async () => {
+      const { latest, user } = setup((draft) => {
+        draft.input.scenarios = [
+          { id: "s1", fileName: "a.problem", name: "a", ref: { sha256: SCENE_SHA, size_bytes: 3, kind: "functional_scenario" }, quota: 1, failureBudget: 0, uploadedAt: Date.now() },
+          {
+            id: "s2",
+            fileName: "FEC 0 of X",
+            name: "b",
+            ref: { sha256: "a".repeat(64), size_bytes: 3, kind: "functional_scenario" },
+            quota: 2,
+            failureBudget: 1,
+            uploadedAt: null,
+            source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" },
+          },
+        ];
+      });
+      await user.click(screen.getByRole("button", { name: "Set the quota and failure budget of every scenario" }));
+      const quota = screen.getByRole("spinbutton", { name: "Quota of every scenario" });
+      await user.clear(quota);
+      await user.type(quota, "5");
+      await user.click(screen.getByRole("button", { name: "Apply to every scenario" }));
+      expect(latest().input.scenarios.map((scenario) => [scenario.quota, scenario.failureBudget])).toEqual([
+        [5, 0],
+        [5, 0],
+      ]);
+    });
   });
 });
 
@@ -134,10 +228,14 @@ describe("Input for a later start", () => {
   it("lists the entries that have scenes, then their outputs, and adds a chosen scene as an item with its source", async () => {
     history();
     const { latest, user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
+    // The page keeps only the selector's button; Campaign History opens in a dialog of its own
+    expect(mocks.listHistory).not.toHaveBeenCalled();
+    await openHistory(user);
     expect(await screen.findByText("Head-on scenes")).toBeVisible();
     // The workbench entry ran trajectory generation only: it has no scenes
     expect(screen.queryByText("Trajectory run")).not.toBeInTheDocument();
-    expect(mocks.listHistory).toHaveBeenCalledWith(mocks.client, { q: undefined, limit: 50 }, expect.anything());
+    expect(mocks.listHistory).toHaveBeenCalledWith(mocks.client, { q: undefined, limit: 100, offset: 0 }, expect.anything());
+    expect(await screen.findByText("3 scenes")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Choose Head-on scenes" }));
     expect(await screen.findByText("3 outputs in scene generation")).toBeVisible();
@@ -154,16 +252,32 @@ describe("Input for a later start", () => {
       uploadedAt: null,
     });
     expect(screen.getByRole("button", { name: "Added case 1" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("row", { name: "Input item 1" })).toBeVisible();
+  });
+
+  it("reads older entries of Campaign History on request", async () => {
+    const older = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c0", name: "Older scenes" }));
+    mocks.listHistory.mockImplementation(async (_client, filters: { offset?: number }) => ((filters.offset ?? 0) === 0 ? { items: entries, total: 3 } : { items: [older], total: 3 }));
+    mocks.listOutputs.mockResolvedValue({ items: scenes, total: scenes.length });
+    const { user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
+    await openHistory(user);
+    expect(await screen.findByText("Head-on scenes")).toBeVisible();
+    expect(screen.queryByText("Older scenes")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show older entries" }));
+    expect(await screen.findByText("Older scenes")).toBeVisible();
+    expect(mocks.listHistory).toHaveBeenLastCalledWith(mocks.client, { q: undefined, limit: 100, offset: 2 }, expect.anything());
+    expect(screen.queryByRole("button", { name: "Show older entries" })).not.toBeInTheDocument();
   });
 
   it("searches the entries by name once typing pauses, not on every key", async () => {
     history();
     const { user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
+    await openHistory(user);
     await screen.findByText("Head-on scenes");
     const reads = mocks.listHistory.mock.calls.length;
     await user.type(screen.getByRole("searchbox", { name: "Find an entry by name" }), "head");
-    await waitFor(() => expect(mocks.listHistory).toHaveBeenLastCalledWith(mocks.client, { q: "head", limit: 50 }, expect.anything()));
+    await waitFor(() => expect(mocks.listHistory).toHaveBeenLastCalledWith(mocks.client, { q: "head", limit: 100, offset: 0 }, expect.anything()));
     // one read for the whole word, none for "h", "he" or "hea"
     expect(mocks.listHistory.mock.calls.slice(reads).map((call) => call[1].q)).toEqual(["head"]);
   });
@@ -171,6 +285,7 @@ describe("Input for a later start", () => {
   it("adds every usable output of the entry at once and skips the unusable one", async () => {
     history();
     const { latest, user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
+    await openHistory(user);
     await user.click(await screen.findByRole("button", { name: "Choose Head-on scenes" }));
     await user.click(await screen.findByRole("button", { name: "Add every output (3)" }));
     await waitFor(() => expect(latest().input.items).toHaveLength(2));
@@ -188,6 +303,8 @@ describe("Input for a later start", () => {
     const planned = outputRowSchema.parse(sampleTrajectoryOutput());
     mocks.listOutputs.mockResolvedValue({ items: [planned], total: 1 });
     const { latest, user } = setup((draft) => void (draft.steps = ["simulation"]));
+    await openHistory(user);
+    expect(await screen.findByText("1 planned, 1 recorded")).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Choose Full chain" }));
     const steps = await screen.findByRole("group", { name: "Step of the entry" });
     expect(within(steps).getAllByRole("button").map((button) => button.textContent)).toEqual(["Trajectory generation", "Simulation"]);
@@ -254,6 +371,7 @@ describe("Input for a later start", () => {
   it("says when Campaign History did not load and loads again on request", async () => {
     mocks.listHistory.mockRejectedValueOnce(new OperatorApiError("http", "control node error", "/cluster/campaigns", 500)).mockResolvedValue({ items: entries, total: 2 });
     const { user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
+    await openHistory(user);
     expect(await screen.findByRole("alert")).toHaveTextContent("Campaign History did not load");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Head-on scenes")).toBeVisible();

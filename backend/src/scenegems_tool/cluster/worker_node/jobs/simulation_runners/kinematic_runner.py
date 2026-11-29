@@ -200,7 +200,6 @@ class KinematicSimulationPayload(ProtocolModel):
     usv_navigation: Optional[UsvNavigationPayload] = None  # usv_navigation only
     moos_ivp: Optional[MoosIvpPayload] = None  # moos_ivp only; left out of the JSON while absent
     dt: Optional[float] = Field(default=None, gt=0.0)  # the trajectories' time step when None
-    steps: Optional[int] = Field(default=None, ge=1)  # the trajectories' timespan when None
     seed: int = 0  # run seed (EnvironmentConfig.seed)
     monitor: SimulationMonitor = SimulationMonitor.NONE
     early_stop: bool = False  # live only: end the run once every rule of every relation is decided
@@ -312,13 +311,13 @@ def execute(job: JobSpec, payload: KinematicSimulationPayload, status: StatusCal
     trajectories = to_trajectories(payload.trajectories)
     environment = EnvironmentConfig.calm(seed=payload.seed)
     dt = float(trajectories.time_step) if payload.dt is None else payload.dt
-    planned_steps = payload.steps if payload.steps is not None else int(round(trajectories.timespan / dt))
+    planned_steps = trajectories.steps_to_last_scene(dt)
     monitor = LiveMonitor(trajectories.initial_scene.actors, int(dt), payload.colregs_constraints_content, payload.early_stop, job=job) if payload.monitor == SimulationMonitor.LIVE else None
     observer = observation.observer(frame_builder(job.job_id, trajectories.initial_scene.actors, dt, monitor), dt, last_index=planned_steps) if observation is not None else None
     on_step = step_observer(monitor, observer)
     status(f"running the kinematic {payload.mode.value} run" + (" with the live monitor" if monitor is not None else ""))
     if payload.mode == KinematicMode.REPLAY:
-        result = run_kinematic_replay(trajectories, environment=environment, dt=payload.dt, steps=payload.steps, on_step=on_step, hosting=hosting)
+        result = run_kinematic_replay(trajectories, environment=environment, dt=payload.dt, steps=planned_steps, on_step=on_step, hosting=hosting)
     else:
         own = own_ship(trajectories.initial_scene, payload.own_ship_id)
         parameters = own_ship_parameters(payload, trajectories, dt)
@@ -330,7 +329,7 @@ def execute(job: JobSpec, payload: KinematicSimulationPayload, status: StatusCal
             moos_ivp_parameters=parameters.get(AsvSystemId.MOOS_IVP, {}).get(own.id),
             environment=environment,
             dt=payload.dt,
-            steps=payload.steps,
+            steps=planned_steps,
             on_step=on_step,
             hosting=hosting,
         )

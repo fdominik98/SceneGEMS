@@ -20,8 +20,8 @@ function useNow(): number {
 
 /**
  * Input: what the first step starts from. Scene generation takes classes of the catalog and/or
- * functional scenario files; trajectory generation takes scenes and simulation takes trajectories,
- * from Campaign History or uploaded files.
+ * functional scenarios (files, or the FECs a design space exploration of Campaign History found);
+ * trajectory generation takes scenes and simulation takes trajectories, from Campaign History or uploaded files.
  */
 export function InputStep(props: StepProps & { catalog: CatalogState }) {
   const client = useOperatorClient();

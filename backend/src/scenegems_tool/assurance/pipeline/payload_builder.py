@@ -53,6 +53,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     InputItem,
     InputRef,
     RunConfig,
+    stack_with_retired_entry,
 )
 from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, is_explored_class
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
@@ -231,8 +232,6 @@ class PayloadBuilder:
         self._asv_system_parameters(stack, payload)
         if stack.dt is not None:
             payload["dt"] = stack.dt
-        if stack.steps is not None:
-            payload["steps"] = stack.steps
         if run.monitor == MonitorImplementation.LIVE:
             payload.update(monitor="live", early_stop=run.early_stop, colregs_constraints_content=self.config.domain.colregs_constants)
         return payload
@@ -285,12 +284,10 @@ class PayloadBuilder:
         return self._lockstep_options(run, stack, payload)
 
     def _lockstep_options(self, run: RunConfig, stack: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """The fields the ardupilot and gazebo_custom payloads share: the parameters of the own ship's ASV system, dt, steps and the live monitor's options."""
+        """The fields the ardupilot and gazebo_custom payloads share: the parameters of the own ship's ASV system, dt and the live monitor's options."""
         self._asv_system_parameters(stack, payload)
         if stack.dt is not None:
             payload["dt"] = stack.dt
-        if stack.steps is not None:
-            payload["steps"] = stack.steps
         if run.monitor == MonitorImplementation.LIVE:
             payload.update(monitor="live", colregs_constraints_content=self.config.domain.colregs_constants)
         return payload
@@ -357,8 +354,13 @@ class PayloadBuilder:
 
 
 def stack_key(config: CampaignConfig, run_index: int) -> Dict[str, Any]:
-    """The run's stack as calibration results are keyed by it: the stack section of the run's config."""
-    return config.execution.runs[run_index].stack.model_dump(mode="json")
+    """The run's stack as calibration results are keyed by it: the stack section of the run's config.
+
+    The section had a steps field until runs simulated to the last scene of their trajectories, so the
+    calibrations stored before were keyed with steps null. The key keeps that entry and those
+    calibrations still apply.
+    """
+    return stack_with_retired_entry(config.execution.runs[run_index].stack.model_dump(mode="json"))
 
 
 def environment_of(config: CampaignConfig, run_index: int) -> Dict[str, Any]:

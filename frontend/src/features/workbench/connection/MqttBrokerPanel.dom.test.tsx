@@ -33,4 +33,16 @@ describe("Connections page", () => {
     expect(screen.getByText(/broker\.waraps\.org:8883, TLS/)).toBeInTheDocument();
     expect(screen.getByText("Broker address")).toBeInTheDocument();
   });
+
+  it("explains every broker setting in its tooltip", async () => {
+    const user = userEvent.setup();
+    render(<MqttBrokerPanel />);
+    await user.selectOptions(screen.getByRole("combobox"), "");
+    for (const name of ["Broker", "User", "Password", "Broker host (as the worker node's containers dial it)", "Port", "TLS connection", "Allow certificates"]) {
+      const label = screen.getByText(name);
+      expect(label, name).toHaveClass("has-tip");
+      expect(label.closest("label")?.getAttribute("title")?.length ?? 0, name).toBeGreaterThan(20);
+    }
+    expect(screen.getByRole("checkbox", { name: "Allow certificates" })).toHaveAttribute("aria-description", expect.stringMatching(/without verifying/));
+  });
 });

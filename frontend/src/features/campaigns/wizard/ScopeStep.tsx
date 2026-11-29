@@ -70,10 +70,10 @@ function EntryCard({
         </ul>
       )}
       <div className="wiz-row">
-        <Field label="Quota" htmlFor={`quota-${entry.id}`} hint="Complete cases each FEC needs." issues={byField.get("quota")}>
+        <Field label="Quota" htmlFor={`quota-${entry.id}`} hint="Complete cases each FEC needs." tip="How many complete cases every FEC of this entry needs. Each case generates its own scene, with its own seed, and runs the later steps." issues={byField.get("quota")}>
           <NumberField id={`quota-${entry.id}`} integer min={1} value={entry.quota} invalid={byField.has("quota")} onChange={(value) => onChange((item) => void (item.quota = value))} />
         </Field>
-        <Field label="Failure budget" htmlFor={`budget-${entry.id}`} hint="Dropped or failed cases a FEC may use up before it is abandoned." issues={byField.get("failure_budget")}>
+        <Field label="Failure budget" htmlFor={`budget-${entry.id}`} hint="Dropped or failed cases a FEC may use up before it is abandoned." tip="How many dropped or failed cases each FEC may use up. A new case replaces each one until the budget is gone; then the FEC is abandoned. Unlimited never abandons it." issues={byField.get("failure_budget")}>
           <FailureBudgetField id={`budget-${entry.id}`} value={entry.failureBudget} invalid={byField.has("failure_budget")} onChange={(value) => onChange((item) => void (item.failureBudget = value))} />
         </Field>
       </div>
@@ -124,7 +124,7 @@ function CatalogBrowser({ catalog, onPickPattern, onPickClasses, picked }: { cat
         {plural(classes.length, "FEC")} in {plural(folders.length, "folder")}.
         <span className="wiz-explain"> A folder pattern selects every FEC of the folders it matches, so FECs added to the catalog later are not included: the campaign pins the FECs found when it is created.</span>
       </p>
-      <Field label="Pattern" htmlFor="wiz-pattern" hint="Without a slash it matches folders, with a slash FEC ids. Wildcards: * ? [abc].">
+      <Field label="Pattern" htmlFor="wiz-pattern" hint="Without a slash it matches folders, with a slash FEC ids. Wildcards: * ? [abc]." tip="A shell pattern over the catalog: without a slash it matches folder names, with a slash FEC ids; wildcards * ? [abc]. The campaign pins the FECs the pattern matches when it is created.">
         <span className="wiz-pattern-row">
           <input id="wiz-pattern" type="text" value={pattern} placeholder="2vessel_*_scenarios" onChange={(event) => setPattern(event.target.value)} />
           <button type="button" disabled={pattern.trim() === "" || matches.length === 0} onClick={() => { onPickPattern(pattern.trim()); setPattern(""); }}>
@@ -216,7 +216,7 @@ export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { cat
       <div className="wiz-columns">
         <div className="wiz-column">
           <h4 className="wiz-subhead">Catalog FECs</h4>
-          {draft.input.scenarios.length > 0 && <p className="meta wiz-explain">Scope entries without FECs are left out while scenario files give the campaign something to run.</p>}
+          {draft.input.scenarios.length > 0 && <p className="meta wiz-explain">Scope entries without FECs are left out while functional scenarios give the campaign something to run.</p>}
           <FieldIssues reasons={[...(own.byField.get("scope") ?? []), ...own.rest]} showField />
           {draft.scope.map((entry, index) => (
             <EntryCard

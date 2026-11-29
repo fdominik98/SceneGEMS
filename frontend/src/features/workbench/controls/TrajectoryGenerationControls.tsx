@@ -10,7 +10,6 @@ import {
   TRAJECTORY_GENERATORS,
   toParamsWire,
   useTrajectoryGenerationStore,
-  type TrajectoryGenerationParams,
 } from "../../../domain/trajectoryGeneration/trajectoryGenerationStore";
 import {
   describeTrajectoryRun,
@@ -29,7 +28,8 @@ import { PageEntryStatus } from "../pages/PageEntryStatus";
 import { PageInputPanel } from "../pages/PageInputPanel";
 import { inputOfFile, sceneOfDocument, sceneOfScenePage, setTrajectoryInput, trajectoriesOfTrajectoryPage } from "../pages/pageHandoff";
 import { useScenePageStore, useTrajectoryPageStore } from "../pages/pageStore";
-import { NumberSetting, Setting, StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
+import { CheckSetting, NumberSetting, Setting, StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
+import { MONITOR_RESULTS_TITLE, STRAIGHT_TIME_STEP_TITLE, TIMESPAN_TITLE, TRAJECTORY_PARAM_FIELDS as PARAM_FIELDS } from "./settingTips";
 import { describeWhere, NO_INPUT_STATUS, readyStatus } from "../pages/stepWords";
 
 interface TrajectoryGenerationControlsProps {
@@ -37,15 +37,6 @@ interface TrajectoryGenerationControlsProps {
   colregsConstraintsContent: string;
   onNavigateToSimulation: () => void;
 }
-
-const PARAM_FIELDS: { key: keyof TrajectoryGenerationParams; label: string; unit?: string; integer?: boolean }[] = [
-  { key: "timeStep", label: "Time step", unit: "s" },
-  { key: "timeout", label: "Timeout", unit: "s", integer: true },
-  { key: "maxIterations", label: "Max seed steps", integer: true },
-  { key: "directionThreshold", label: "Rejoin tolerance", unit: "m" },
-  { key: "bestRandomNodesK", label: "Leaves expanded per round", integer: true },
-  { key: "previewInterval", label: "Preview every", unit: "seed steps", integer: true },
-];
 
 const GENERATOR_HINTS: Record<TrajectoryGeneratorWire, string> = {
   monitor_driven_rrt: "Follows a maneuvering corridor for every give-way vessel and repairs each step the COLREGS monitor fails with a short tree search. It stops on Stop, the timeout or the seed step cap.",
@@ -271,7 +262,7 @@ export function TrajectoryGenerationControls({
             ))}
           </select>
         </Setting>
-        {straight ? <NumberSetting label="Timespan" unit="s" integer min={1} width={6} value={timespan} disabled={running} onChange={setTimespan} /> : null}
+        {straight ? <NumberSetting label="Timespan" unit="s" integer min={1} width={6} value={timespan} disabled={running} title={TIMESPAN_TITLE} onChange={setTimespan} /> : null}
         <EntrySeedField disabled={running} />
         <Disclosure
           id="trajectory:advanced"
@@ -283,7 +274,7 @@ export function TrajectoryGenerationControls({
           className="step-more"
         >
           <div className="step-more-body">
-            {paramFields.map(({ key, label, unit, integer }) => (
+            {paramFields.map(({ key, label, unit, integer, title }) => (
               <NumberSetting
                 key={key}
                 label={label}
@@ -292,18 +283,13 @@ export function TrajectoryGenerationControls({
                 width={unit === "iterations" ? 4 : 6}
                 value={params[key]}
                 disabled={running}
+                title={straight && key === "timeStep" ? STRAIGHT_TIME_STEP_TITLE : title}
                 onChange={(value) => setParam(key, value)}
               />
             ))}
             {!straight ? (
               <>
-                <label
-                  className="step-check"
-                  title="On, the planner sends the COLREGS monitor output of every scene with the preview: the side panel fills and the domains are drawn while planning. Off keeps previews small on long runs."
-                >
-                  <input type="checkbox" checked={includeMonitorResults} disabled={running} onChange={(e) => setIncludeMonitorResults(e.target.checked)} />
-                  Monitor results in previews
-                </label>
+                <CheckSetting label="Monitor results in previews" title={MONITOR_RESULTS_TITLE} checked={includeMonitorResults} disabled={running} onChange={setIncludeMonitorResults} />
                 <button type="button" className="link-btn" disabled={running} onClick={resetParams}>
                   Reset to the defaults ({TRAJECTORY_GENERATION_PARAM_DEFAULTS.timeStep} s step)
                 </button>

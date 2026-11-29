@@ -130,7 +130,7 @@ describe("what the cards say", () => {
     const withFile = draftOf((draft) => {
       draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 3, failureBudget: 0, uploadedAt: 0 }];
     });
-    expect(texts(inputCard(buildCampaignMap(withFile, context())).facts)).toEqual(["1 scenario file", "3 cases to complete"]);
+    expect(texts(inputCard(buildCampaignMap(withFile, context())).facts)).toEqual(["1 functional scenario", "3 cases to complete"]);
 
     const scenes = draftOf((draft) => {
       draft.steps = ["trajectory_generation", "simulation"];

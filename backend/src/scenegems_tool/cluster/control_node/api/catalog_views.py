@@ -136,8 +136,7 @@ def _derived_moos_ivp() -> str:
 
 def _run_stack_parameters() -> List[Dict[str, Any]]:
     return [
-        parameter("dt", "number", "time step of the run; the trajectories' time step when absent", unit="s", exclusive_minimum=0.0),
-        parameter("steps", "integer", "number of steps; the trajectories' timespan when absent", minimum=1),
+        parameter("dt", "number", "time step of the run, which simulates to the last scene of the trajectories; the trajectories' time step when absent", unit="s", exclusive_minimum=0.0),
     ]
 
 
@@ -172,8 +171,7 @@ def _ardupilot_parameters() -> List[Dict[str, Any]]:
 
 def _lockstep_parameters(absent: str = "the trajectories' time step when absent") -> List[Dict[str, Any]]:
     return [
-        parameter("dt", "number", f"time step of the run in whole seconds; {absent}", unit="s", exclusive_minimum=0.0),
-        parameter("steps", "integer", "number of steps; the trajectories' timespan when absent", minimum=1),
+        parameter("dt", "number", f"time step of the run in whole seconds, which simulates to the last scene of the trajectories; {absent}", unit="s", exclusive_minimum=0.0),
     ]
 
 
@@ -399,7 +397,14 @@ def _search_parameters() -> List[Dict[str, Any]]:
         parameter("timeStep", "integer", "time step of the generated trajectories", TIME_STEP, unit="s", minimum=1),
         parameter("timeout", "number", "wall-clock limit of the search; the best path so far is returned when it ends. No limit when absent", unit="s", exclusive_minimum=0.0),
         parameter("maxIterations", "integer", "seed steps the planner may take; the plan ends there. No limit when absent", minimum=1),
-        parameter("directionThreshold", "number", "distance at which a repaired stretch counts as back on the seed path", search.DIRECTION_THRESHOLD, unit="m", exclusive_minimum=0.0),
+        parameter(
+            "directionThreshold",
+            "number",
+            "least distance from the seed track at which a repaired stretch counts as back on it; a vessel's own tolerance grows to a quarter of the way it makes in one step",
+            search.DIRECTION_THRESHOLD,
+            unit="m",
+            exclusive_minimum=0.0,
+        ),
         parameter("bestRandomNodesK", "integer", "cheapest leaves expanded per repair round", search.BEST_RANDOM_NODES_K, minimum=1),
         parameter("previewInterval", "integer", "seed steps between two previews of the plan", search.ANIM_UPDATE_INTERVAL, minimum=1),
         parameter("includeMonitorResults", "boolean", "whether previews and results carry the monitor output of the search", True),

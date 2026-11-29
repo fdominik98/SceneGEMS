@@ -49,11 +49,25 @@ export interface ScopeEntryDraft {
 /** How long an uploaded file stays on the control node unless a campaign uses it (`artifact_reference.expires_at` of an upload). */
 export const UPLOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
-/** A functional scenario file uploaded for scene generation: a class of its own, `scenario/<name>`. */
+/**
+ * Where a functional scenario taken from Campaign History came from: a FEC a design space exploration found. The
+ * config's `input.functional_scenarios` has no source, so this stays in the draft (the page shows it).
+ */
+export interface ScenarioSource {
+  campaign_id: string;
+  /** The entry's name when it was picked. */
+  entry: string;
+  /** The explored FEC, `explored/00012`. */
+  fec_id: string;
+}
+
+/** A functional scenario for scene generation, uploaded as a file or taken from Campaign History: a class of its own, `scenario/<name>`. */
 export interface ScenarioFileDraft {
   id: string;
-  /** The file's name as it was picked. */
+  /** The file's name as it was picked; for a FEC of Campaign History, the FEC and its entry. */
   fileName: string;
+  /** Set for a FEC a design space exploration of Campaign History found; absent for a file. */
+  source?: ScenarioSource;
   /** The scenario's name in the campaign (the class id is `scenario/<name>`). */
   name: string;
   ref: ConfigArtifactRef;

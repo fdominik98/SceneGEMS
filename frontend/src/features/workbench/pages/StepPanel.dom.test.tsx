@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { NumberSetting, StepPanel, StepRow } from "./StepPanel";
+import { CheckSetting, NumberSetting, Setting, StepPanel, StepRow } from "./StepPanel";
 import { describeWhere, NO_INPUT_STATUS, readyStatus } from "./stepWords";
 
 describe("the words every step panel shares", () => {
@@ -86,5 +86,54 @@ describe("NumberSetting", () => {
     expect(onChange).not.toHaveBeenCalled();
     await user.type(field, "9000");
     expect(onChange).toHaveBeenLastCalledWith(600);
+  });
+});
+
+describe("explained settings", () => {
+  it("marks the name of a number setting with a tooltip and gives its field the explanation", () => {
+    render(<NumberSetting label="Timeout" unit="s" value={240} title="How long the search may run." onChange={() => undefined} />);
+    const name = screen.getByText("Timeout");
+    expect(name).toHaveClass("step-setting-label", "has-tip");
+    expect(name.parentElement).toHaveAttribute("title", "How long the search may run.");
+    expect(screen.getByRole("spinbutton", { name: "Timeout (s)" })).toHaveAttribute("aria-description", "How long the search may run.");
+  });
+
+  it("leaves a setting without an explanation unmarked", () => {
+    render(<NumberSetting label="Pace" value={1} onChange={() => undefined} />);
+    expect(screen.getByText("Pace")).not.toHaveClass("has-tip");
+    expect(screen.getByRole("spinbutton", { name: "Pace" })).not.toHaveAttribute("aria-description");
+  });
+
+  it("explains a setting with a select, and keeps the select's own description", () => {
+    const { rerender } = render(
+      <Setting label="Generator" title="Which generator plans the trajectories.">
+        <select aria-label="Trajectory generator">
+          <option>Straight</option>
+        </select>
+      </Setting>
+    );
+    expect(screen.getByText("Generator")).toHaveClass("has-tip");
+    expect(screen.getByText("Generator").parentElement).toHaveAttribute("title", "Which generator plans the trajectories.");
+    expect(screen.getByRole("combobox", { name: "Trajectory generator" })).toHaveAttribute("aria-description", "Which generator plans the trajectories.");
+    rerender(
+      <Setting label="Generator" title="Which generator plans the trajectories.">
+        <select aria-label="Trajectory generator" aria-description="Its own words.">
+          <option>Straight</option>
+        </select>
+      </Setting>
+    );
+    expect(screen.getByRole("combobox", { name: "Trajectory generator" })).toHaveAttribute("aria-description", "Its own words.");
+  });
+
+  it("explains a checkbox setting and reports its state", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<CheckSetting label="Low TCPA" title="Encounters start soon." checked={false} onChange={onChange} />);
+    const box = screen.getByRole("checkbox", { name: "Low TCPA" });
+    expect(box).toHaveAttribute("aria-description", "Encounters start soon.");
+    expect(screen.getByText("Low TCPA")).toHaveClass("has-tip");
+    expect(box.closest("label")).toHaveAttribute("title", "Encounters start soon.");
+    await user.click(box);
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 });

@@ -11,6 +11,8 @@ interface DraftNumberInputProps {
   display: string;
   ariaLabel: string;
   title?: string;
+  /** What the value is, for assistive technology. */
+  description?: string;
   flagged: boolean;
   onNumber: (value: number) => void;
 }
@@ -19,7 +21,7 @@ interface DraftNumberInputProps {
  * A text input for a number. What is typed stays as typed while the input has focus; a text that is not a
  * number is flagged and not written, so the YAML keeps the last valid value.
  */
-function DraftNumberInput({ display, ariaLabel, title, flagged, onNumber }: DraftNumberInputProps) {
+function DraftNumberInput({ display, ariaLabel, title, description, flagged, onNumber }: DraftNumberInputProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const invalid = draft !== null && parseTypedNumber(draft) === null;
   const classes = ["ce-input", "ce-number", flagged || invalid ? "ce-flagged" : ""].filter(Boolean).join(" ");
@@ -30,6 +32,7 @@ function DraftNumberInput({ display, ariaLabel, title, flagged, onNumber }: Draf
       className={classes}
       value={draft ?? display}
       aria-label={ariaLabel}
+      aria-description={description}
       aria-invalid={invalid || flagged}
       title={invalid ? "This is not a number; the YAML keeps the previous value." : title}
       onChange={(event) => {
@@ -66,13 +69,16 @@ interface ScalarControlProps {
   ariaLabel: string;
   /** In a table cell the unit symbols sit in the column header. */
   showUnits: boolean;
+  /** What the value is (its comment, or its column's description): the tooltip while there is no issue to show. */
+  hint?: string;
 }
 
 /** The input of one scalar: a checkbox, a number with its unit and its converted twin, a choice list, or text. */
-export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarControlProps) {
+export function ScalarControl({ field, onEdit, ariaLabel, showUnits, hint }: ScalarControlProps) {
   const { path, kind, value } = field;
   const flagged = field.issues.some((issue) => issue.severity === "error");
-  const issueTitle = field.issues.map((issue) => issue.message).join(" ");
+  // An issue is what the control says first; without one it says what the value is
+  const issueTitle = field.issues.map((issue) => issue.message).join(" ") || hint || "";
 
   if (kind === "boolean") {
     return (
@@ -81,6 +87,8 @@ export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarCon
         className="ce-checkbox"
         checked={value === true}
         aria-label={ariaLabel}
+        aria-description={hint}
+        title={issueTitle || undefined}
         onChange={(event) => onEdit({ kind: "set", path, value: event.target.checked })}
       />
     );
@@ -98,6 +106,7 @@ export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarCon
           display={primaryDisplay}
           ariaLabel={ariaLabel}
           title={issueTitle || undefined}
+          description={hint}
           flagged={flagged}
           onNumber={(next) => onEdit({ kind: "set", path, value: next, asFloat })}
         />
@@ -109,6 +118,8 @@ export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarCon
             <DraftNumberInput
               display={formatDisplayNumber(toAlternateUnit(unit, numeric), CONVERTED_DIGITS)}
               ariaLabel={`${ariaLabel} in ${alternate.symbol}`}
+              title={hint}
+              description={hint}
               flagged={false}
               onNumber={(next) => onEdit({ kind: "set", path, value: fromAlternateUnit(unit, next), asFloat: true })}
             />
@@ -128,6 +139,7 @@ export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarCon
         className={`ce-input ce-choice${flagged ? " ce-flagged" : ""}`}
         value={current}
         aria-label={ariaLabel}
+        aria-description={hint}
         aria-invalid={flagged}
         title={issueTitle || undefined}
         onChange={(event) => onEdit({ kind: "set", path, value: event.target.value })}
@@ -148,6 +160,7 @@ export function ScalarControl({ field, onEdit, ariaLabel, showUnits }: ScalarCon
       value={value === null ? "" : String(value)}
       placeholder={kind === "null" ? "null" : undefined}
       aria-label={ariaLabel}
+      aria-description={hint}
       title={issueTitle || undefined}
       onChange={(event) => onEdit({ kind: "set", path, value: event.target.value === "" && kind === "null" ? null : event.target.value })}
     />

@@ -1,6 +1,7 @@
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import { Disclosure } from "../../../components/Disclosure";
-import { Field, FieldIssues, MonitorChoice, ParameterInput } from "./fields";
+import { Field, FieldIssues, MonitorChoice, ParameterInput, Tip } from "./fields";
+import { sentence } from "./fieldTips";
 import { reasonsOfEntry, splitByField } from "./reasons";
 import type { CatalogState, StepProps } from "./stepTypes";
 
@@ -31,9 +32,11 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
   return (
     <div className="wiz-step">
       <fieldset className="wiz-choice">
-        <legend>Trajectory generator</legend>
+        <legend>
+          <Tip tip="How the trajectories of each scene are planned. A case whose trajectories are not valid, or not complete while a simulation follows, is dropped.">Trajectory generator</Tip>
+        </legend>
         {generators.map((entry) => (
-          <label key={entry.id} className={`wiz-option${draft.trajectories.generator === entry.id ? " wiz-option--on" : ""}`}>
+          <label key={entry.id} className={`wiz-option${draft.trajectories.generator === entry.id ? " wiz-option--on" : ""}`} title={sentence(entry.description)}>
             <input
               type="radio"
               name="wiz-generator"
@@ -102,7 +105,7 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
         />
       ))}
       {!generator && (
-        <Field label="timeout_s" hint="How long a trajectory generation job may take.">
+        <Field label="timeout_s" hint="How long a trajectory generation job may take." tip="How long one trajectory generation job may take before the control node ends it.">
           <span className="meta">Choose a generator first.</span>
         </Field>
       )}

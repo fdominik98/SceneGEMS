@@ -114,7 +114,7 @@ describe("buildCampaignConfig", () => {
 
   it("builds a run with its seed, repeats, live monitor, early stop and stack parameters", () => {
     const draft = exitDraft();
-    Object.assign(draft.runs[0], { monitor: "live", earlyStop: true, seed: 7, repeats: 3, stackParameters: { dt: 0.5, steps: null } });
+    Object.assign(draft.runs[0], { monitor: "live", earlyStop: true, seed: 7, repeats: 3, stackParameters: { dt: 0.5 } });
     const run = (buildCampaignConfig(draft, catalog).execution as { runs: Record<string, unknown>[] }).runs[0];
     expect(run).toEqual({
       name: "usv_navigation",

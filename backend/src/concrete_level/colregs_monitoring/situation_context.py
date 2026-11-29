@@ -149,31 +149,46 @@ class SituationContext(ABC):
             return 0.0
         return float(np.dot(scene[actor].p - start_state.p, normal))
 
-    # How far apart, as a multiple of the pair's safety distance, counts as clear of each
-    # other once the closest point of approach is behind them.
-    CLEAR_RANGE_FACTOR: float = 2.0
-
     def get_actors_passed_each_other(self, current_scene: ConcreteScene) -> bool:
         """Finally past and clear.
 
         Nothing is over until the closest point of approach is behind the pair, which is
-        what the tcpa term says. Past that, either the encounter's own geometry has played
-        out, or the vessels have simply drawn well apart. The second case is not a
-        formality: the per-type conditions describe an encounter that COMPLETES, and an
-        overtaking in particular is only complete when the overtaking vessel draws ahead
-        of the one it is passing. A give-way vessel that alters away from that vessel
-        diverges instead of drawing ahead, so the encounter never completed and never
-        ended: measured on a real scene, the pairs were 21 km apart and 2300 s past their
-        closest approach with the encounter still live, which pinned the give-way vessel
-        to its avoidance course for the whole plan and left it no moment at which to
-        resume its original course.
+        what the tcpa term says. Past that, the encounter is over in three ways: its own
+        geometry has played out, the vessels have passed each other (each is abaft the
+        other's beam), or they are out of sight of each other again.
+
+        The per-type conditions describe an encounter that COMPLETES the way the rules
+        intend: an overtaking vessel draws ahead of the one it is passing, a give-way
+        vessel crossing from port passes astern of the stand-on vessel. A give-way vessel
+        that alters away does neither. One that turns away far enough passes the other
+        vessel on the other side, and once each vessel is abaft the other's beam they
+        have passed each other, whichever side it was. One that only diverges never gets
+        there: measured on a real scene, the pairs were 21 km apart and 2300 s past their
+        closest approach with the encounter still live. Visibility ends that case.
+
+        The last case is the visibility distance, beyond its drift band, and not a
+        multiple of the safety distance. The range opens as soon as the give-way vessel's
+        alteration takes effect, so a range of two safety distances (240 m for two 30 m
+        vessels) ended the encounter in the middle of the manoeuvre: an overtaking vessel
+        that had turned out to pass was 1.55 nm astern of the vessel it was overtaking,
+        with that vessel still forward of its beam, when the overtaking was declared over.
+        An encounter begins when the pair is in sight on a collision course, so short of
+        passing it is over when the pair is out of sight again. The drift band keeps the
+        end clear of the start, so the encounter cannot end and begin again on the same
+        boundary.
         """
         if current_scene.get_tcpa(self.actor2, self.actor1) >= 0:
             return False
         if self._get_actors_passed_each_other_condition(current_scene):
             return True
-        geo_props = current_scene.get_geo_props(self.actor1, self.actor2)
-        return geo_props.o_distance > self.CLEAR_RANGE_FACTOR * geo_props.safety_dist
+        if self.get_actors_abaft_each_others_beam(current_scene):
+            return True
+        return current_scene.out_of_visibility_distance(self.actor2, self.actor1)
+
+    def get_actors_abaft_each_others_beam(self, scene: ConcreteScene) -> bool:
+        """Each vessel is behind the other's beam line: they have passed each other."""
+        state1, state2 = scene[self.actor1], scene[self.actor2]
+        return state1.behind(state2) and state2.behind(state1)
 
     @abstractmethod
     def _get_actors_passed_each_other_condition(self, current_scene: ConcreteScene) -> bool:

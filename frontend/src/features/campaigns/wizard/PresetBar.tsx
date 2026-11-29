@@ -7,6 +7,7 @@ import { CatalogDialog } from "./CatalogDialog";
 import type { BuilderCatalog } from "./configBuilder";
 import { describeSteps, PRESET_CATALOG, presetFacts, scopeTags, type PresetFacts } from "./presetCatalog";
 import { useDesignSpaceDefault } from "../useCampaignData";
+import { Tip } from "./fields";
 import { DEFAULT_SPECIFICATION_LABEL } from "../../workbench/designSpace/DesignSpaceSpecificationEditor";
 import { draftFromConfig, draftHasEntries, presetConfigOf, withDefaultSpecification } from "./presetDraft";
 import { useCampaignPresets, useDeleteCampaignPreset, useSaveCampaignPreset } from "./useCampaignPresets";
@@ -144,14 +145,14 @@ export function PresetBar({ draft, catalog, classes, onLoad }: PresetBarProps) {
       <Disclosure id="wizard:save-preset" variant="link" headingLevel={null} title="Save this draft as a preset" openTitle="Hide saving as a preset">
         <div className="wiz-presets-save">
           <label>
-            <span>Preset name</span>
+            <Tip tip="The name the preset is listed by in the preset catalog. Empty takes the campaign's name.">Preset name</Tip>
             <input type="text" value={name} maxLength={200} placeholder={draft.name.trim() || "A name to find it by"} onChange={(event) => setName(event.target.value)} />
           </label>
           <label>
-            <span>Description</span>
+            <Tip tip="What the campaign checks and when to run it, shown with the preset in the catalog. Empty takes the campaign's description.">Description</Tip>
             <textarea rows={2} value={description} placeholder={draft.description.trim() || "What the campaign checks, and when to run it"} onChange={(event) => setDescription(event.target.value)} />
           </label>
-          <label className="wiz-check">
+          <label className="wiz-check" title="Overwrite a saved preset of the same name; a preset the control node ships is never replaced. Unticked, saving under a taken name is refused.">
             <input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />
             Replace a saved preset of the same name
           </label>

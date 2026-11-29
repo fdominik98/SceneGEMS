@@ -1,16 +1,14 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { isLaterRepeat, listHistory, listOutputs, type OutputRow } from "../../../domain/cluster/historyApi";
 import { describeOperatorError, type OperatorClient } from "../../../domain/cluster/operatorApi";
-import type { CampaignRow } from "../../../domain/cluster/schemas";
-import type { CampaignStep } from "../../../domain/cluster/schemas";
+import { IMPLIED_STEPS, type CampaignRow, type CampaignStep } from "../../../domain/cluster/schemas";
 import { formatDateTime, plural } from "../campaignFormat";
-import { itemFromOutput, outputProblem, sameOutput } from "./inputItems";
-import { IMPLIED_STEPS } from "../../../domain/cluster/schemas";
+import { exploredFecLabel, outputProblem } from "./inputItems";
 import { CAMPAIGN_STEP_LABELS } from "./stepPlan";
-import type { InputItemDraft } from "./wizardState";
 
-const ENTRIES_SHOWN = 50;
+/** Entries read per page of Campaign History; "Show older entries" reads the next page. */
+export const ENTRY_PAGE = 100;
 /** The name search reads the list once typing pauses, as the other searches of the console do. */
 const SEARCH_DEBOUNCE_MS = 300;
 const OUTPUTS_PER_PAGE = 25;
@@ -18,21 +16,36 @@ const OUTPUTS_PER_PAGE = 25;
 const BULK_PAGE = 200;
 export const BULK_CAP = 1000;
 
+/** What an entry's outputs of a step are called in the count of the entry list. */
+const COUNT_NOUNS: Record<CampaignStep, [string, string]> = {
+  design_space_exploration: ["FEC", "FECs"],
+  scene_generation: ["scene", "scenes"],
+  trajectory_generation: ["planned", "planned"],
+  simulation: ["recorded", "recorded"],
+};
+
 export interface HistoryPickerProps {
   client: OperatorClient | null;
   /** The steps of Campaign History whose outputs fit the campaign's first step. */
   sourceSteps: readonly CampaignStep[];
-  /** The item kinds the first step takes. */
+  /** The artifact kinds the first step takes. */
   kinds: readonly string[];
-  /** What the picked outputs are called in the interface ("scenes", "trajectories"). */
+  /** What the picked outputs are called in the interface ("FECs", "scenes", "trajectories"). */
   noun: string;
-  items: readonly InputItemDraft[];
-  onAdd: (items: InputItemDraft[]) => void;
+  /** Whether the draft already holds this output. */
+  isAdded: (entry: CampaignRow, step: CampaignStep, output: OutputRow) => boolean;
+  /** Adds the usable outputs the draft does not hold yet and says how many it added. */
+  onPick: (entry: CampaignRow, step: CampaignStep, outputs: readonly OutputRow[]) => number;
 }
 
 function stepsOfRow(row: CampaignRow): readonly CampaignStep[] {
   // A row of a control node without Phase 6 has no steps: it ran the whole chain
   return row.steps ?? IMPLIED_STEPS;
+}
+
+/** The steps of an entry whose outputs fit, in chain order. */
+function sourceStepsOfEntry(row: CampaignRow, sourceSteps: readonly CampaignStep[]): CampaignStep[] {
+  return stepsOfRow(row).filter((step) => sourceSteps.includes(step));
 }
 
 function flagsOf(output: OutputRow): string {
@@ -46,6 +59,45 @@ function flagsOf(output: OutputRow): string {
   return flags.join(", ");
 }
 
+/** The outputs an entry has of each fitting step (one row read per step for its total), and whether it has any. */
+function useOutputCounts(client: OperatorClient, row: CampaignRow, steps: readonly CampaignStep[]) {
+  const counts = useQueries({
+    queries: steps.map((step) => ({
+      queryKey: ["wizard-output-count", client.baseUrl, row.campaign_id, step],
+      queryFn: ({ signal }: { signal: AbortSignal }) => listOutputs(client, row.campaign_id, { step, limit: 1 }, signal).then((page) => page.total ?? page.items.length),
+      staleTime: 30_000,
+    })),
+  });
+  const known = counts.every((count) => count.data !== undefined);
+  const none = known && counts.every((count) => count.data === 0);
+  const text = counts.some((count) => count.isError)
+    ? "not read"
+    : !known
+      ? "..."
+      : none
+        ? "none yet"
+        : steps.map((step, index) => `${counts[index].data} ${COUNT_NOUNS[step][counts[index].data === 1 ? 0 : 1]}`).join(", ");
+  return { text, none };
+}
+
+function EntryRow({ client, row, steps, onChoose }: { client: OperatorClient; row: CampaignRow; steps: readonly CampaignStep[]; onChoose: (row: CampaignRow) => void }) {
+  const counts = useOutputCounts(client, row, steps);
+  return (
+    <tr className={counts.none ? "wiz-history-row--empty" : undefined}>
+      <td title={row.campaign_id}>{row.name}</td>
+      <td>{row.kind === "workbench" ? "Workbench" : "Campaign"}</td>
+      <td>{row.actual_state}</td>
+      <td>{formatDateTime(row.created_at)}</td>
+      <td title={steps.map((step) => CAMPAIGN_STEP_LABELS[step]).join(", ")}>{counts.text}</td>
+      <td>
+        <button type="button" aria-label={`Choose ${row.name}`} disabled={counts.none} title={counts.none ? "This entry has no outputs to start from yet." : undefined} onClick={() => onChoose(row)}>
+          Choose
+        </button>
+      </td>
+    </tr>
+  );
+}
+
 function EntryList({ client, sourceSteps, noun, onChoose }: { client: OperatorClient; sourceSteps: readonly CampaignStep[]; noun: string; onChoose: (row: CampaignRow) => void }) {
   const [search, setSearch] = useState("");
   const [name, setName] = useState("");
@@ -53,15 +105,29 @@ function EntryList({ client, sourceSteps, noun, onChoose }: { client: OperatorCl
     const timer = setTimeout(() => setName(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ["wizard-history", client.baseUrl, name],
-    queryFn: ({ signal }) => listHistory(client, { q: name || undefined, limit: ENTRIES_SHOWN }, signal),
+    queryFn: ({ pageParam, signal }) => listHistory(client, { q: name || undefined, limit: ENTRY_PAGE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const read = pages.reduce((total, page) => total + page.items.length, 0);
+      return last.items.length > 0 && last.total !== null && read < last.total ? read : undefined;
+    },
     placeholderData: keepPreviousData,
   });
-  const rows = (query.data?.items ?? []).filter((row) => stepsOfRow(row).some((step) => sourceSteps.includes(step)));
+  const read = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const rows = read.filter((row) => sourceStepsOfEntry(row, sourceSteps).length > 0);
+  const stepNames = sourceSteps.map((step) => CAMPAIGN_STEP_LABELS[step].toLowerCase()).join(" or ");
   return (
     <div className="wiz-history">
-      <input type="search" placeholder="Find an entry by name" aria-label="Find an entry by name" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <div className="wiz-class-bar">
+        <input type="search" placeholder="Find an entry by name" aria-label="Find an entry by name" value={search} onChange={(event) => setSearch(event.target.value)} />
+        {query.data && (
+          <span className="meta" role="status">
+            Entries that ran {stepNames}: {rows.length} of the {read.length} {query.hasNextPage ? "newest" : name ? "with this name" : "in Campaign History"}.
+          </span>
+        )}
+      </div>
       {query.isLoading && <p className="meta" role="status">Loading Campaign History...</p>}
       {query.error && (
         <div className="wiz-error" role="alert">
@@ -71,37 +137,35 @@ function EntryList({ client, sourceSteps, noun, onChoose }: { client: OperatorCl
           </button>
         </div>
       )}
-      {query.data && rows.length === 0 && <p className="meta">No entry has {noun} to start from{name ? " with this name" : ""}. Run a workbench page or a campaign first, or upload a file.</p>}
+      {query.data && rows.length === 0 && !query.hasNextPage && (
+        <p className="meta">No entry has {noun} to start from{name ? " with this name" : ""}. Run a workbench page or a campaign first, or upload a file.</p>
+      )}
       {rows.length > 0 && (
-        <div className="camp-table-wrap wiz-class-scroll">
+        <div className="camp-table-wrap wiz-history-scroll">
           <table className="camp-table camp-table--dense">
             <thead>
               <tr>
                 <th>Entry</th>
                 <th>Kind</th>
-                <th>Steps</th>
                 <th>State</th>
                 <th>Created</th>
+                <th>Outputs</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.campaign_id}>
-                  <td title={row.campaign_id}>{row.name}</td>
-                  <td>{row.kind === "workbench" ? "Workbench" : "Campaign"}</td>
-                  <td>{stepsOfRow(row).map((step) => CAMPAIGN_STEP_LABELS[step]).join(", ")}</td>
-                  <td>{row.actual_state}</td>
-                  <td>{formatDateTime(row.created_at)}</td>
-                  <td>
-                    <button type="button" aria-label={`Choose ${row.name}`} onClick={() => onChoose(row)}>
-                      Choose
-                    </button>
-                  </td>
-                </tr>
+                <EntryRow key={row.campaign_id} client={client} row={row} steps={sourceStepsOfEntry(row, sourceSteps)} onChoose={onChoose} />
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {query.hasNextPage && (
+        <div>
+          <button type="button" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+            {query.isFetchingNextPage ? "Reading older entries..." : "Show older entries"}
+          </button>
         </div>
       )}
     </div>
@@ -114,16 +178,16 @@ function OutputList({
   step,
   kinds,
   noun,
-  items,
-  onAdd,
+  isAdded,
+  onPick,
 }: {
   client: OperatorClient;
   entry: CampaignRow;
   step: CampaignStep;
   kinds: readonly string[];
   noun: string;
-  items: readonly InputItemDraft[];
-  onAdd: (items: InputItemDraft[]) => void;
+  isAdded: HistoryPickerProps["isAdded"];
+  onPick: HistoryPickerProps["onPick"];
 }) {
   const [page, setPage] = useState(0);
   const [bulk, setBulk] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
@@ -135,26 +199,11 @@ function OutputList({
   const total = query.data?.total ?? 0;
   const rows = query.data?.items ?? [];
   const pages = Math.max(1, Math.ceil(total / OUTPUTS_PER_PAGE));
-
-  const makeItems = (outputs: readonly OutputRow[]): InputItemDraft[] => {
-    const taken = items.map((item) => item.name.trim());
-    const made: InputItemDraft[] = [];
-    for (const output of outputs) {
-      if ([...items, ...made].some((item) => sameOutput(item, entry.campaign_id, step, output))) {
-        continue;
-      }
-      const item = itemFromOutput(entry.name, entry.campaign_id, step, output, kinds, [...taken, ...made.map((entryItem) => entryItem.name)]);
-      if (item) {
-        made.push(item);
-      }
-    }
-    return made;
-  };
+  const explored = step === "design_space_exploration";
 
   const addPage = () => {
-    const made = makeItems(rows);
-    onAdd(made);
-    setBulk({ busy: false, message: made.length === 0 ? "Nothing new on this page." : `Added ${plural(made.length, "output")} of this page.` });
+    const added = onPick(entry, step, rows);
+    setBulk({ busy: false, message: added === 0 ? "Nothing new on this page." : `Added ${plural(added, "output")} of this page.` });
   };
 
   const addEvery = async () => {
@@ -172,12 +221,11 @@ function OutputList({
         }
         offset += result.items.length;
       }
-      const made = makeItems(all.slice(0, BULK_CAP));
-      onAdd(made);
+      const added = onPick(entry, step, all.slice(0, BULK_CAP));
       const skipped = Math.max(0, available - BULK_CAP);
       setBulk({
         busy: false,
-        message: `Added ${plural(made.length, "output")}${skipped > 0 ? `; the first ${BULK_CAP} were read, ${plural(skipped, "more output")} not added` : ""}.`,
+        message: `Added ${plural(added, "output")}${skipped > 0 ? `; the first ${BULK_CAP} were read, ${plural(skipped, "more output")} not added` : ""}.`,
       });
     } catch (error) {
       setBulk({ busy: false, message: `The outputs did not load: ${describeOperatorError(error)}` });
@@ -208,26 +256,55 @@ function OutputList({
               {bulk.busy ? "Adding..." : `Add every output (${total})`}
             </button>
           </div>
-          {bulk.message && <p className="wiz-hint" role="status">{bulk.message}</p>}
+          {bulk.message && (
+            <p className="wiz-hint" role="status">
+              {bulk.message}
+            </p>
+          )}
           {rows.length === 0 ? (
             <p className="meta">This step has no {noun} yet.</p>
           ) : (
-            <div className="camp-table-wrap wiz-class-scroll">
+            <div className="camp-table-wrap wiz-history-scroll">
               <table className="camp-table camp-table--dense">
                 <thead>
-                  <tr>
-                    <th>Case</th>
-                    <th>FEC</th>
-                    <th>State</th>
-                    <th>Output</th>
-                    <th>Monitor</th>
-                    <th />
-                  </tr>
+                  {explored ? (
+                    <tr>
+                      <th>FEC</th>
+                      <th>Vessels</th>
+                      <th>Obstacles</th>
+                      <th />
+                    </tr>
+                  ) : (
+                    <tr>
+                      <th>Case</th>
+                      <th>FEC</th>
+                      <th>State</th>
+                      <th>Output</th>
+                      <th>Monitor</th>
+                      <th />
+                    </tr>
+                  )}
                 </thead>
                 <tbody>
                   {rows.map((row) => {
                     const problem = outputProblem(row, kinds);
-                    const added = items.some((item) => sameOutput(item, entry.campaign_id, step, row));
+                    const added = isAdded(entry, step, row);
+                    const what = explored ? exploredFecLabel(row.fec_id) : `case ${row.case_index}${row.run_index !== null ? ` run ${row.run_index + 1}` : ""}`;
+                    const button = (
+                      <button type="button" disabled={problem !== null || added} aria-label={`${added ? "Added" : "Add"} ${what}`} title={problem ?? undefined} onClick={() => onPick(entry, step, [row])}>
+                        {added ? "Added" : "Add"}
+                      </button>
+                    );
+                    if (explored) {
+                      return (
+                        <tr key={row.fec_id}>
+                          <td title={row.fec_id}>{exploredFecLabel(row.fec_id)}</td>
+                          <td className="camp-num">{row.vessel_count ?? "?"}</td>
+                          <td className="camp-num">{row.obstacle_count ?? "?"}</td>
+                          <td>{button}</td>
+                        </tr>
+                      );
+                    }
                     return (
                       <tr key={`${row.case_id}/${row.run_record_id ?? "-"}/${row.run_index ?? "-"}/${row.repeat_index ?? "-"}`}>
                         <td className="camp-num">
@@ -238,16 +315,7 @@ function OutputList({
                         <td>{row.state}</td>
                         <td>{problem ?? (flagsOf(row) || "available")}</td>
                         <td>{row.verdict ? row.verdict.state : isLaterRepeat(row) ? "see repeat 1" : "none"}</td>
-                        <td>
-                          <button
-                            type="button"
-                            disabled={problem !== null || added}
-                            aria-label={`${added ? "Added" : "Add"} case ${row.case_index}${row.run_index !== null ? ` run ${row.run_index + 1}` : ""}`}
-                            onClick={() => onAdd(makeItems([row]))}
-                          >
-                            {added ? "Added" : "Add"}
-                          </button>
-                        </td>
+                        <td>{button}</td>
                       </tr>
                     );
                   })}
@@ -274,22 +342,35 @@ function OutputList({
   );
 }
 
-/** Picks the outputs of an earlier step from Campaign History: an entry, then a step of it, then all or chosen outputs. */
-export function HistoryPicker({ client, sourceSteps, kinds, noun, items, onAdd }: HistoryPickerProps) {
+/**
+ * Picks outputs of an earlier step from Campaign History: the entries that ran a fitting step (with how many outputs
+ * each has), then a step of the chosen entry, then all or chosen outputs. `HistoryInputSelector` shows it in a dialog.
+ */
+export function HistoryPicker({ client, sourceSteps, kinds, noun, isAdded, onPick }: HistoryPickerProps) {
   const [entry, setEntry] = useState<CampaignRow | null>(null);
   const [chosenStep, setChosenStep] = useState<CampaignStep | null>(null);
   if (!client) {
     return <p className="meta">Select a cluster to browse Campaign History.</p>;
   }
   if (!entry) {
-    return <EntryList client={client} sourceSteps={sourceSteps} noun={noun} onChoose={(row) => { setEntry(row); setChosenStep(null); }} />;
+    return (
+      <EntryList
+        client={client}
+        sourceSteps={sourceSteps}
+        noun={noun}
+        onChoose={(row) => {
+          setEntry(row);
+          setChosenStep(null);
+        }}
+      />
+    );
   }
-  const available = stepsOfRow(entry).filter((step) => sourceSteps.includes(step));
+  const available = sourceStepsOfEntry(entry, sourceSteps);
   const step = chosenStep && available.includes(chosenStep) ? chosenStep : available[0];
   return (
     <div className="wiz-history">
       <div className="wiz-class-bar">
-        <strong>{entry.name}</strong>
+        <strong title={entry.campaign_id}>{entry.name}</strong>
         <button type="button" onClick={() => setEntry(null)}>
           Choose another entry
         </button>
@@ -303,7 +384,7 @@ export function HistoryPicker({ client, sourceSteps, kinds, noun, items, onAdd }
           ))}
         </div>
       )}
-      <OutputList key={`${entry.campaign_id}-${step}`} client={client} entry={entry} step={step} kinds={kinds} noun={noun} items={items} onAdd={onAdd} />
+      <OutputList key={`${entry.campaign_id}-${step}`} client={client} entry={entry} step={step} kinds={kinds} noun={noun} isAdded={isAdded} onPick={onPick} />
     </div>
   );
 }

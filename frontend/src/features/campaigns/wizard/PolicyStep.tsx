@@ -1,5 +1,5 @@
 import { Disclosure } from "../../../components/Disclosure";
-import { Field, FieldIssues, NumberField } from "./fields";
+import { Field, FieldIssues, NumberField, Tip } from "./fields";
 import { reasonsOfEntry, splitByField } from "./reasons";
 import type { StepProps } from "./stepTypes";
 import type { RetentionPolicy } from "./wizardState";
@@ -19,9 +19,11 @@ export function PolicyStep({ draft, update, reasons }: StepProps) {
   return (
     <div className="wiz-step">
       <fieldset className="wiz-choice">
-        <legend>Retention</legend>
+        <legend>
+          <Tip tip="What the control node keeps of each case once it has its monitor result summaries. Keeping less saves disk space; what is not kept cannot be opened, exported or replayed later.">Retention</Tip>
+        </legend>
         {RETENTION.map((option) => (
-          <label key={option.value} className={`wiz-option${policy.retention === option.value ? " wiz-option--on" : ""}`}>
+          <label key={option.value} className={`wiz-option${policy.retention === option.value ? " wiz-option--on" : ""}`} title={option.description}>
             <input type="radio" name="wiz-retention" checked={policy.retention === option.value} onChange={() => update((next) => void (next.policy.retention = option.value))} />
             <span>
               <strong>{option.label}</strong>
@@ -33,7 +35,7 @@ export function PolicyStep({ draft, update, reasons }: StepProps) {
       </fieldset>
 
       <div className="wiz-row">
-        <Field label="Monitor frames" htmlFor="wiz-frames" hint="Store the monitor's frames of each case as artifacts. They are large; without them a recorded run's frames are computed on demand." issues={own.byField.get("keep_frames")}>
+        <Field label="Monitor frames" htmlFor="wiz-frames" hint="Store the monitor's frames of each case as artifacts. They are large; without them a recorded run's frames are computed on demand." tip="Store the frames the COLREGS monitor computed for every run of every case as artifacts. They take much disk space; without them, a recorded run's frames are computed again when it is opened." issues={own.byField.get("keep_frames")}>
           <label className="wiz-check">
             <input id="wiz-frames" type="checkbox" checked={policy.keepFrames} onChange={(event) => update((next) => void (next.policy.keepFrames = event.target.checked))} />
             Keep the frames
@@ -58,13 +60,13 @@ export function PolicyStep({ draft, update, reasons }: StepProps) {
       >
         <p className="meta wiz-explain">Optional. The first one reached ends the campaign: no new cases after the case limit, a drain after the failed monitor result summary limit or the duration.</p>
         <div className="wiz-row">
-          <Field label="Most cases" htmlFor="wiz-max-cases" hint="No new cases after this many, over all FECs." issues={stopIssues("max_cases")}>
+          <Field label="Most cases" htmlFor="wiz-max-cases" hint="No new cases after this many, over all FECs." tip="The campaign starts no new case once this many cases were started, counted over all FECs, and drains: the running cases finish. Empty: no limit." issues={stopIssues("max_cases")}>
             <NumberField id="wiz-max-cases" integer min={1} value={policy.maxCases} placeholder="no limit" onChange={(value) => update((next) => void (next.policy.maxCases = value))} />
           </Field>
-          <Field label="Most failed monitor result summaries" htmlFor="wiz-max-failed" hint="Drain once this many monitor result summaries failed." issues={stopIssues("max_failed_verdicts")}>
+          <Field label="Most failed monitor result summaries" htmlFor="wiz-max-failed" hint="Drain once this many monitor result summaries failed." tip="The campaign drains once this many monitor result summaries failed, over every monitored step (scenes and trajectory sets count too): it starts no new case and the running ones finish. Empty: no limit." issues={stopIssues("max_failed_verdicts")}>
             <NumberField id="wiz-max-failed" integer min={1} value={policy.maxFailedVerdicts} placeholder="no limit" onChange={(value) => update((next) => void (next.policy.maxFailedVerdicts = value))} />
           </Field>
-          <Field label="Longest run" htmlFor="wiz-max-duration" hint="Drain after the campaign has run this long." issues={stopIssues("max_duration_s")}>
+          <Field label="Longest run" htmlFor="wiz-max-duration" hint="Drain after the campaign has run this long." tip="The campaign drains once it has run this many seconds since it started: it starts no new case and the running ones finish. Empty: no limit." issues={stopIssues("max_duration_s")}>
             <NumberField id="wiz-max-duration" min={1} suffix="s" value={policy.maxDurationS} placeholder="no limit" onChange={(value) => update((next) => void (next.policy.maxDurationS = value))} />
           </Field>
         </div>

@@ -6,10 +6,11 @@ import { describeResources, type JobTypeResources } from "../cluster/workbenchRe
 import { EntrySeedField } from "../pages/EntrySeedField";
 import { PageEntryStatus } from "../pages/PageEntryStatus";
 import { useScenePageStore } from "../pages/pageStore";
-import { NumberSetting, StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
+import { CheckSetting, NumberSetting, StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
 import { describeWhere, NO_INPUT_STATUS, readyStatus } from "../pages/stepWords";
 import { sceneSelectionMode } from "../../../domain/sceneGeneration/batchGenerationStore";
 import { runButtonLabel } from "./sceneSelection";
+import { LIVE_PREVIEW_TITLE, LOW_TCPA_TITLE, SCENE_TIMEOUT_TITLE } from "./settingTips";
 
 interface SceneGenerationControlsProps {
   resources: JobTypeResources;
@@ -189,17 +190,11 @@ export function SceneGenerationControls(props: SceneGenerationControlsProps) {
           width={5}
           value={props.timeoutSeconds}
           disabled={busy}
-          title="How long one generation may search for a valid scene"
+          title={SCENE_TIMEOUT_TITLE}
           onChange={props.onTimeoutSecondsChange}
         />
-        <label className="step-check" title="Generate the COLREGS situation with a low time to the closest point of approach">
-          <input type="checkbox" checked={props.enforceLowTcpa} disabled={busy} onChange={(e) => props.onEnforceLowTcpaChange(e.target.checked)} />
-          Low TCPA
-        </label>
-        <label className="step-check" title="Draw the scenes the search tries on the canvas while it runs">
-          <input type="checkbox" checked={props.livePreview} onChange={(e) => props.onLivePreviewChange(e.target.checked)} />
-          Live preview
-        </label>
+        <CheckSetting label="Low TCPA" title={LOW_TCPA_TITLE} checked={props.enforceLowTcpa} disabled={busy} onChange={props.onEnforceLowTcpaChange} />
+        <CheckSetting label="Live preview" title={LIVE_PREVIEW_TITLE} checked={props.livePreview} onChange={props.onLivePreviewChange} />
       </StepRow>
 
       <StepRow

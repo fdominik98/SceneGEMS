@@ -3,6 +3,7 @@ import type { CatalogClass } from "../../../domain/cluster/campaignApi";
 import { fecRelationSummary } from "../../../domain/designSpace/fecRelations";
 import { FEC_ROW_HEIGHT, visibleRange } from "../designSpace/explorationModel";
 import { useCatalogTexts } from "./catalogTexts";
+import { FEC_SELECT_TITLE } from "./settingTips";
 
 /** The list's height before it is measured (and where nothing measures, as in tests). */
 const FALLBACK_HEIGHT = 480;
@@ -80,7 +81,7 @@ export function CatalogFecList({ presets, selected, previewId, disabled, onToggl
               className={`fec-pick-row${isSelected ? " is-selected" : ""}${previewId === entry.fec_id ? " is-previewed" : ""}`}
               style={{ top: (first + offset) * FEC_ROW_HEIGHT, height: FEC_ROW_HEIGHT }}
             >
-              <input type="checkbox" aria-label={entry.fec_id} checked={isSelected} disabled={disabled} onChange={() => onToggle(entry.fec_id)} />
+              <input type="checkbox" aria-label={entry.fec_id} title={FEC_SELECT_TITLE} checked={isSelected} disabled={disabled} onChange={() => onToggle(entry.fec_id)} />
               <button type="button" className="fec-pick-body" aria-label={`Preview ${entry.fec_id}`} aria-pressed={previewId === entry.fec_id} title={text !== undefined ? relations : error} onClick={() => onPreview(entry.fec_id)}>
                 <span className="fec-pick-head">
                   <span className="fec-pick-id">{entry.fec_id}</span>

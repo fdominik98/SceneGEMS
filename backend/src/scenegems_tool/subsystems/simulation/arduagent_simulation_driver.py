@@ -226,7 +226,7 @@ class ArduAgentSimulationDriver:
         if not self.is_ready:
             raise VesselsNotReady("the vessels are not ready to start")
         dt = float(self.trajectories.time_step)
-        steps = int(round(self.trajectories.timespan / dt))
+        steps = self.trajectories.steps_to_last_scene(dt)
         self._start_vessels()
         while not self._commanded_running():
             if not self._pause(stop):

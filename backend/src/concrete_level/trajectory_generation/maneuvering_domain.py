@@ -223,6 +223,8 @@ class ManeuveringDomain:
         acrosses: List[float] = []
         for context in give_way:
             projected = _project_pcd_corners(origin, forward, across, context.start_potential_collision_domains[actor])
+            if not projected[0]:
+                projected = _closest_approach_corners(actor, context, origin, forward, across)
             alongs.extend(projected[0])
             acrosses.extend(projected[1])
         domain = ManeuveringDomain.from_projected_corners(
@@ -370,6 +372,37 @@ def _project_pcd_corners(
         alongs.append(float(np.dot(delta, forward)))
         acrosses.append(float(np.dot(delta, across)))
     return alongs, acrosses
+
+
+def _closest_approach_corners(
+    actor: ConcreteActor,
+    context: SituationContext,
+    origin: np.ndarray,
+    forward: np.ndarray,
+    across: np.ndarray,
+) -> Tuple[List[float], List[float]]:
+    """The corners of a square of the other vessel's safety radius around ``actor``'s point of closest approach.
+
+    For an encounter whose start potential collision domain is empty: the courses the vessels
+    steered at its start never violate its COLREGS domains, yet the monitor still asks the
+    give-way vessel to take early and substantial action (Rule 16). With no corners there was
+    no corridor: the seed held the ship's course and failed Rule 16 a minute in, the corridor
+    search reshaped only the ships with a corridor, and the window repair had to make the
+    whole manoeuvre (a cruise ship crossing 812 m from another, inside its own 996 m). The
+    point is where ``actor`` stands when the pair is closest on constant courses from the
+    encounter's start scene (its start position when they are already drawing apart).
+    """
+    other = context.actor2 if context.actor1 == actor else context.actor1
+    own_state, other_state = context.start_scene[actor], context.start_scene[other]
+    own_velocity = own_state.speed * np.array([np.cos(own_state.heading), np.sin(own_state.heading)])
+    other_velocity = other_state.speed * np.array([np.cos(other_state.heading), np.sin(other_state.heading)])
+    offset, closing = other_state.p - own_state.p, other_velocity - own_velocity
+    closing2 = float(np.dot(closing, closing))
+    time = 0.0 if closing2 <= EPSILON else max(0.0, -float(np.dot(offset, closing)) / closing2)
+    centre = np.asarray(own_state.p, dtype=float) + own_velocity * time - np.asarray(origin, dtype=float)
+    half = max(other.safety_radius, EPSILON)
+    corners = [centre + forward * along + across * side for along in (-half, half) for side in (-half, half)]
+    return [float(np.dot(corner, forward)) for corner in corners], [float(np.dot(corner, across)) for corner in corners]
 
 
 def _lerp(start: float, end: float, offset: float, span: float) -> float:

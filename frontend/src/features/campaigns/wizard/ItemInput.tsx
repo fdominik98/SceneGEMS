@@ -1,13 +1,14 @@
 import { useCallback } from "react";
+import type { OutputRow } from "../../../domain/cluster/historyApi";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
-import type { ArtifactRef } from "../../../domain/cluster/schemas";
+import type { ArtifactRef, CampaignRow, CampaignStep } from "../../../domain/cluster/schemas";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural } from "../campaignFormat";
-import { FieldIssues } from "./fields";
-import { HistoryPicker } from "./HistoryPicker";
-import { itemFromUpload, uploadNote } from "./inputItems";
+import { FieldIssues, Tip } from "./fields";
+import { HistoryInputSelector } from "./HistoryInputSelector";
+import { itemFromUpload, itemsFromOutputs, sameOutput, uploadNote } from "./inputItems";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
-import { CAMPAIGN_STEP_LABELS, firstStep, itemKindsFor, sourceStepsFor, uploadKindFor } from "./stepPlan";
+import { CAMPAIGN_STEP_LABELS, firstStep, historyNounFor, itemKindsFor, sourceStepsFor, uploadKindFor } from "./stepPlan";
 import type { StepProps } from "./stepTypes";
 import { UploadControl } from "./UploadControl";
 import type { InputItemDraft } from "./wizardState";
@@ -46,24 +47,24 @@ function ItemRow({ item, index, reasons, now, onChange, onRemove }: { item: Inpu
 
 /**
  * The input of a campaign that starts after scene generation: scenes (trajectory generation) or
- * trajectories (simulation), taken from Campaign History or uploaded as files. Each becomes one
- * class of one case.
+ * trajectories (simulation), taken from Campaign History (the selector's dialog) or uploaded as files.
+ * Each becomes one class of one case.
  */
 export function ItemInput({ draft, update, reasons, client, now }: StepProps & { client: OperatorClient | null; now: number }) {
   const first = firstStep(draft.steps);
   const kinds = itemKindsFor(draft.steps);
   const uploadKind = uploadKindFor(draft.steps) ?? "scene";
-  const noun = first === "trajectory_generation" ? "scenes" : "trajectories";
+  const noun = historyNounFor(draft.steps).many;
   const items = draft.input.items;
 
-  const add = useCallback(
-    (added: InputItemDraft[]) => {
-      if (added.length > 0) {
-        update((next) => void next.input.items.push(...added));
-      }
-    },
-    [update]
-  );
+  const isAdded = (entry: CampaignRow, step: CampaignStep, output: OutputRow) => items.some((item) => sameOutput(item, entry.campaign_id, step, output));
+  const onPick = (entry: CampaignRow, step: CampaignStep, outputs: readonly OutputRow[]) => {
+    const made = itemsFromOutputs(items, entry.name, entry.campaign_id, step, outputs, kinds);
+    if (made.length > 0) {
+      update((next) => void next.input.items.push(...made));
+    }
+    return made.length;
+  };
   const onUploaded = useCallback(
     (fileName: string, ref: ArtifactRef) =>
       update((next) => {
@@ -89,33 +90,34 @@ export function ItemInput({ draft, update, reasons, client, now }: StepProps & {
       </p>
       <FieldIssues reasons={own} showField />
 
-      <section className="wiz-subsection wiz-subsection--first" aria-label="From Campaign History">
-        <div className="wiz-column">
-          <h4 className="wiz-subhead">From Campaign History</h4>
-          <HistoryPicker client={client} sourceSteps={sourceStepsFor(draft.steps)} kinds={kinds} noun={noun} items={items} onAdd={add} />
-        </div>
-      </section>
-      <section className="wiz-subsection" aria-label="From files">
-        <div className="wiz-column">
-          <h4 className="wiz-subhead">From files</h4>
-          <p className="meta wiz-explain">
-            A file is uploaded to the control node as soon as you pick it and used as one {first === "trajectory_generation" ? "scene" : "trajectory set"}. Uploaded files are kept for 24 hours; a campaign created with them keeps them.
-          </p>
+      <section className="wiz-subsection wiz-subsection--first" aria-label="Where the input comes from">
+        <div className="wiz-sources">
+          <HistoryInputSelector client={client} sourceSteps={sourceStepsFor(draft.steps)} kinds={kinds} noun={noun} isAdded={isAdded} onPick={onPick} chosen={items.length} chosenNoun="item" />
           <UploadControl client={client} kind={uploadKind} label={first === "trajectory_generation" ? "Add scene files (JSON)" : "Add trajectory files (JSON)"} accept=".json,application/json" onUploaded={onUploaded} />
         </div>
+        <p className="meta wiz-explain">
+          Take {noun} from an entry of Campaign History, or upload files: a file is uploaded to the control node as soon as you pick it and used as one{" "}
+          {first === "trajectory_generation" ? "scene" : "trajectory set"}. Uploaded files are kept for 24 hours; a campaign created with them keeps them.
+        </p>
       </section>
 
       <h4 className="wiz-subhead">Chosen input ({plural(items.length, "item")})</h4>
-      {items.length === 0 && <p className="meta">Nothing chosen yet. Pick {noun} from Campaign History or add files.</p>}
+      {items.length === 0 && <p className="meta">Nothing chosen yet. Choose {noun} from Campaign History or add files.</p>}
       {items.length > 0 && (
         <div className="camp-table-wrap wiz-class-scroll">
-          <table className="camp-table camp-table--dense">
+          <table className="camp-table camp-table--dense wiz-chosen-table">
             <thead>
               <tr>
                 <th>#</th>
-                <th>Name</th>
-                <th>Source</th>
-                <th>Kept</th>
+                <th>
+                  <Tip tip="The item's name in the campaign and its results. Each item is one case of a FEC of its own.">Name</Tip>
+                </th>
+                <th>
+                  <Tip tip="What the item is and where it came from: an output of a step of an entry of Campaign History, or a file you uploaded.">Source</Tip>
+                </th>
+                <th>
+                  <Tip tip="How long the control node keeps the item. An upload is deleted after 24 hours unless a campaign uses it; an output of Campaign History stays with its entry.">Kept</Tip>
+                </th>
                 <th />
               </tr>
             </thead>

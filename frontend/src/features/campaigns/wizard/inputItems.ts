@@ -3,9 +3,13 @@ import type { OutputRow } from "../../../domain/cluster/historyApi";
 import type { ArtifactRef, CampaignStep } from "../../../domain/cluster/schemas";
 import { newEntryId, UPLOAD_LIFETIME_MS, type InputItemDraft, type ScenarioFileDraft } from "./wizardState";
 
+/** The longest name of a functional scenario (`FunctionalScenarioInput.name` of the config). */
+const SCENARIO_NAME_MAX = 200;
+
 /**
  * The input of a campaign as the wizard collects it: items made from outputs of Campaign History or
- * from uploaded files, and scenario files. Pure, so the pickers and the tests share the rules.
+ * from uploaded files, and functional scenarios from files or from the FECs a design space exploration
+ * of Campaign History found. Pure, so the pickers and the tests share the rules.
  */
 
 /** An artifact as the config's `ref` writes it (a null pointer is left out). */
@@ -84,6 +88,43 @@ export function itemFromOutput(entryName: string, campaignId: string, step: Camp
   };
 }
 
+/** An explored FEC's id as people read it: `explored/00012` is FEC 12. */
+export function exploredFecLabel(fecId: string): string {
+  const digits = /^explored\/0*(\d+)$/.exec(fecId);
+  return digits ? `FEC ${digits[1]}` : fecId;
+}
+
+/**
+ * A functional scenario for a FEC a design space exploration of an entry found; null when the output cannot be used.
+ * Quota 1 and failure budget 0 until the operator changes them; the name has no slash and is unique among `taken`.
+ */
+export function scenarioFromOutput(entryName: string, campaignId: string, output: OutputRow, taken: Iterable<string>): ScenarioFileDraft | null {
+  if (!outputUsable(output, ["functional_scenario"]) || output.artifact === null) {
+    return null;
+  }
+  const label = exploredFecLabel(output.fec_id);
+  const suffix = ` ${label}`;
+  const base = `${entryName.replace(/\//g, "_").trim().slice(0, SCENARIO_NAME_MAX - suffix.length - 4) || "exploration"}${suffix}`;
+  return {
+    id: newEntryId("scenario"),
+    fileName: `${label} of ${entryName}`,
+    source: { campaign_id: campaignId, entry: entryName, fec_id: output.fec_id },
+    name: uniqueName(base, taken),
+    ref: configRefOf(output.artifact),
+    quota: 1,
+    failureBudget: 0,
+    uploadedAt: null,
+  };
+}
+
+/** Whether a functional scenario already stands for this explored FEC (the same entry and FEC, or the same content). */
+export function sameScenario(scenario: ScenarioFileDraft, campaignId: string, output: OutputRow): boolean {
+  if (scenario.source && scenario.source.campaign_id === campaignId && scenario.source.fec_id === output.fec_id) {
+    return true;
+  }
+  return output.artifact !== null && scenario.ref.sha256 === output.artifact.sha256;
+}
+
 /** Whether an item already stands for this output (same entry, case and step; a simulation output also the same run record by hash). */
 export function sameOutput(item: InputItemDraft, campaignId: string, step: CampaignStep, output: OutputRow): boolean {
   const source = item.source;
@@ -91,6 +132,36 @@ export function sameOutput(item: InputItemDraft, campaignId: string, step: Campa
     return false;
   }
   return output.artifact === null || item.ref.sha256 === output.artifact.sha256;
+}
+
+/** Items for the outputs the draft does not hold yet (each output once), named apart from the items there are. */
+export function itemsFromOutputs(existing: readonly InputItemDraft[], entryName: string, campaignId: string, step: CampaignStep, outputs: readonly OutputRow[], kinds: readonly string[]): InputItemDraft[] {
+  const made: InputItemDraft[] = [];
+  for (const output of outputs) {
+    if ([...existing, ...made].some((item) => sameOutput(item, campaignId, step, output))) {
+      continue;
+    }
+    const item = itemFromOutput(entryName, campaignId, step, output, kinds, [...existing, ...made].map((entry) => entry.name.trim()));
+    if (item) {
+      made.push(item);
+    }
+  }
+  return made;
+}
+
+/** Functional scenarios for the explored FECs the draft does not hold yet (each FEC once), named apart from the scenarios there are. */
+export function scenariosFromOutputs(existing: readonly ScenarioFileDraft[], entryName: string, campaignId: string, outputs: readonly OutputRow[]): ScenarioFileDraft[] {
+  const made: ScenarioFileDraft[] = [];
+  for (const output of outputs) {
+    if ([...existing, ...made].some((scenario) => sameScenario(scenario, campaignId, output))) {
+      continue;
+    }
+    const scenario = scenarioFromOutput(entryName, campaignId, output, [...existing, ...made].map((entry) => entry.name.trim()));
+    if (scenario) {
+      made.push(scenario);
+    }
+  }
+  return made;
 }
 
 /** Whole hours an upload still has on the control node (at most 24, as a clock that lags the upload may be earlier than it), or 0 once it has expired; `null` for an item that is not an upload. */

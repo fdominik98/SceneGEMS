@@ -348,7 +348,7 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
           <h4 className="wiz-map-title">{mapShown ? "Campaign map" : "Pages"}</h4>
           <p className="meta wiz-explain">{mapShown ? "What the campaign does, as set so far. A box opens its page." : "The pages of the wizard in order."}</p>
           <div className="wiz-map-tools">
-            <label className="wiz-check" title="Show the explanation of every option and field. Without, a field explains itself while you edit it.">
+            <label className="wiz-check" title="Show the explanation of every option and field. Without, a field explains itself while you edit it, and every field explains itself in the tooltip of its name.">
               <input type="checkbox" checked={explanations} onChange={(event) => setExplanations(event.target.checked)} />
               Show explanations
             </label>

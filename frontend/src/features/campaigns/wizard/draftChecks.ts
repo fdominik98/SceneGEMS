@@ -80,7 +80,7 @@ function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
       } else if (name.includes("/")) {
         reasons.push(local("input", index, "name", "The name has no slash.", "scenario"));
       } else if (names.indexOf(name) !== index) {
-        reasons.push(local("input", index, "name", "Another scenario file has this name.", "scenario"));
+        reasons.push(local("input", index, "name", "Another functional scenario has this name.", "scenario"));
       }
       if (scenario.quota === null || scenario.quota < 1) {
         reasons.push(local("input", index, "quota", "The quota is at least 1.", "scenario"));
@@ -92,11 +92,11 @@ function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
         reasons.push(local("input", index, "ref", EXPIRED_UPLOAD, "scenario"));
       }
     });
-    // Entries nothing was picked into are ignored while scenario files give the campaign something to run
+    // Entries nothing was picked into are ignored while functional scenarios give the campaign something to run
     draft.scope.forEach((entry, index) => {
       if (isEmptyScopeEntry(entry)) {
         if (scenarios.length === 0) {
-          reasons.push(local("input", index, null, "Choose FECs or a folder pattern, or add a functional scenario file."));
+          reasons.push(local("input", index, null, "Choose FECs or a folder pattern, or add a functional scenario."));
         }
         return;
       }

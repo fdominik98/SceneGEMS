@@ -9,15 +9,20 @@ function pathId(path: ReadonlyArray<string | number>): string {
   return path.join(".");
 }
 
+/** The tooltip of a field: its comment in the YAML, which says what it is. */
+function fieldTitle(field: ScalarFieldModel): string | undefined {
+  return field.comment || undefined;
+}
+
 function ScalarFieldRow({ field, onEdit, ariaLabel }: { field: ScalarFieldModel; onEdit: EditHandler; ariaLabel: string }) {
   return (
     <div className="ce-field">
-      <div className="ce-label" title={field.comment || undefined}>
-        <span className="ce-label-text">{field.label}</span>
+      <div className="ce-label" title={fieldTitle(field)}>
+        <span className={field.comment ? "ce-label-text has-tip" : "ce-label-text"}>{field.label}</span>
         <code className="ce-key">{field.key}</code>
       </div>
       <div className="ce-control">
-        <ScalarControl field={field} onEdit={onEdit} ariaLabel={ariaLabel} showUnits />
+        <ScalarControl field={field} onEdit={onEdit} ariaLabel={ariaLabel} showUnits hint={fieldTitle(field)} />
       </div>
       {field.description || field.hint ? (
         <p className="ce-description">

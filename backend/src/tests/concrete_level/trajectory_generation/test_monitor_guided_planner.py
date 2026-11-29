@@ -4,14 +4,16 @@ import json
 import math
 import os
 import random
+from types import SimpleNamespace
 
 import pytest
 
 from concrete_level.models.concrete_scene import ConcreteScene
+from concrete_level.models.relation import Relation
 from concrete_level.trajectory_generation import monitor_guided_planner
 from concrete_level.trajectory_generation.maneuvering_domain import CorridorShape
 from concrete_level.trajectory_generation.monitor_guided_planner import MonitorGuidedPlanner
-from concrete_level.trajectory_generation.seed_trajectory import repair_window
+from concrete_level.trajectory_generation.seed_trajectory import build_seed_nodes, repair_window
 from concrete_level.trajectory_generation.trajectory_builder import TrajectoryBuilder
 from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode
 from tests.concrete_level.colregs_monitoring.monitor_runs import OWN_SHIP, TARGET, constants, monitored_run
@@ -129,6 +131,52 @@ class TestRepair:
         assert planner._search_window(repair_window(failing, 31, False, 1.0)) is None
         assert previews == []
 
+    @staticmethod
+    def _searched(planner, depth):
+        """Every window search ends in a path ``depth`` steps deep that does not rejoin; the splices it gets are recorded."""
+        searches, splices = [], []
+
+        def search(spec):
+            searches.append((spec.start, spec.end))
+            return [SimpleNamespace(window_depth=0), SimpleNamespace(window_depth=depth)]
+
+        def splice(nodes, spec, path, *rest, hold=None):
+            splices.append(path[-1].window_depth)
+            planner.holds.append(hold)
+            return nodes
+
+        planner.holds = []
+
+        planner._search_window = search
+        planner._splice_extend = splice
+        return searches, splices
+
+    def test_a_window_path_that_stops_short_of_the_failure_is_not_spliced(self, planner):
+        """A search that died one step into the window, before the failure, left a turn that the seed turned straight back from."""
+        searches, splices = self._searched(planner, depth=1)  # the window starts at node 29: node 30 only
+        planner.plan_trajectory()
+        assert splices == []
+        assert searches == [(29, 37)], "the narrow window and the wide one are the same; no second round repeats it"
+        assert planner.first_failed_step == 31
+
+    def test_a_window_path_that_reaches_the_failure_is_spliced_although_it_does_not_rejoin(self, planner):
+        _, splices = self._searched(planner, depth=2)  # nodes 30 and 31, the failed step, both passed the monitor
+        planner.plan_trajectory()
+        assert splices == [2]
+
+    def test_a_spliced_path_that_does_not_rejoin_holds_its_freed_vessels(self, planner):
+        """Rule 17 of the target failed at node 31: the target is held, and a rule kept per vessel names no pair."""
+        self._searched(planner, depth=2)
+        planner.plan_trajectory()
+        [hold] = planner.holds
+        assert (hold.vessels, hold.pairs) == ({TARGET}, [])
+
+    def test_a_rejoined_path_is_spliced_without_a_hold(self, planner, monkeypatch):
+        self._searched(planner, depth=8)
+        monkeypatch.setattr(monitor_guided_planner, "window_rejoins", lambda node, spec, time_step: True)
+        planner.plan_trajectory()
+        assert planner.holds == [None]
+
 
 class TestSearchedSeed:
     """The seed search of these planners returns a recorded clean run and a reshaped corridor for the own ship."""
@@ -170,11 +218,13 @@ class TestSearchedSeed:
 def test_a_scene_with_a_far_second_encounter_gets_a_clean_seed():
     """Own ship head-on with TS3 while TS1 overtakes it, and overtaking TS2 itself, 5566 s on.
 
-    The far overtaking has a domain 126 km ahead, so the corridor of the own ship does not return
-    inside the hour. At its default width the own ship is back on its heading at 180 s and on
-    collision course with TS2 again, while the head-on with TS3 is still running (Rule 8(c)).
-    The seed search widens the corridor until the pair stays apart, and steepens the corridor
-    of TS2 for the crossing with TS1 that starts at 765 s. The window repair is not needed.
+    The far overtaking has a domain 126 km ahead, so the own ship's corridor runs far past the
+    hour, and the plan goes on until every give-way ship is back on its track, at 7515 s. At its
+    default width the own ship is back on its heading at 180 s and on collision course with TS2
+    again, while the head-on with TS3 is still running (Rule 8(c)). Three times as wide it fails
+    Rule 17(c) at 600 s, while TS1 is still overtaking it: that overtaking ends only when each
+    is abaft the other's beam, at 630 s. The seed search settles on an 80 degree leg six times
+    as wide, and TS2 keeps its corridor. The window repair is not needed.
     """
     scene = _data_scene("four_vessel_head_on_overtaken.json")
     random.seed(0)  # the window search samples heading changes; it does not run here
@@ -182,9 +232,79 @@ def test_a_scene_with_a_far_second_encounter_gets_a_clean_seed():
     planner = _planner(scene, observer=previews)
     trajectories, iterations = planner.plan_trajectory()
     assert planner.first_failed_step is None
-    assert _shapes_by_name(planner) == {"os": (0, 3.0), "ts2": (60, 1.0)}
-    assert len(trajectories) == iterations + 1 == 241, "the own ship holds its corridor for the whole hour"
-    assert previews[-2:] == [(241, 240), (241, 240)]  # the searched seed, then the installed plan
+    assert _shapes_by_name(planner) == {"os": (80, 6.0)}
+    assert len(trajectories) == iterations + 1 == 502, "the plan runs past the hour until the own ship and TS2 are back on their tracks"
+    assert previews[-2:] == [(502, 501), (502, 501)]  # the searched seed, then the installed plan
+
+
+@pytest.mark.slow
+def test_the_repair_of_a_passing_too_close_steers_the_ship_that_overtook(monkeypatch):
+    """The three-vessel scene on its default corridors: Rule 8(d) fails between the own ship and TS1 at step 42.
+
+    TS1 overtook the own ship until 615 s; the own ship gives way to TS2. The repair used to steer the
+    own ship, which nothing it did from the window on could save, and to splice in the one step its
+    search reached: six rounds left the same failure at step 42. It steers TS1 now and gets past it.
+    """
+    scene = _data_scene("three_vessel_crossing_while_overtaken.json")
+    monkeypatch.setattr(
+        monitor_guided_planner,
+        "search_seed_corridors",
+        lambda monitor, time_step, horizon, should_stop=None, on_progress=None: (
+            build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, on_progress=on_progress),
+            {},
+        ),
+    )
+    random.seed(0)
+    planner = _planner(scene)
+    planner.plan_trajectory()
+    vessels = {vessel.name: vessel for vessel in scene.vessels}
+    pair = Relation(vessels["os"], vessels["ts1"])
+    monitored = planner.current_best_monitored_trajectory().monitored_scenes_with_results
+    assert planner.first_failed_step is not None and planner.first_failed_step > 42
+    assert not any(result.monitor_result_map_set.get_failed_rules().get(pair) for result in monitored)
+
+
+def test_a_give_way_ship_whose_crossing_has_no_collision_domain_gets_a_clean_plan():
+    """A scene from the console: the own ship, a slow cruise ship, gives way to TS1 crossing from port while TS2 overtakes it.
+
+    The crossing's start potential collision domain is empty (812 m apart at the closest approach,
+    inside the own ship's 996 m, but its COLREGS domains are never violated), so the own ship had no
+    corridor: the seed held its course and failed Rule 16 at 75 s, the corridor search reshaped TS2
+    only, and the window repair made the whole manoeuvre, a jagged path still failing Rule 8(d). Its
+    corridor now goes round the closest approach, and the corridor search settles on an 80 degree leg
+    one and a half times as wide; no repair is needed.
+    """
+    scene = _data_scene("three_vessel_crossing_without_collision_domain.json")
+    random.seed(1)
+    planner = _planner(scene)
+    trajectories, iterations = planner.plan_trajectory()
+    assert planner.first_failed_step is None
+    assert _shapes_by_name(planner) == {"os": (80, 1.5)}
+    assert len(trajectories) == iterations + 1
+
+
+@pytest.mark.slow
+def test_a_repaired_ship_holds_its_course_until_past_and_clear(monkeypatch):
+    """The four-vessel scene on its default corridors fails Rule 8(d) between the own ship and TS1, and later more.
+
+    The repaired stretches end with the ships turned out. The seed after them used to turn them
+    straight back to their corridors, which broke Rule 8(b) (course held after the manoeuvre) and set
+    off the next repair: the plan still failed at step 52, TS1 with 8 turns back. Held until past and
+    clear, each ship comes back once and the plan passes every rule.
+    """
+    scene = _data_scene("four_vessel_head_on_overtaken.json")
+    monkeypatch.setattr(
+        monitor_guided_planner,
+        "search_seed_corridors",
+        lambda monitor, time_step, horizon, should_stop=None, on_progress=None: (
+            build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, on_progress=on_progress),
+            {},
+        ),
+    )
+    random.seed(0)
+    planner = _planner(scene)
+    planner.plan_trajectory()
+    assert planner.first_failed_step is None
 
 
 @pytest.mark.slow

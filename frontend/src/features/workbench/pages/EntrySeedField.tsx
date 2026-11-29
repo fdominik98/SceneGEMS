@@ -4,6 +4,9 @@ import { MAX_ENTRY_SEED } from "./entryConfig";
 import { useEntrySeedStore } from "./entrySeedStore";
 import "./pages.css";
 
+/** What the seed does, the first part of its tooltip. */
+export const ENTRY_SEED_EXPLANATION = "The base seed of the next entry: every step of its case uses it, so a seed repeats a run with the same input.";
+
 /**
  * The base seed of the page's next entry, as a setting on one line. Empty draws a fresh random
  * seed per run; a number repeats a run. Every step of the entry's case uses it. The seed of the
@@ -19,12 +22,13 @@ export function EntrySeedField({ disabled = false }: { disabled?: boolean }) {
       : last !== null
         ? `A new random seed per run; the last run used ${last}.`
         : "A new random seed per run.";
+  const title = `${ENTRY_SEED_EXPLANATION} ${note}`;
   return (
-    <span className="step-setting step-number entry-seed" title={note} style={{ "--field-ch": 10 } as CSSProperties}>
-      <span className="step-setting-label" aria-hidden>
+    <span className="step-setting step-number entry-seed" title={title} style={{ "--field-ch": 10 } as CSSProperties}>
+      <span className="step-setting-label has-tip" aria-hidden>
         Seed
       </span>
-      <NumberField integer min={0} max={MAX_ENTRY_SEED} value={fixed} placeholder="random" ariaLabel="Base seed" onChange={setFixed} disabled={disabled} />
+      <NumberField integer min={0} max={MAX_ENTRY_SEED} value={fixed} placeholder="random" ariaLabel="Base seed" ariaDescription={title} onChange={setFixed} disabled={disabled} />
       {fixed === null && last !== null && (
         <button type="button" className="link-btn" title="Use the seed of the last run for every run" onClick={() => setFixed(last)} disabled={disabled}>
           Keep {last}

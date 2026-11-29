@@ -1,11 +1,16 @@
 """Maneuvering domain: the give-way trapezoid A-B-C-D and where its first turn A lies."""
 
+import json
 import math
+import os
 
 import numpy as np
 import pytest
 
+from concrete_level.colregs_monitoring.colregs_monitor import COLREGSMonitor
 from concrete_level.colregs_monitoring.colregs_rules.conditions.give_way_early_action_condition import early_action_start_deadline
+from concrete_level.colregs_monitoring.situation_context import COLREGSType
+from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.trajectory_generation.maneuvering_domain import CorridorShape, ManeuveringDomain, outbound_start_delay
 from concrete_level.trajectory_generation.seed_trajectory import latched_domains_from_nodes
 from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode
@@ -43,6 +48,28 @@ class TestOutboundStart:
 
     def test_without_give_way_contexts_there_is_no_domain(self):
         assert ManeuveringDomain.for_give_way_ship(OWN_SHIP, []) is None
+
+    def test_a_crossing_without_a_collision_domain_gets_a_corridor_round_the_closest_approach(self):
+        """A cruise ship gives way to TS1, which would pass 812 m off at 536 s, inside its 996 m, without violating the crossing's domains.
+
+        The monitor still asks it to give way early (Rule 16). Its corridor clears the point where it
+        stands at the closest approach by TS1's safety radius and its own.
+        """
+        with open(os.path.join(os.path.dirname(__file__), "data", "three_vessel_crossing_without_collision_domain.json"), encoding="utf-8") as file:
+            scene = ConcreteScene.from_dict(json.load(file)["best_scene"])
+        vessels = {vessel.name: vessel for vessel in scene.vessels}
+        own_ship, ts1 = vessels["os"], vessels["ts1"]
+        contexts = list(COLREGSMonitor(scene, constants(), judge_initial_scene=False).initial_monitored_scene_with_results.situation_context_set.values())
+        [crossing] = [context for context in contexts if context.situation_type is not COLREGSType.OTHER and context.is_give_way_actor(own_ship)]
+        assert crossing.start_potential_collision_domains[own_ship].empty
+        domain = ManeuveringDomain.for_give_way_ship(own_ship, contexts)
+        assert domain is not None
+        own, other = scene[own_ship], scene[ts1]
+        offset = other.p - own.p
+        closing = other.speed * np.array([math.cos(other.heading), math.sin(other.heading)]) - own.speed * np.array([math.cos(own.heading), math.sin(own.heading)])
+        closest_along = own.speed * (-float(offset @ closing) / float(closing @ closing))
+        assert domain.outer_across == pytest.approx(ts1.safety_radius + own_ship.safety_radius)
+        assert domain.along_c >= closest_along + ts1.safety_radius + own_ship.safety_radius - 1e-6
 
 
 class TestGeometry:

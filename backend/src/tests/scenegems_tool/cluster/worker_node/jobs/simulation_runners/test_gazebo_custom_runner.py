@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from concrete_level.models.trajectories import Trajectories
 from scenegems_tool.cluster.fingerprints.components import images_of
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.cluster.worker_node.job_report import JobFailed
@@ -27,6 +28,11 @@ WAVES = {"amplitude": 0.5, "period": 5.0, "steepness": 0.0, "direction": [1.0, 0
 
 def custom_payload(head_on_trajectories, **fields):
     return {"runner": "gazebo_custom", "trajectories": head_on_trajectories.to_dict(), **fields}
+
+
+def first_seconds(trajectories: Trajectories, seconds: int) -> Trajectories:
+    """The trajectories up to the scene at ``seconds``: a run simulates to the last scene, so a shorter run needs shorter trajectories."""
+    return Trajectories(scene_list=trajectories.scene_list[: seconds // trajectories.time_step + 1], time_step=trajectories.time_step)
 
 
 def stack_for(worker_node, make_job, head_on_trajectories, job_id="sim-1", **fields):
@@ -173,7 +179,7 @@ def _quiet(message, progress=None):
 
 
 def custom_job(make_job, head_on_trajectories, fake_actuator, **fields):
-    payload = custom_payload(head_on_trajectories, steps=20, **fields)
+    payload = custom_payload(first_seconds(head_on_trajectories, 20), **fields)
     fake_actuator["trajectories"] = payload["trajectories"]
     return make_job(JobType.SIMULATION, payload)
 

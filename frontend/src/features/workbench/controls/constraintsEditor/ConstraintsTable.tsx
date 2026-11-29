@@ -6,6 +6,14 @@ import { suggestRowName, validateRowName } from "./yamlEdit";
 
 type PendingAction = { mode: "duplicate" | "rename" | "remove"; rowKey: string; name: string };
 
+const ADD_TEMPLATE_TITLE = "The new row starts as a copy of this row's values; change them in the table once it is added.";
+const NEW_NAME_TITLE = "The name of the new row: the key it gets in the YAML, which no other row may have.";
+
+/** A cell's tooltip: what its column holds, when the YAML says. */
+function cellHint(label: string, description: string): string | undefined {
+  return description ? `${label}: ${description}` : undefined;
+}
+
 interface Props {
   table: TableModel;
   onEdit: EditHandler;
@@ -59,7 +67,7 @@ export function ConstraintsTable({ table, onEdit }: Props) {
                 const alternate = column.unit ? alternateUnit(column.unit) : null;
                 return (
                   <th key={column.key} scope="col" title={[column.key, column.description].filter(Boolean).join(": ")}>
-                    <span className="ce-column-label">{column.label}</span>
+                    <span className={column.description ? "ce-column-label has-tip" : "ce-column-label"}>{column.label}</span>
                     {column.unit ? (
                       <span className="ce-unit ce-column-unit">
                         {unitSymbol(column.unit)}
@@ -94,8 +102,10 @@ export function ConstraintsTable({ table, onEdit }: Props) {
         </table>
       </div>
       <div className="ce-add-row">
-        <label htmlFor={`${baseId}-template`}>Add a type like</label>
-        <select id={`${baseId}-template`} value={effectiveTemplate} onChange={(event) => setTemplateKey(event.target.value)}>
+        <label htmlFor={`${baseId}-template`} className="has-tip" title={ADD_TEMPLATE_TITLE}>
+          Add a type like
+        </label>
+        <select id={`${baseId}-template`} title={ADD_TEMPLATE_TITLE} value={effectiveTemplate} onChange={(event) => setTemplateKey(event.target.value)}>
           {rowKeys.map((key) => (
             <option key={key} value={key}>
               {key}
@@ -108,6 +118,7 @@ export function ConstraintsTable({ table, onEdit }: Props) {
           value={newName}
           placeholder="New name"
           aria-label="Name of the new row"
+          title={NEW_NAME_TITLE}
           onChange={(event) => setNewName(event.target.value)}
         />
         <button
@@ -143,7 +154,7 @@ function TableRowView({ row, table, pending, pendingProblem, onStart, onPendingN
     <>
       <tr>
         <th scope="row" className="ce-table-name" title={row.note ?? undefined}>
-          <span className="ce-row-name">{row.key}</span>
+          <span className={row.note ? "ce-row-name has-tip" : "ce-row-name"}>{row.key}</span>
           {row.protected ? <span className="ce-badge" title="The backend looks this row up by name">required</span> : null}
           {row.note ? <span className="ce-row-note">{row.note}</span> : null}
         </th>
@@ -153,7 +164,7 @@ function TableRowView({ row, table, pending, pendingProblem, onStart, onPendingN
             <td key={column.key}>
               {cell ? (
                 <>
-                  <ScalarControl field={cell} onEdit={onEdit} ariaLabel={`${row.key} ${column.key}`} showUnits={false} />
+                  <ScalarControl field={cell} onEdit={onEdit} ariaLabel={`${row.key} ${column.key}`} showUnits={false} hint={cellHint(column.label, cell.description || column.description)} />
                   <IssueList issues={cell.issues} />
                 </>
               ) : (

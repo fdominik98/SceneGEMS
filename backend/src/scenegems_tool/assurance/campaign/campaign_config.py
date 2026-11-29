@@ -392,6 +392,34 @@ def _check_moos_ivp_mode(mode: KinematicMode, moos_ivp: Optional[MoosIvpPayload]
         raise ValueError("moos_ivp parameters apply only to mode moos_ivp")
 
 
+# A stack section's run length, retired: every run simulates to the last scene of its trajectories
+RETIRED_STACK_KEY = "steps"
+# The retired run length as the hashes cover it: every stack section but an attended one's held it, null unless set,
+# so the config hash and a run's calibration key keep it null and the hashes stored before stay valid
+RETIRED_STACK_ENTRY: Dict[str, Any] = {RETIRED_STACK_KEY: None}
+
+
+def stack_with_retired_entry(stack: Mapping[str, Any]) -> Dict[str, Any]:
+    """A stack section's JSON as the hashes cover it: with the retired steps null, except an attended stack's, which never had it."""
+    if stack.get("attended"):
+        return dict(stack)
+    return {**stack, **RETIRED_STACK_ENTRY}
+
+
+def _without_retired_steps(data: Any) -> Any:
+    """The stack section without the retired steps key while it is null, as every stored config carries it; a value is refused.
+
+    A run used to last steps x dt, the trajectories' timespan when steps was null. A run now always
+    simulates to the last scene of its trajectories, so a config that still asks for a length of its
+    own cannot be honoured, and saying so beats running a different length than it names.
+    """
+    if not isinstance(data, Mapping) or RETIRED_STACK_KEY not in data:
+        return data
+    if data[RETIRED_STACK_KEY] is not None:
+        raise ValueError("steps is no longer a stack parameter: every run simulates to the last scene of its trajectories")
+    return {key: value for key, value in data.items() if key != RETIRED_STACK_KEY}
+
+
 def _without_absent(data: Dict[str, Any], stack: Any, *names: str) -> Dict[str, Any]:
     """A stack section's JSON without the named fields while they are absent, so a config written before a field existed keeps its JSON and its hash."""
     for name in names:
@@ -420,7 +448,11 @@ class KinematicStackConfig(ConfigModel):
     usv_navigation: Optional[UsvNavigationPayload] = None  # usv_navigation only; derived from each scene when absent
     moos_ivp: Optional[MoosIvpPayload] = None  # moos_ivp only; the values it names replace the ones derived from each scene
     dt: Optional[float] = Field(default=None, gt=0)  # the trajectories' time step when absent
-    steps: Optional[int] = Field(default=None, ge=1)  # the trajectories' timespan when absent
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_steps(cls, data: Any) -> Any:
+        return _without_retired_steps(data)
 
     @model_validator(mode="after")
     def _parameters_need_their_mode(self) -> "KinematicStackConfig":
@@ -465,8 +497,12 @@ class ArdupilotStackConfig(ConfigModel):
     moos_ivp: Optional[MoosIvpPayload] = None  # moos_ivp only; the values it names replace the ones derived from each scene
     speedup: int = Field(default=1, ge=1)  # SITL's requested pace, as the resolver checks it
     dt: Optional[float] = Field(default=None, gt=0)  # whole seconds; the trajectories' time step when absent, 1 s when Rover cannot take that (generated trajectories are 15 s)
-    steps: Optional[int] = Field(default=None, ge=1)  # the trajectories' timespan when absent
     geofence: GeofenceSettings = Field(default_factory=GeofenceSettings)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_steps(cls, data: Any) -> Any:
+        return _without_retired_steps(data)
 
     @field_validator("dt")
     @classmethod
@@ -500,7 +536,11 @@ class CustomStackConfig(ConfigModel):
     usv_navigation: Optional[UsvNavigationPayload] = None  # usv_navigation only; derived from each scene when absent
     moos_ivp: Optional[MoosIvpPayload] = None  # moos_ivp only; the values it names replace the ones derived from each scene
     dt: Optional[float] = Field(default=None, gt=0)  # the trajectories' time step when absent; whole seconds
-    steps: Optional[int] = Field(default=None, ge=1)  # the trajectories' timespan when absent
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_steps(cls, data: Any) -> Any:
+        return _without_retired_steps(data)
 
     @field_validator("dt")
     @classmethod
@@ -711,13 +751,22 @@ HASHED_WORKER_NODES_KEY = "nodes"
 
 
 def hashed_form(data: Dict[str, Any]) -> Dict[str, Any]:
-    """The config JSON as the hash covers it: resources.worker_nodes under HASHED_WORKER_NODES_KEY."""
+    """The config JSON as the hash covers it: resources.worker_nodes under HASHED_WORKER_NODES_KEY, and each run's stack with the retired steps null."""
+    data = _with_retired_stack_entries(data)
     resources = data.get("resources")
     if not isinstance(resources, dict) or "worker_nodes" not in resources:
         return data
     hashed = {key: value for key, value in resources.items() if key != "worker_nodes"}
     hashed[HASHED_WORKER_NODES_KEY] = resources["worker_nodes"]
     return {**data, "resources": hashed}
+
+
+def _with_retired_stack_entries(data: Dict[str, Any]) -> Dict[str, Any]:
+    execution = data.get("execution")
+    if not isinstance(execution, dict) or not isinstance(execution.get("runs"), list):
+        return data
+    runs = [{**run, "stack": stack_with_retired_entry(run["stack"])} if isinstance(run, dict) and isinstance(run.get("stack"), Mapping) else run for run in execution["runs"]]
+    return {**data, "execution": {**execution, "runs": runs}}
 
 
 def _renamed_scope(scope: Any, old: str, new: str) -> Any:

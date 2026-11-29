@@ -4,6 +4,7 @@ import io
 
 import pytest
 
+from concrete_level.models.trajectories import Trajectories
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.cluster.worker_node.instance_scope import INSTANCE_LABEL
 from scenegems_tool.cluster.worker_node.job_report import JobFailed
@@ -26,10 +27,16 @@ def _quiet(message, progress=None):
 
 @pytest.fixture
 def simulate(make_job, head_on_trajectories):
-    def simulate(**fields):
-        return simulation_job.execute(make_job(JobType.SIMULATION, {"runner": "kinematic", "trajectories": head_on_trajectories.to_dict(), **fields}), _quiet)
+    def simulate(trajectories=None, **fields):
+        trajectories = head_on_trajectories if trajectories is None else trajectories
+        return simulation_job.execute(make_job(JobType.SIMULATION, {"runner": "kinematic", "trajectories": trajectories.to_dict(), **fields}), _quiet)
 
     return simulate
+
+
+def first_seconds(trajectories: Trajectories, seconds: int) -> Trajectories:
+    """The trajectories up to the scene at ``seconds``: a run simulates to the last scene, so a shorter run needs shorter trajectories."""
+    return Trajectories(scene_list=trajectories.scene_list[: seconds // trajectories.time_step + 1], time_step=trajectories.time_step)
 
 
 def kinematic_stack(worker_node, make_job, head_on_trajectories, **fields):
@@ -184,18 +191,18 @@ def test_early_stop_waits_while_any_rule_is_undecided(simulate):
     assert result["steps"] == 120 and result["monitor"]["stopped_early_at"] is None
 
 
-def test_early_stop_ends_the_run_when_every_rule_is_decided(simulate, monkeypatch):
+def test_early_stop_ends_the_run_when_every_rule_is_decided(simulate, monkeypatch, head_on_trajectories):
     monkeypatch.setattr(RuleOutcomes, "every_rule_decided", lambda outcomes: bool(outcomes.failed_rules()))
     stopped = simulate(monitor="live", early_stop=True)
     assert stopped["steps"] == 61 and stopped["run_record"]["steps"] == 61
     assert stopped["monitor"]["stopped_early_at"] == 61 and stopped["monitor"]["scenes"] == 62
     assert len(stopped["trajectories"]["scene_list"]) == 62
-    assert stopped["state_digest"] == simulate(steps=61)["state_digest"]  # the same states as a run of that length
+    assert stopped["state_digest"] == simulate(first_seconds(head_on_trajectories, 61))["state_digest"]  # the same states as a run of that length
 
 
-def test_a_stop_on_the_last_step_is_not_early(simulate, monkeypatch):
+def test_a_stop_on_the_last_step_is_not_early(simulate, monkeypatch, head_on_trajectories):
     monkeypatch.setattr(RuleOutcomes, "every_rule_decided", lambda outcomes: outcomes.monitored_scenes == 11)
-    result = simulate(monitor="live", early_stop=True, steps=10)
+    result = simulate(first_seconds(head_on_trajectories, 10), monitor="live", early_stop=True)
     assert result["steps"] == 10 and result["monitor"]["stopped_early_at"] is None
 
 
@@ -273,3 +280,18 @@ def test_an_observation_that_starts_mid_run_picks_up_at_the_current_step(simulat
     assert result == simulate(monitor="live")
     assert written[0]["timestamp"] == 50 and written[-1]["timestamp"] < 80
     assert written[0]["ruleResults"]
+
+
+def test_a_run_simulates_to_the_last_scene_of_its_trajectories(simulate, head_on_trajectories):
+    assert simulate()["steps"] == 120 == head_on_trajectories.timespan
+    assert simulate(first_seconds(head_on_trajectories, 45))["steps"] == 45
+
+
+def test_a_step_that_does_not_divide_the_timespan_reaches_past_the_last_scene(simulate, head_on_trajectories):
+    # 120 s at 7 s steps: 18 steps reach 126 s, 17 would stop at 119 s, short of the last scene.
+    assert simulate(dt=7.0)["steps"] == 18
+
+
+def test_a_payload_that_asks_for_a_run_length_is_refused(simulate):
+    with pytest.raises(JobFailed):
+        simulate(steps=10)

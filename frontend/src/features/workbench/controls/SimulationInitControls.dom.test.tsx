@@ -39,6 +39,26 @@ beforeEach(() => {
 });
 
 describe("SimulationInitControls", () => {
+  it("explains the simulator, each vessel column, and every wind and wave setting", async () => {
+    const user = userEvent.setup();
+    render(<SimulationInitControls streamControls={streamControls} attended paceApplies />);
+    const explained = (name: string) => {
+      const label = screen.getByText(name, { selector: ".has-tip" });
+      return label.closest("[title]")?.getAttribute("title") ?? "";
+    };
+    expect(explained("Simulator")).toMatch(/Gazebo/);
+    expect(explained("Pace")).toMatch(/faster than real time/);
+    for (const column of ["Kind", "ASV system", "Control layer"]) {
+      expect(explained(column).length, column).toBeGreaterThan(40);
+    }
+    expect(screen.getByRole("combobox", { name: "ASV system of os, own ship" })).toHaveAttribute("title", expect.stringMatching(/steers the vessel/));
+    await user.click(screen.getByRole("button", { name: /Wind and waves/ }));
+    for (const name of ["East", "North", "Up", "Amplitude", "Period", "Steepness", "Going east", "Going north"]) {
+      expect(explained(name).length, name).toBeGreaterThan(20);
+    }
+    expect(screen.getByRole("spinbutton", { name: "Amplitude (m)" })).toHaveAttribute("aria-description", expect.stringMatching(/mean sea level/));
+  });
+
   it("names each vessel as the scenario does, with what it is written out", () => {
     render(<SimulationInitControls streamControls={streamControls} attended paceApplies />);
     const table = screen.getByRole("table");

@@ -335,7 +335,7 @@ def _run_attended(
 
     dt = float(trajectories.time_step)
     time_step = int(dt) if dt.is_integer() else dt
-    steps = int(round(trajectories.timespan / dt))
+    steps = trajectories.steps_to_last_scene(dt)
     actors = tuple(trajectories.initial_scene.actors)
     monitor = LiveMonitor(actors, int(dt), payload.colregs_constraints_content, early_stop=False, job=job) if payload.monitor == SimulationMonitor.LIVE else None
 

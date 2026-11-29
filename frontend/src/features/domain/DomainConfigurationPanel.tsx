@@ -27,6 +27,11 @@ interface DomainFileToolsProps {
   onExport: (key: DomainKey) => void;
 }
 
+/** A text's name inside a sentence: only COLREGS is a name. */
+function domainNoun(key: DomainKey): string {
+  return key === "colregs_constants" ? DOMAIN_LABELS[key] : DOMAIN_LABELS[key].toLowerCase();
+}
+
 /** Pick one of the control node's presets (the usual way to change a text) and, behind one toggle, load a file from the computer or export. */
 function DomainFileTools({ domainKey, text, presets, onTextChange, onLoadFile, onExport }: DomainFileToolsProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -35,6 +40,7 @@ function DomainFileTools({ domainKey, text, presets, onTextChange, onLoadFile, o
     <div className="domain-file-tools">
       <select
         aria-label={`Load a preset of the ${DOMAIN_LABELS[domainKey]}`}
+        title={`Replaces the ${domainNoun(domainKey)} with one of the control node's presets. It shows the preset the text equals, or that the text was edited.`}
         value={match?.name ?? ""}
         disabled={presets === null || presets.length === 0}
         onChange={(event) => {

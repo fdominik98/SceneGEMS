@@ -136,7 +136,7 @@ def test_the_stack_options_are_the_ones_the_campaign_config_accepts(stacks):
         assert option["available"] is True and option["reasons"] == []
         assert option["repeatability_tier"] == "exact"
         assert option["supports_early_stop"] is True
-        assert {parameter["key"] for parameter in option["parameters"]} == {"dt", "steps"} <= set(KinematicStackConfig.model_fields)
+        assert {parameter["key"] for parameter in option["parameters"]} == {"dt"} <= set(KinematicStackConfig.model_fields)
         assert option["environment"] == {"wind": "unsupported", "waves": "unsupported", "interactive_only": False}
 
 
@@ -158,9 +158,9 @@ def test_the_ardupilot_stacks_are_offered_with_the_parameters_of_the_config_mode
         assert option["vessels"] == {"own_ship": own_ship, "target_ship": replay}
         assert [group["key"] for group in option["groups"]] == OWN_SHIP_GROUPS[mode] + ["geofence"]
         parameters = by_id(option["parameters"], "key")
-        assert set(parameters) == {"speedup", "dt", "steps"} <= set(ArdupilotStackConfig.model_fields)
+        assert set(parameters) == {"speedup", "dt"} <= set(ArdupilotStackConfig.model_fields)
         assert parameters["speedup"]["default"] == ArdupilotStackConfig.model_fields["speedup"].default == 1 and parameters["speedup"]["minimum"] == 1
-        assert parameters["dt"]["default"] is None and parameters["steps"]["type"] == "integer"
+        assert parameters["dt"]["default"] is None and "last scene" in parameters["dt"]["description"]
         group = option["groups"][-1]
         assert group["key"] == "geofence" and group["optional"] is True and "workbench" in group["derived_when_absent"]
         fields = by_id(group["parameters"], "key")
@@ -181,7 +181,7 @@ def test_the_custom_controller_is_offered_with_wind_and_waves(stacks, mode):
     assert option["vessels"] == {"own_ship": {**replay, "asv_system": mode.value}, "target_ship": replay}
     assert option["environment"] == {"wind": "supported", "waves": "supported", "interactive_only": False}
     parameters = by_id(option["parameters"], "key")
-    assert set(parameters) == {"dt", "steps"}
+    assert set(parameters) == {"dt"}
     groups = [group["key"] for group in option["groups"]]
     assert groups == OWN_SHIP_GROUPS[mode]
     assert set(CustomStackConfig.model_fields) == {"simulation_layer", "control_layer", "mode", "usv_navigation", "moos_ivp", *parameters}

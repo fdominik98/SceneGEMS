@@ -79,7 +79,8 @@ describe("the wizard's pages follow the chosen steps", () => {
     await user.click(screen.getByRole("radio", { name: /Trajectory generation\s*Plans the trajectories/ }));
     await user.click(screen.getByRole("radio", { name: /Trajectory generation\s*Produces trajectories/ }));
     await user.click(screen.getByRole("button", { name: "Next: Input" }));
-    expect(screen.getByRole("heading", { name: "From Campaign History" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Choose from Campaign History..." })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Chosen input (0 items)" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Next: Domain" }));
     await user.click(screen.getByRole("button", { name: "Next: Trajectory generation" }));
     expect(screen.getByRole("heading", { name: "Trajectory generation", level: 3 })).toBeVisible();
@@ -93,7 +94,7 @@ describe("the wizard's pages follow the chosen steps", () => {
     const guide = screen.getByRole("region", { name: "What is left to do" });
     expect(within(guide).getByRole("status")).toHaveTextContent("2 things left to do before the campaign can be created. Every other page has defaults that work.");
     const items = within(guide).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual(["StepsGive the campaign a name.", "InputChoose FECs or a folder pattern, or add a functional scenario file."]);
+    expect(items.map((item) => item.textContent)).toEqual(["StepsGive the campaign a name.", "InputChoose FECs or a folder pattern, or add a functional scenario."]);
     // The page shown is marked; an item of a page not opened yet is listed all the same
     expect(within(guide).getByRole("button", { name: "Steps" })).toHaveAttribute("aria-current", "step");
     await user.click(within(guide).getByRole("button", { name: "Input" }));

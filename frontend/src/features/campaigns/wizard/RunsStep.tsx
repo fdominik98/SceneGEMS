@@ -3,6 +3,7 @@ import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import type { CatalogStack, CatalogStacks } from "../../../domain/cluster/campaignApi";
 import { findStack, supportsEnvironment } from "./configBuilder";
 import { Field, FieldIssues, NumberField, ParameterInput } from "./fields";
+import { sentence } from "./fieldTips";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { StackPicker } from "./StackPicker";
 import type { CatalogState, StepProps } from "./stepTypes";
@@ -105,10 +106,10 @@ function RunCard({
         )}
       </header>
       <div className="wiz-row">
-        <Field label="Name" htmlFor={`run-name-${run.id}`} hint="Labels the run in the results. Optional." issues={byField.get("name")}>
+        <Field label="Name" htmlFor={`run-name-${run.id}`} hint="Labels the run in the results. Optional." tip="The run's label in Campaign History and Results, to tell the runs of a campaign apart. Empty: the run is called by its number." issues={byField.get("name")}>
           <input id={`run-name-${run.id}`} type="text" value={run.name} onChange={(event) => onChange((item) => void (item.name = event.target.value))} />
         </Field>
-        <Field label="Stack" htmlFor={`run-stack-${run.id}`} hint={stack ? <>{stack.description} Repeatability: {stack.repeatability_tier ?? "unknown"}.</> : "Browse the stacks the control node offers, by layer, software and what they support."} issues={byField.get("stack")}>
+        <Field label="Stack" htmlFor={`run-stack-${run.id}`} tip={`What simulates the vessels: the simulation layer, the control layer and the ASV system of the own ship.${stack ? ` ${sentence(stack.description)}` : " Browse the stacks to compare them."}`} hint={stack ? <>{stack.description} Repeatability: {stack.repeatability_tier ?? "unknown"}.</> : "Browse the stacks the control node offers, by layer, software and what they support."} issues={byField.get("stack")}>
           <StackPicker
             id={`run-stack-${run.id}`}
             stacks={stacks}
@@ -129,7 +130,7 @@ function RunCard({
         </Field>
       </div>
       <div className="wiz-row">
-        <Field label="Monitor" htmlFor={`run-monitor-${run.id}`} hint={monitor?.description} issues={byField.get("monitor")}>
+        <Field label="Monitor" htmlFor={`run-monitor-${run.id}`} hint={monitor?.description} tip={`The COLREGS monitor that judges each simulated run.${monitor?.description ? ` ${sentence(monitor.description)}` : ""}`} issues={byField.get("monitor")}>
           <select
             id={`run-monitor-${run.id}`}
             value={run.monitor}
@@ -153,6 +154,7 @@ function RunCard({
           label="Early stop"
           htmlFor={`run-early-${run.id}`}
           hint={!stack?.supports_early_stop && stack ? "This stack runs to the end: a run on it does not stop early." : monitor?.supports_early_stop ? "Stop the run once every rule is decided." : "Needs the live monitor."}
+          tip="Ends a run as soon as the live monitor has decided every rule, which saves simulation time. Only the live monitor on a stack that supports it can stop a run early."
           issues={byField.get("early_stop")}
         >
           <label className="wiz-check">
@@ -168,10 +170,10 @@ function RunCard({
         </Field>
       </div>
       <div className="wiz-row">
-        <Field label="Seed" htmlFor={`run-seed-${run.id}`} hint="One seed for this run in every case. Leave it empty and the run takes the case seed, like the other steps." issues={byField.get("seed")}>
+        <Field label="Seed" htmlFor={`run-seed-${run.id}`} hint="One seed for this run in every case. Leave it empty and the run takes the case seed, like the other steps." tip="One seed for this run in every case, so every case is simulated with the same randomness. Empty: the run takes the case seed (the base seed plus the case number), like the other steps." issues={byField.get("seed")}>
           <NumberField id={`run-seed-${run.id}`} integer min={0} max={seedParameter?.maximum ?? undefined} placeholder="the case seed" value={run.seed} invalid={byField.has("seed")} onChange={(value) => onChange((item) => void (item.seed = value))} />
         </Field>
-        <Field label="Repeats" htmlFor={`run-repeats-${run.id}`} hint={repeatsParameter?.description} issues={byField.get("repeats")}>
+        <Field label="Repeats" htmlFor={`run-repeats-${run.id}`} hint={repeatsParameter?.description} tip="How many times the run is simulated with the same seed in every case. More than one measures how repeatable a bounded stack is (its calibration); each repeat is a run of its own in the results." issues={byField.get("repeats")}>
           <NumberField id={`run-repeats-${run.id}`} integer min={1} value={run.repeats} invalid={byField.has("repeats")} onChange={(value) => onChange((item) => void (item.repeats = value))} />
         </Field>
       </div>
@@ -207,7 +209,7 @@ function RunCard({
             headingLevel={5}
           >
             {group.optional && (
-              <label className="wiz-check">
+              <label className="wiz-check" title={`Set these values for every case of the run. ${group.derived_when_absent ?? "Unticked, the group is left out of the config."}`}>
                 <input
                   type="checkbox"
                   checked={set}
@@ -260,7 +262,7 @@ function RunCard({
         >
           {support.wind && (
             <ParameterInput
-              parameter={{ key: "environment.wind_vector", type: "number_triple", default: null, required: false, description: "Wind [east, north, up].", unit: "m/s" }}
+              parameter={{ key: "environment.wind_vector", type: "number_triple", default: null, required: false, description: "the wind the simulation applies, [east, north, up]; all zero is calm", unit: "m/s" }}
               value={run.windVector ?? undefined}
               issues={byField.get("environment.wind_vector")}
               onChange={(value) => onChange((item) => void (item.windVector = Array.isArray(value) ? (value as number[]) : null))}
@@ -280,24 +282,30 @@ function RunCard({
   );
 }
 
+const WAVE_TIPS: Record<"amplitude" | "period" | "steepness", string> = {
+  amplitude: "Half the height from a trough to a crest, in meters.",
+  period: "Seconds between two crests passing a point. The Gazebo wave field takes the wavelength from it.",
+  steepness: "How sharp the crests are; 0 gives smooth sine waves. The Gazebo wave field draws regular sine waves and does not use it.",
+};
+
 function WavesInput({ waves, onChange, issues }: { waves: Record<string, unknown> | null; onChange: (waves: Record<string, unknown> | null) => void; issues: readonly Reason[] }) {
   const set = waves !== null;
   const number = (key: string) => (typeof waves?.[key] === "number" ? (waves[key] as number) : null);
   const direction = Array.isArray(waves?.direction) ? (waves.direction as number[]) : [];
   return (
     <div className="wiz-waves">
-      <label className="wiz-check">
+      <label className="wiz-check" title="Regular waves on the water of the run. Unticked, the water is calm.">
         <input type="checkbox" checked={set} onChange={(event) => onChange(event.target.checked ? {} : null)} />
         Set waves
       </label>
       {set && (
         <div className="wiz-row">
           {(["amplitude", "period", "steepness"] as const).map((key) => (
-            <Field key={key} label={key} issues={issues.filter((reason) => reason.field?.endsWith(`.${key}`))}>
+            <Field key={key} label={key} tip={WAVE_TIPS[key]} issues={issues.filter((reason) => reason.field?.endsWith(`.${key}`))}>
               <NumberField value={number(key)} min={0} ariaLabel={key} onChange={(value) => onChange({ ...waves, [key]: value ?? undefined })} />
             </Field>
           ))}
-          <Field label="direction" hint="Propagation vector [east, north]; its length is the wave speed." issues={issues.filter((reason) => reason.field?.endsWith(".direction"))}>
+          <Field label="direction" hint="Propagation vector [east, north]; its length is the wave speed." tip="The way the waves travel, [east, north]; the vector's length is the wave speed in m/s. All zero means no waves." issues={issues.filter((reason) => reason.field?.endsWith(".direction"))}>
             <span className="wiz-tuple">
               {["east", "north"].map((axis, at) => (
                 <span key={axis} className="wiz-tuple-part">

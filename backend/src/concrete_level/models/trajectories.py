@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Type
 
@@ -9,6 +10,9 @@ from concrete_level.models.concrete_scene import ConcreteScene
 from utils.math_utils import find_center_and_radius
 from utils.safety_domains import CircularSafetyDomain, SafetyDomain
 from utils.serializable import Serializable
+
+# A timespan that is a whole number of steps but not exactly so in floating point (2175 / 0.1) is still that many steps
+STEP_COUNT_TOLERANCE = 1.0e-9
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,17 @@ class Trajectories(Serializable):
     @property
     def timespan(self) -> int:
         return (len(self) - 1) * self.time_step
+
+    def steps_to_last_scene(self, dt: float) -> int:
+        """How many steps of dt a run takes to reach the last scene: the first step at or past the timespan.
+
+        A run simulates to the last scene of its trajectories. Rounding timespan / dt to the nearest
+        step stopped up to half a step short of it when dt does not divide the timespan: a 2175 s
+        trajectory at a 6 s step ended at 2172 s. A replayed vessel holds its last scene past the end.
+        """
+        if not dt > 0:
+            raise ValueError(f"dt must be positive, got {dt}")
+        return max(int(math.ceil(self.timespan / dt - STEP_COUNT_TOLERANCE)), 0)
 
     @property
     def initial_scene(self) -> ConcreteScene:

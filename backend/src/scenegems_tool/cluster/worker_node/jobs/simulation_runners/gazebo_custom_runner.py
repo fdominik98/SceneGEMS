@@ -76,7 +76,6 @@ class GazeboCustomSimulationPayload(ProtocolModel):
     environment: EnvironmentPayload = Field(default_factory=EnvironmentPayload)  # wind and waves of the world and of the hull dynamics
     geofence: Optional[GeofencePayload] = None  # places the world on the map; the worker node's reference geofence when None
     dt: Optional[float] = Field(default=None, gt=0.0)  # the trajectories' time step when None; whole control steps of 0.1 s
-    steps: Optional[int] = Field(default=None, ge=1)  # the trajectories' timespan when None
     seed: int = 0  # run seed (EnvironmentConfig.seed)
     monitor: SimulationMonitor = SimulationMonitor.NONE
     colregs_constraints_content: Optional[str] = None  # live only: COLREGS constants YAML; the general maritime defaults when None
@@ -160,7 +159,7 @@ def execute(
     trajectories, instance = _instance(payload)
     dt = float(trajectories.time_step) if payload.dt is None else payload.dt
     parameters = own_ship_parameters(payload, trajectories, dt)
-    steps = payload.steps if payload.steps is not None else int(round(trajectories.timespan / dt))
+    steps = trajectories.steps_to_last_scene(dt)
     monitor = LiveMonitor(trajectories.initial_scene.actors, int(dt), payload.colregs_constraints_content, early_stop=False, job=job) if payload.monitor == SimulationMonitor.LIVE else None
     observer = observation.observer(frame_builder(job.job_id, trajectories, dt, monitor, state_of=plain_state), dt, last_index=steps) if observation is not None else None
     on_step = step_observer(trajectories, monitor, observer, state_of=plain_state)
@@ -170,7 +169,7 @@ def execute(
         instance,
         host=GAZEBO_SERVICE,
         dt=payload.dt,
-        steps=payload.steps,
+        steps=steps,
         usv_navigation_parameters=parameters.get(AsvSystemId.USV_NAVIGATION),
         moos_ivp_parameters=parameters.get(AsvSystemId.MOOS_IVP),
         on_step=on_step,

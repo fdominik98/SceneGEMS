@@ -12,7 +12,7 @@ from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.relation import Relation
 from concrete_level.trajectory_generation.maneuvering_domain import CorridorShape, ManeuveringDomain
 from concrete_level.trajectory_generation.scene_builder import SceneBuilder
-from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode, WindowRepairSpec, kinematic_heading_change_interval
+from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode, WindowRepairSpec, kinematic_heading_change_interval, record_turn_signs
 from utils.colregs_approximations import COLREGSConstraints
 from utils.global_constants import EPSILON
 from utils.math_utils import calculate_heading, heading_diff, rotate_heading
@@ -26,6 +26,10 @@ PHASE_ORDER = (PHASE_OUTBOUND, PHASE_PARALLEL, PHASE_INBOUND, PHASE_AFTER)
 PHASE_PAD_STEPS = 1
 SEED_SETTLE_STEPS = 3
 MAX_WINDOW_STEPS = 8
+# A seed whose give-way ships are not all back on their tracks after this many times the time each
+# needs to go round its corridor at its own speed cannot get back (a ship held on its course, one
+# that stands still): it ends there. A net for those seeds, not a length the planner aims for.
+SEED_RETURN_TIME_FACTOR = 3.0
 
 CorridorShapes = Dict[ConcreteActor, CorridorShape]
 # The shapes a give-way ship's corridor may take: every outbound angle with every width
@@ -62,6 +66,25 @@ class LatchedGiveWayStore:
         if self._cached_domains is None:
             self._cached_domains = self._compute_domains()
         return self._cached_domains
+
+    def return_deadline(self) -> float:
+        """The time by which every give-way ship with a corridor should be back on its original track.
+
+        Per ship, SEED_RETURN_TIME_FACTOR times the time it needs at its own speed to go round its
+        corridor (out to the outer offset, along it to D, and back), counted from the encounter the
+        corridor starts at, which is also where the corridor's along axis starts. The latest of
+        them. A ship that stands still gets no time: it cannot go round anything.
+        """
+        deadline = 0.0
+        for actor, domain in self.domains().items():
+            first = min(self._contexts[actor].values(), key=lambda context: context.start_timestamp)
+            speed = first.start_scene[actor].speed
+            if speed <= EPSILON:
+                deadline = max(deadline, float(first.start_timestamp))
+                continue
+            path = max(domain.along_d, domain.along_c, 0.0) + 2.0 * abs(domain.outer_across)
+            deadline = max(deadline, first.start_timestamp + SEED_RETURN_TIME_FACTOR * path / speed)
+        return deadline
 
     def _compute_domains(self) -> Dict[ConcreteActor, ManeuveringDomain]:
         domains: Dict[ConcreteActor, ManeuveringDomain] = {}
@@ -175,6 +198,9 @@ def build_seed_nodes(
 ) -> List[SceneNode]:
     """The seed: every give-way ship follows its corridor, shaped by ``shapes`` where given.
 
+    It ends once every give-way ship is back on its original track, or at ``horizon`` when no
+    ship has had to give way by then (``seed_goes_on``).
+
     With ``stop_at_first_failure`` the seed ends at the first node the monitor fails, which
     is all the corridor search needs to know of a shape it is trying.
     """
@@ -184,7 +210,7 @@ def build_seed_nodes(
     nodes = [root]
     latched = LatchedGiveWayStore(shapes)
     current = root
-    while current.monitored_scene_with_results.timestamp < horizon:
+    while seed_goes_on(nodes, latched, horizon):
         if should_stop is not None and should_stop():
             break
         current = _append_seed_step(nodes, current, monitor, original_headings, time_step, latched)
@@ -192,9 +218,25 @@ def build_seed_nodes(
             on_progress(nodes)
         if stop_at_first_failure and current.monitor_result_map_set.is_failed():
             break
-        if seed_maneuver_finished(nodes, latched):
-            break
     return nodes
+
+
+def seed_goes_on(nodes: Sequence[SceneNode], latched: LatchedGiveWayStore, horizon: float) -> bool:
+    """Whether the seed takes another step.
+
+    Once a ship has had to give way, the seed goes on until every give-way ship is back on its
+    original track (``seed_maneuver_finished``), however long that takes: a slow overtaking runs
+    for hours before the overtaking ship is past and back, and a plan cut at a fixed time leaves
+    the manoeuvre unfinished. Only a seed that cannot get back ends early, at the latched ships'
+    ``return_deadline``. ``horizon`` bounds a seed in which no ship has had to give way yet, since
+    nothing else would end it.
+    """
+    timestamp = nodes[-1].monitored_scene_with_results.timestamp
+    if not latched.domains():
+        return timestamp < horizon
+    if seed_maneuver_finished(nodes, latched):
+        return False
+    return timestamp < latched.return_deadline()
 
 
 def corridor_shape_ladder(readily_apparent_angle: float) -> List[CorridorShape]:
@@ -283,6 +325,47 @@ def _reshapable_actors(nodes: Sequence[SceneNode], failure: int, shapes: Corrido
     return sorted(named or corridors, key=lambda actor: actor.id)
 
 
+class RepairHold:
+    """Vessels that keep the heading a repaired stretch left them on, and the pairs of the failure it repaired.
+
+    A repaired stretch that does not rejoin the seed ends with its vessels turned out. Following the
+    corridor from there turned them straight back at full rate: a hook, a Rule 8(b) failure (course held
+    after the manoeuvre) and the next repair, which turned them out again. Held, they come back once,
+    after the manoeuvre has done its work. They are let go for good once every pair has passed each
+    other (the monitor's ``actors_passed_each_other``; a pair it does not track does not keep them) and
+    HEADING_PERSISTENCE_TIME has passed since the hold began.
+    """
+
+    def __init__(self, vessels: Set[ConcreteActor], pairs: Sequence[Relation]) -> None:
+        self.vessels: Set[ConcreteActor] = set(vessels)
+        self.pairs: List[Relation] = list(pairs)
+        self.since: Optional[float] = None
+
+    def held(self, monitored: MonitoredSceneWithResults, colregs_constants: COLREGSConstraints) -> Set[ConcreteActor]:
+        """The vessels held at this scene; none once they have been let go."""
+        if not self.vessels:
+            return set()
+        timestamp = float(monitored.timestamp)
+        if self.since is None:
+            self.since = timestamp
+        if timestamp - self.since >= colregs_constants.HEADING_PERSISTENCE_TIME and self._pairs_passed(monitored):
+            self.vessels = set()
+            return set()
+        return set(self.vessels)
+
+    def _pairs_passed(self, monitored: MonitoredSceneWithResults) -> bool:
+        states = monitored.colregs_state_set
+        for relation in self.pairs:
+            if relation in states and not states[relation].actors_passed_each_other:
+                return False
+        return True
+
+
+def failed_pairs(node: SceneNode) -> List[Relation]:
+    """The pairs of vessels with a failed encounter rule at this node (rules kept per vessel left out)."""
+    return [relation for relation, rules in node.monitor_result_map_set.get_failed_rules().items() if rules and relation.actor1 != relation.actor2]
+
+
 def extend_seed_nodes(
     nodes: List[SceneNode],
     monitor: COLREGSMonitor,
@@ -291,17 +374,17 @@ def extend_seed_nodes(
     horizon: float,
     should_stop: Optional[Callable[[], bool]] = None,
     shapes: Optional[CorridorShapes] = None,
+    hold: Optional[RepairHold] = None,
 ) -> List[SceneNode]:
+    """The seed on from the last of ``nodes``, the vessels of ``hold`` on their heading until it lets them go."""
     latched = LatchedGiveWayStore(shapes)
     for node in nodes:
         latched.update(node.monitored_scene_with_results)
     current = nodes[-1]
-    while current.monitored_scene_with_results.timestamp < horizon:
+    while seed_goes_on(nodes, latched, horizon):
         if should_stop is not None and should_stop():
             break
-        current = _append_seed_step(nodes, current, monitor, original_headings, time_step, latched)
-        if seed_maneuver_finished(nodes, latched):
-            break
+        current = _append_seed_step(nodes, current, monitor, original_headings, time_step, latched, hold)
     return nodes
 
 
@@ -312,14 +395,18 @@ def _append_seed_step(
     original_headings: Dict[ConcreteActor, float],
     time_step: int,
     latched: LatchedGiveWayStore,
+    hold: Optional[RepairHold] = None,
 ) -> SceneNode:
     latched.update(current.monitored_scene_with_results)
     held = stand_on_bound_actors(current.monitored_scene_with_results, monitor.colregs_constants)
+    if hold is not None:
+        held |= hold.held(current.monitored_scene_with_results, monitor.colregs_constants)
     next_scene, changes = follow_step(current.scene, latched.domains(), original_headings, time_step, monitor.colregs_constants, held)
     monitored = monitor.step(current.monitored_scene_with_results, next_scene, time_step)
     node = SceneNode(monitored_scene_with_results=monitored)
     node.heading_steps = changes
     node.inherit_running_extremes(current)
+    record_turn_signs(node, current, time_step, monitor.colregs_constants)
     nodes.append(node)
     return node
 
@@ -351,14 +438,19 @@ def first_failure_index(nodes: Sequence[SceneNode]) -> Optional[int]:
     return None
 
 
-def failure_give_way_actors(node: SceneNode) -> Set[ConcreteActor]:
-    """The vessels a repair of this failed node may steer.
+def failure_give_way_actors(nodes: Sequence[SceneNode], failure_index: int) -> Set[ConcreteActor]:
+    """The vessels a repair of the failed node ``nodes[failure_index]`` may steer.
 
     A rule kept per vessel (keyed by the vessel with itself, such as Rule 17) was broken by
     that vessel, so it is the one to steer: it has no situation context of its own, and
     falling back to the live give-way vessels freed nobody once the encounter was over.
-    A rule of an encounter frees the give-way vessels of that encounter.
+    A rule of an encounter frees the give-way vessels of that encounter, as they were in the
+    last scene up to the failure in which the pair was in a COLREGS situation. Rule 8(d) is
+    checked until the vessels are past and clear, after their encounter has reverted to OTHER:
+    freeing the live give-way vessels then freed the own ship, which gave way to another
+    vessel, and never the overtaking ship that owed the room, so no repair could pass it.
     """
+    node = nodes[failure_index]
     free: Set[ConcreteActor] = set()
     for relation, rules in node.monitor_result_map_set.get_failed_rules().items():
         if not rules:
@@ -366,15 +458,20 @@ def failure_give_way_actors(node: SceneNode) -> Set[ConcreteActor]:
         if relation.actor1 == relation.actor2:
             free.add(relation.actor1)
             continue
-        context = node.monitored_scene_with_results.situation_context_set.get(relation)
-        if context is None:
-            continue
-        for actor in context.actors:
-            if context.is_give_way_actor(actor):
-                free.add(actor)
+        free.update(_encounter_give_way_actors(nodes, failure_index, relation))
     if free:
         return free
     return _all_give_way_actors(node)
+
+
+def _encounter_give_way_actors(nodes: Sequence[SceneNode], failure_index: int, relation: Relation) -> Set[ConcreteActor]:
+    """The give-way vessels of ``relation`` in the last node up to ``failure_index`` where the pair was in a COLREGS situation."""
+    for node in reversed(nodes[: failure_index + 1]):
+        context = node.monitored_scene_with_results.situation_context_set.get(relation)
+        if context is None or context.situation_type is COLREGSType.OTHER:
+            continue
+        return {actor for actor in context.actors if context.is_give_way_actor(actor)}
+    return set()
 
 
 def _all_give_way_actors(node: SceneNode) -> Set[ConcreteActor]:
@@ -397,7 +494,7 @@ def repair_window(
 ) -> Optional[WindowRepairSpec]:
     if failure_index <= 0 or failure_index >= len(nodes):
         return None
-    free_actors = failure_give_way_actors(nodes[failure_index])
+    free_actors = failure_give_way_actors(nodes, failure_index)
     if not free_actors:
         return None
     start, end = _repair_span(nodes, failure_index, free_actors, extra_phase, shapes)
@@ -485,6 +582,7 @@ def clone_as_root(node: SceneNode) -> SceneNode:
     clone.path_cost = 0.0
     clone.goal_distances = dict(node.goal_distances)
     clone.encountered = set(node.encountered)
+    clone.turn_signs = dict(node.turn_signs)
     clone.window_depth = 0
     return clone
 
@@ -498,13 +596,21 @@ def detach_node(node: SceneNode) -> SceneNode:
 
 
 def window_rejoins(node: SceneNode, spec: WindowRepairSpec, time_step: int) -> bool:
+    """Whether the window path that ends in ``node`` is back on the seed.
+
+    Every free vessel has to be within its tolerance of the seed's track around the window's
+    end (``WindowRepairSpec.track_miss`` and ``tolerance``), heading within one maximum turn
+    of the seed there. It may lag behind the seed's point at the window's last step: it keeps
+    its speed, so any detour leaves it behind, and the seed after the window is built again
+    from where the path ends. Asking for that point at the same time, within a meter, was met
+    by no window search.
+    """
     if node.window_depth < spec.length:
         return False
     for actor in spec.free_actors:
-        actual = node.scene[actor]
-        target = spec.rejoin_scene[actor]
-        if float(np.linalg.norm(actual.p - target.p)) > spec.rejoin_tolerance:
+        miss, heading_error = spec.track_miss(actor, node.scene[actor])
+        if miss > spec.tolerance(actor, time_step):
             return False
-        if abs(heading_diff(target.heading, actual.heading)) > actor.get_max_heading_step(time_step) + EPSILON:
+        if heading_error > actor.get_max_heading_step(time_step) + EPSILON:
             return False
     return True

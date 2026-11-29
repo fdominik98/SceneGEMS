@@ -25,7 +25,7 @@ ON_GAZEBO = ("asv_system/replay", "control_layer/ardupilot", "simulation_layer/g
 JUDGED = ("monitoring",)
 KINEMATIC = {"monitor": "post_hoc"}
 SITL = {"stack": {"simulation_layer": "ardupilot_sim"}, "monitor": "post_hoc"}
-GAZEBO = {"stack": {"simulation_layer": "gazebo", "speedup": 4, "dt": 2, "steps": 20, "geofence": {"latitude": 58.5, "longitude": 15.5, "radius_meters": 40}}, "monitor": "live", "seed": 77}
+GAZEBO = {"stack": {"simulation_layer": "gazebo", "speedup": 4, "dt": 2, "geofence": {"latitude": 58.5, "longitude": 15.5, "radius_meters": 40}}, "monitor": "live", "seed": 77}
 TRAJECTORY_RESULT = {"valid": True, "complete": True, "trajectory_data": {"trajectories": trajectories_data()}}
 
 
@@ -101,7 +101,7 @@ def test_a_sitl_run_gets_the_trajectories_the_geofence_and_the_observed_run_back
 def test_a_gazebo_run_with_the_live_monitor_carries_its_settings():
     builder = _builder(GAZEBO)
     payload = builder.simulation(5, 0, TRAJECTORY_RESULT)
-    assert (payload["simulation_layer"], payload["speedup"], payload["dt"], payload["steps"], payload["seed"]) == ("gazebo", 4, 2.0, 20, 77)
+    assert (payload["simulation_layer"], payload["speedup"], payload["dt"], payload["seed"]) == ("gazebo", 4, 2.0, 77) and "steps" not in payload
     assert payload["geofence"] == {"latitude": 58.5, "longitude": 15.5, "radius_meters": 40.0}
     assert payload["monitor"] == "live" and payload["colregs_constraints_content"] == builder.config.domain.colregs_constants
     assert "early_stop" not in payload and payload["include_trajectories"] is True
@@ -156,7 +156,7 @@ def test_the_post_hoc_monitor_and_the_calibration_take_the_observed_trajectories
 
 @pytest.mark.parametrize("layer, components", [("ardupilot_sim", ON_SITL), ("gazebo", ON_GAZEBO)])
 def test_the_payload_model_accepts_what_the_builder_sends_with_every_option(layer, components):
-    run = {"stack": {"simulation_layer": layer, "speedup": 2, "dt": 1, "steps": 5}, "monitor": "live"}
+    run = {"stack": {"simulation_layer": layer, "speedup": 2, "dt": 1}, "monitor": "live"}
     assert validate_payload(SIMULATION, _builder(run).simulation(1, 0, TRAJECTORY_RESULT)) == components + JUDGED
 
 
@@ -173,7 +173,7 @@ def test_an_ardupilot_payload_needs_its_layer_and_the_kinematic_runner_refuses_i
 USV_NAVIGATION = {"goal": [3000.0, 0.0], "speed": 8.0, "safety_radius": 120.0, "control_horizon": 60.0}
 SITL_USV_NAVIGATION = {"stack": {"simulation_layer": "ardupilot_sim", "mode": "usv_navigation", "usv_navigation": USV_NAVIGATION}, "monitor": "live"}
 CUSTOM = {"stack": {"simulation_layer": "gazebo", "control_layer": "custom"}, "environment": {"wind_vector": [0.0, 3.0, 0.0]}, "monitor": "post_hoc"}
-CUSTOM_USV_NAVIGATION = {"stack": {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "usv_navigation", "dt": 2, "steps": 20}, "monitor": "live", "seed": 9}
+CUSTOM_USV_NAVIGATION = {"stack": {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "usv_navigation", "dt": 2}, "monitor": "live", "seed": 9}
 ON_CUSTOM = ("asv_system/replay", "control_layer/custom", "simulation_layer/gazebo")
 
 
@@ -212,5 +212,5 @@ def test_a_custom_run_carries_its_environment_and_no_ardupilot_fields():
 
 def test_a_custom_usv_navigation_run_with_the_live_monitor_carries_its_settings():
     payload = _builder(CUSTOM_USV_NAVIGATION).simulation(5, 0, TRAJECTORY_RESULT)
-    assert (payload["mode"], payload["dt"], payload["steps"], payload["seed"], payload["monitor"]) == ("usv_navigation", 2.0, 20, 9, "live")
+    assert (payload["mode"], payload["dt"], payload["seed"], payload["monitor"]) == ("usv_navigation", 2.0, 9, "live") and "steps" not in payload
     assert payload["colregs_constraints_content"]

@@ -1549,3 +1549,64 @@ button.wiz-catalog-item:disabled {
   height: 420px;
   min-width: 0;
 }
+
+/* The close button ends the dialog's header, with or without a search box before it. */
+.wiz-catalog-head > .icon-btn:last-child {
+  margin-left: auto;
+}
+
+/* The input selector for outputs of Campaign History: a narrower dialog that grows with its content. */
+.wiz-catalog--picker {
+  width: min(980px, 100%);
+  height: auto;
+  max-height: min(820px, 100%);
+}
+
+.wiz-picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow: auto;
+}
+
+.wiz-picker-body .meta {
+  margin: 0;
+}
+
+.wiz-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border);
+}
+
+.wiz-history-scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+
+/* An entry that ran the step but has no output of it yet. */
+.wiz-history-row--empty td {
+  color: var(--text-muted);
+}
+
+/* Where the input comes from: the buttons side by side, each with its own notes under it. */
+.wiz-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3) var(--space-4);
+}
+
+.wiz-chosen-table td .wiz-number input {
+  width: 7ch;
+}
+
+.wiz-chosen-table td .wiz-budget-row {
+  flex-wrap: nowrap;
+}

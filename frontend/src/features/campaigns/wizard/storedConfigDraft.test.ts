@@ -100,7 +100,7 @@ describe("draftFromStoredConfig", () => {
     expect(runsWithoutStack(draft)).toBe(0);
   });
 
-  it("keeps the stack parameters, groups, wind and stop conditions that were set", () => {
+  it("keeps the stack parameters, groups, wind and stop conditions that were set, without the retired run length", () => {
     const run = storedRun(
       "sitl",
       { simulation_layer: "ardupilot_sim", mode: "replay", speedup: 10, dt: null, steps: 30, geofence: { latitude: 58.0, longitude: 16.6, radius_meters: 20.0 } },
@@ -112,10 +112,12 @@ describe("draftFromStoredConfig", () => {
       stackId: "ardupilot_sim.replay",
       seed: 7,
       repeats: 3,
-      stackParameters: { speedup: 10, steps: 30 },
+      stackParameters: { speedup: 10 },
       groups: { geofence: { latitude: 58.0, longitude: 16.6, radius_meters: 20.0 } },
       windVector: [0, 3, 0],
     });
+    // A run simulates to the last scene of its trajectories: the stack has no steps parameter any more.
+    expect(draft.runs[0].stackParameters).toEqual({ speedup: 10 });
     expect(draft.policy).toMatchObject({ retention: "failures", maxCases: 10, maxFailedVerdicts: null });
   });
 

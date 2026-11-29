@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeStages, firstStep, inputKindOf, itemKindsFor, lastStep, normalizeSteps, sourceStepsFor, stepRange, uploadKindFor, visibleWizardSteps } from "./stepPlan";
+import { activeStages, firstStep, historyKindsFor, historyNounFor, inputKindOf, itemKindsFor, lastStep, normalizeSteps, sourceStepsFor, stepRange, uploadKindFor, visibleWizardSteps } from "./stepPlan";
 
 describe("stepRange and normalizeSteps", () => {
   it("takes the steps from the first to the last, in chain order", () => {
@@ -45,7 +45,13 @@ describe("input of the first step", () => {
     expect(itemKindsFor(["scene_generation"])).toEqual([]);
     expect(sourceStepsFor(["trajectory_generation"])).toEqual(["scene_generation"]);
     expect(sourceStepsFor(["simulation"])).toEqual(["trajectory_generation", "simulation"]);
-    expect(sourceStepsFor(["scene_generation"])).toEqual([]);
+    // Scene generation takes the FECs a design space exploration found, as functional scenarios
+    expect(sourceStepsFor(["scene_generation"])).toEqual(["design_space_exploration"]);
+    expect(historyKindsFor(["scene_generation"])).toEqual(["functional_scenario"]);
+    expect(historyKindsFor(["simulation"])).toEqual(["trajectory_data", "trajectories"]);
+    expect(sourceStepsFor(["design_space_exploration", "scene_generation"])).toEqual([]);
+    expect(historyNounFor(["scene_generation"])).toEqual({ many: "FECs", one: "FEC" });
+    expect(historyNounFor(["trajectory_generation"])).toEqual({ many: "scenes", one: "scene" });
     expect(uploadKindFor(["trajectory_generation"])).toBe("scene");
     expect(uploadKindFor(["simulation"])).toBe("trajectories");
     expect(uploadKindFor(["scene_generation"])).toBeNull();

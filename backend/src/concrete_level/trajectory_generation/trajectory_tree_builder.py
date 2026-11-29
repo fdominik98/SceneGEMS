@@ -1,3 +1,4 @@
+import math
 import random
 import weakref
 from dataclasses import dataclass
@@ -49,6 +50,9 @@ class SceneNode:
         self.goal_distances: Dict[ConcreteActor, float] = {}
         # Actors that have been in a COLREGS situation anywhere on the path so far.
         self.encountered: Set[ConcreteActor] = set()
+        # Per actor, the direction of its last turn larger than the undetectable band on the path
+        # so far: 1 to port, -1 to starboard, missing before its first one (record_turn_signs).
+        self.turn_signs: Dict[ConcreteActor, int] = {}
         self._record_encounters()
 
     def _record_encounters(self) -> None:
@@ -115,14 +119,69 @@ class WindowRepairSpec:
         index = min(self.start + depth + 1, self.end)
         return self.seed_nodes[index].heading_steps.get(actor, 0.0)
 
+    def tolerance(self, actor: ConcreteActor, time_step: float) -> float:
+        """How close to the seed's track ``actor`` has to come to rejoin it.
+
+        The rejoin tolerance the planner is given, or REJOIN_STEP_FRACTION of the way the vessel
+        makes in one step when that is more. The heading changes the search samples put two
+        children of a node tens of meters apart after one step, so a fixed meter was met by
+        no window search and the rejoin cost, scaled by it, outweighed every other cost.
+        """
+        way = abs(self.rejoin_scene[actor].speed) * time_step
+        return max(self.rejoin_tolerance, REJOIN_STEP_FRACTION * way)
+
+    def track_miss(self, actor: ConcreteActor, state: ActorState) -> Tuple[float, float]:
+        """How far ``state`` is from the seed's track of ``actor`` around the window's end, and its heading error there.
+
+        The track runs from REJOIN_MAX_LAG_FRACTION of the window's steps before ``end`` (at least
+        one) to one step past it, so a vessel that a detour has left behind the seed's point at
+        ``end`` is measured against the stretch it is on. The heading error is against the
+        seed's heading on the closest segment.
+        """
+        lag = max(1, int(round(REJOIN_MAX_LAG_FRACTION * self.length)))
+        first = max(self.start, self.end - lag)
+        last = min(len(self.seed_nodes) - 1, self.end + 1)
+        if last <= first:
+            target = self.seed_nodes[last].scene[actor]
+            return distance(state.p, target.p), abs(heading_diff(target.heading, state.heading))
+        miss, heading = math.inf, state.heading
+        for index in range(first, last):
+            begin = self.seed_nodes[index].scene[actor]
+            end = self.seed_nodes[index + 1].scene[actor]
+            segment_miss = _distance_to_segment(state.p, begin.p, end.p)
+            if segment_miss < miss:
+                miss, heading = segment_miss, end.heading
+        return miss, abs(heading_diff(heading, state.heading))
+
+
+# A free vessel rejoins the seed within this fraction of the way it makes in one step, or within
+# the rejoin tolerance the planner is given when that is larger (WindowRepairSpec.tolerance).
+REJOIN_STEP_FRACTION: float = 0.25
+# How far behind the seed's point at the window's end a free vessel may rejoin the seed's track,
+# as a fraction of the window's steps (WindowRepairSpec.track_miss).
+REJOIN_MAX_LAG_FRACTION: float = 0.5
+
+
+def _distance_to_segment(point: np.ndarray, start: np.ndarray, end: np.ndarray) -> float:
+    span = end - start
+    length2 = float(np.dot(span, span))
+    if length2 <= EPSILON * EPSILON:
+        return distance(point, start)
+    t = min(1.0, max(0.0, float(np.dot(point - start, span)) / length2))
+    return distance(point, start + t * span)
+
 
 class TrajectoryObjective:
     SETTLE_STEPS: int = 3
     TRACK_TOLERANCE_FRACTION: float = 1.0
     LINE_MAGNET_WEIGHT: float = 6.0
     GOAL_WEIGHT: float = 1.0
+    # Cost of a heading change, per maximum turn of a step: a hold beats a wiggle of a few degrees.
+    TURN_WEIGHT: float = 1.0
+    # Added for a turn larger than the undetectable band that goes the other way from the last one.
+    REVERSAL_WEIGHT: float = 2.0
 
-    def __init__(self, actor: ConcreteActor, root: SceneNode, time_step: int, verbose: bool = False, goal_horizon: float = 0.0, corridor_shape: Optional[CorridorShape] = None):
+    def __init__(self, actor: ConcreteActor, root: SceneNode, time_step: int, verbose: bool = False, corridor_shape: Optional[CorridorShape] = None):
         self.actor = actor
         # The shape the seed chose for the corridor of this ship, so the costs pull onto the corridor the seed follows.
         self.corridor_shape = corridor_shape
@@ -132,7 +191,6 @@ class TrajectoryObjective:
         self.verbose = verbose
         self.forward = np.array([np.cos(self.start_state.heading), np.sin(self.start_state.heading)])
         self.across = np.array([-np.sin(self.start_state.heading), np.cos(self.start_state.heading)])
-        self.horizon_distance = self.actor.distance_made(self.start_state, (self.start_state.heading, self.start_state.speed), max(goal_horizon, time_step))
         self._domain_cache: Dict[int, Tuple[weakref.ReferenceType, Optional[ManeuveringDomain]]] = {}
         self.start_goal_distance = self.estimate_goal_distance(root)
         self.goal_position = self.start_state.p + self.forward * self.start_goal_distance
@@ -145,10 +203,16 @@ class TrajectoryObjective:
         return float(np.dot(state.p - self.start_state.p, self.across))
 
     def estimate_goal_distance(self, node: SceneNode) -> float:
+        """Past the far end of the ship's corridor by SETTLE_STEPS steps, however far that is.
+
+        It used to be capped at the distance the ship makes in the hour the planner looked ahead,
+        which put the goal short of the corridor's end on a slow overtaking: the plan then ends
+        once every give-way ship is back on its original track, so the goal does too.
+        """
         settle = self.SETTLE_STEPS * node.scene[self.actor].speed * self.time_step
         far = self._furthest_far_along(node)
         goal_distance = max(far + settle, settle)
-        return float(min(goal_distance, self.horizon_distance, MAX_DISTANCE))
+        return float(min(goal_distance, MAX_DISTANCE))
 
     def goal_distance(self, node: SceneNode) -> float:
         return node.goal_distances.get(self.actor, self.start_goal_distance)
@@ -170,13 +234,37 @@ class TrajectoryObjective:
         return [domain]
 
     def step_cost(self, parent: SceneNode, node: SceneNode) -> float:
-        del parent
+        return self.magnet_cost(node) + self.turn_cost(parent, node)
+
+    def magnet_cost(self, node: SceneNode) -> float:
         scale = max(self.actor.safety_radius, EPSILON)
         point = node.scene[self.actor].p
         domains = self.maneuvering_domains_for(node)
         if domains:
             return sum(domain.magnet_cost(point, scale) for domain in domains)
         return self.LINE_MAGNET_WEIGHT * min(abs(self.cross_track(node.scene[self.actor])), ManeuveringDomain.FAR_CAP_FRACTION * scale) / scale
+
+    def turn_cost(self, parent: SceneNode, node: SceneNode) -> float:
+        """What the heading change from ``parent`` to ``node`` costs.
+
+        TURN_WEIGHT per maximum turn of a step for any change, and REVERSAL_WEIGHT more for a
+        turn larger than the undetectable band that goes the other way from the vessel's last
+        such turn, also with steps on a held course between them. Without it the window search
+        chose freely between holding and a wiggle of a few degrees, and between one turn and
+        a turn out and straight back, which left hooks and R8(b) failures in the plan.
+        """
+        change = node.heading_steps.get(self.actor, 0.0)
+        max_turn = self.actor.get_max_heading_step(self.time_step)
+        if max_turn <= EPSILON or abs(change) <= EPSILON:
+            return 0.0
+        cost = self.TURN_WEIGHT * abs(change) / max_turn
+        colregs_constants = node.maneuver_state_set[self.relation].colregs_constants
+        if abs(change) <= significant_turn_threshold(self.actor, self.time_step, colregs_constants):
+            return cost
+        previous = parent.turn_signs.get(self.actor, 0)
+        if previous and previous != _turn_sign(change):
+            cost += self.REVERSAL_WEIGHT
+        return cost
 
     def leaf_cost(self, node: SceneNode) -> float:
         state = node.scene[self.actor]
@@ -245,11 +333,10 @@ class TrajectoryObjectiveSet(Dict[ConcreteActor, TrajectoryObjective]):
         verbose: bool = False,
         samples_per_interval: Optional[int] = None,
         max_children_per_expansion: Optional[int] = None,
-        goal_horizon: float = 0.0,
         corridor_shapes: Optional[Dict[ConcreteActor, CorridorShape]] = None,
     ):
         shapes = corridor_shapes or {}
-        super().__init__({actor: TrajectoryObjective(actor, root, time_step, verbose, goal_horizon, shapes.get(actor)) for actor in root.scene.vessels})
+        super().__init__({actor: TrajectoryObjective(actor, root, time_step, verbose, shapes.get(actor)) for actor in root.scene.vessels})
         for actor, trajectory_objective in self.items():
             root.goal_distances[actor] = trajectory_objective.start_goal_distance
         self.time_step = time_step
@@ -279,15 +366,14 @@ class TrajectoryObjectiveSet(Dict[ConcreteActor, TrajectoryObjective]):
         return cost
 
     def _rejoin_cost(self, node: SceneNode, spec: WindowRepairSpec) -> float:
-        farthest = 0.0
+        """REJOIN_WEIGHT times the worst miss of the seed's track, in each vessel's own tolerance, plus the heading errors there."""
+        worst = 0.0
         heading_err = 0.0
         for actor in spec.free_actors:
-            actual = node.scene[actor]
-            target = spec.rejoin_scene[actor]
-            farthest = max(farthest, float(np.linalg.norm(actual.p - target.p)))
-            heading_err += abs(heading_diff(target.heading, actual.heading))
-        scale = max(spec.rejoin_tolerance, EPSILON)
-        return self.REJOIN_WEIGHT * (farthest / scale + heading_err)
+            miss, heading_error = spec.track_miss(actor, node.scene[actor])
+            worst = max(worst, miss / max(spec.tolerance(actor, self.time_step), EPSILON))
+            heading_err += heading_error
+        return self.REJOIN_WEIGHT * (worst + heading_err)
 
     def is_resolved(self, node: SceneNode) -> bool:
         return all(trajectory_objective.is_resolved(node) for trajectory_objective in self.values())
@@ -429,17 +515,34 @@ def _sampled_heading_combos(
     return result
 
 
+def significant_turn_threshold(actor: ConcreteActor, time_step: float, colregs_constants: COLREGSConstraints) -> float:
+    """The largest heading change of one step that still holds the course: the undetectable band, at most a full turn."""
+    return min(
+        colregs_constants.undetectable_heading_change(time_step),
+        colregs_constants.UNDETECTABLE_HEADING_CHANGE,
+        actor.get_max_heading_step(time_step),
+    )
+
+
+def _turn_sign(change: float) -> int:
+    return 1 if change > 0 else -1
+
+
+def record_turn_signs(node: SceneNode, parent: SceneNode, time_step: float, colregs_constants: COLREGSConstraints) -> None:
+    """Carry the parent's last turn directions over to ``node`` and note its own turns beyond the undetectable band."""
+    signs = dict(parent.turn_signs)
+    for actor, change in node.heading_steps.items():
+        if abs(change) > significant_turn_threshold(actor, time_step, colregs_constants):
+            signs[actor] = _turn_sign(change)
+    node.turn_signs = signs
+
+
 def kinematic_heading_change_interval(actor: ConcreteActor, time_step: float, colregs_constants: COLREGSConstraints) -> Interval:
     """Full kinematic turn, minus the Rule 8 dead zone between persisting and readily apparent."""
     max_heading_step = actor.get_max_heading_step(time_step)
     if max_heading_step <= 0:
         return Interval()
-    persist = min(
-        colregs_constants.undetectable_heading_change(time_step),
-        colregs_constants.UNDETECTABLE_HEADING_CHANGE,
-        max_heading_step,
-    )
-    persist = max(persist - EPSILON, 0.0)
+    persist = max(significant_turn_threshold(actor, time_step, colregs_constants) - EPSILON, 0.0)
     readily_apparent = colregs_constants.readily_apparent_heading_change(time_step) * READILY_APPARENT_PLANNING_MARGIN + EPSILON
     parts: List[Interval] = []
     if persist > 0:
@@ -609,6 +712,7 @@ class TrajectoryTreeBuilder:
         if spec is not None and next_node.window_depth >= spec.length:
             next_node.is_dead_end = True
         next_node.inherit_running_extremes(parent)
+        record_turn_signs(next_node, parent, self.time_step, self.monitor.colregs_constants)
         trajectory_objective_set.update_path_state(parent, next_node)
         next_node.path_cost = parent.path_cost + trajectory_objective_set.calculate_step_cost(parent, next_node)
         return next_node

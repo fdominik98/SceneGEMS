@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { NumberField } from "../../campaigns/wizard/fields";
 import "./stepPanel.css";
 import { WORKBENCH_STEP_PAGES, type WorkbenchPage } from "./workbenchTarget";
@@ -99,12 +99,57 @@ export function StepRow({ label, children, aside }: StepRowProps) {
   );
 }
 
-/** A setting on one line: its name, then its control. */
+/** The class of a setting's name: marked as explained when its tooltip says what the setting does. */
+function settingLabelClass(title: string | undefined): string {
+  return title ? "step-setting-label has-tip" : "step-setting-label";
+}
+
+/**
+ * Gives the explanation of a setting to its control too (`aria-description` on the first input or select inside
+ * `ref`), so assistive technology reads what the tooltip shows. A control that carries its own description keeps it.
+ */
+function useControlDescription<T extends HTMLElement>(title: string | undefined) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const control = ref.current?.querySelector<HTMLElement>("input, select, textarea");
+    if (!control) {
+      return;
+    }
+    // The text this setting put there; any other description is the control's own
+    const ours = control.dataset.settingDescription;
+    const current = control.getAttribute("aria-description");
+    if (current !== null && current !== ours) {
+      delete control.dataset.settingDescription;
+      return;
+    }
+    if (title) {
+      control.setAttribute("aria-description", title);
+      control.dataset.settingDescription = title;
+    } else if (ours !== undefined) {
+      control.removeAttribute("aria-description");
+      delete control.dataset.settingDescription;
+    }
+  });
+  return ref;
+}
+
+/** A setting on one line: its name, then its control. The title explains it: the tooltip of the whole setting, its name marked as explained. */
 export function Setting({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+  const ref = useControlDescription<HTMLLabelElement>(title);
   return (
-    <label className="step-setting" title={title}>
-      <span className="step-setting-label">{label}</span>
+    <label ref={ref} className="step-setting" title={title}>
+      <span className={settingLabelClass(title)}>{label}</span>
       {children}
+    </label>
+  );
+}
+
+/** A checkbox setting: the box, then what it does in words; the title explains it as a setting's does. */
+export function CheckSetting({ label, title, checked, disabled, onChange }: { label: string; title: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="step-check" title={title}>
+      <input type="checkbox" checked={checked} disabled={disabled} aria-description={title} onChange={(event) => onChange(event.target.checked)} />
+      <span className="has-tip">{label}</span>
     </label>
   );
 }
@@ -119,15 +164,17 @@ interface NumberSettingProps {
   unit?: string;
   /** Room for this many characters in the field. */
   width?: number;
+  /** What the setting does: its tooltip, and the description of its field. */
   title?: string;
   disabled?: boolean;
 }
 
 /** A number setting on one line, kept within its bounds; clearing the field keeps the last value. */
 export function NumberSetting({ label, value, onChange, min, max, integer, unit, width = 6, title, disabled }: NumberSettingProps) {
+  const ref = useControlDescription<HTMLSpanElement>(title);
   return (
-    <span className="step-setting step-number" title={title} style={{ "--field-ch": width } as CSSProperties}>
-      <span className="step-setting-label" aria-hidden>
+    <span ref={ref} className="step-setting step-number" title={title} style={{ "--field-ch": width } as CSSProperties}>
+      <span className={settingLabelClass(title)} aria-hidden>
         {label}
       </span>
       <NumberField

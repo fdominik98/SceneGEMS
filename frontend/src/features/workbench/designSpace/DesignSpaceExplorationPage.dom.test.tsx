@@ -101,6 +101,15 @@ describe("the step panel", () => {
     expect(props.onShowSpecification).toHaveBeenCalledOnce();
   });
 
+  it("explains the scope and every exploration setting in its tooltip", () => {
+    renderControls();
+    for (const name of ["Scope", "Seed", "Max FECs", "Timeout"]) {
+      const label = screen.getByText(name, { selector: ".has-tip" });
+      expect(label.closest("[title]")?.getAttribute("title")?.length ?? 0, name).toBeGreaterThan(40);
+    }
+    expect(screen.getByText("Scope", { selector: ".has-tip" }).closest("[title]")).toHaveAttribute("title", expect.stringMatching(/objects of each class/));
+  });
+
   it("says why it cannot run when no machine offers the exploration", () => {
     useExplorationInputStore.setState({ specification: "class OS.\n", scope: "TS = 2" });
     renderControls({ resources: { ...RESOURCES, workerNodes: 0, blocker: "No machine of the active cluster offers design space exploration." } });

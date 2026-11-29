@@ -195,7 +195,8 @@ def run_trajectory_generation_worker(task: MqttTrajectoryGenerationTask, channel
         _result(channel, trajectory_data.to_dict(), True, True, None)
         return
 
-    # The search plans one vessel against the others going straight on; that is part of the search.
+    # The search plans one vessel against the others going straight on; that is part of the search. The hour bounds
+    # only a plan in which no vessel has had to give way: one that has goes on until every give-way vessel is back on its track.
     other_trajectories = TrajectoryBuilder.default_trajectory_from_scene(initial_scene, time_step, ONE_HOUR_IN_SEC)
     factory = _make_trajectory_data_factory(task.scenario_content, datetime.now(), seed)
     last_preview_mono = 0.0

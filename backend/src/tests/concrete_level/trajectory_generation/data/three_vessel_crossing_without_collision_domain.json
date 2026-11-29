@@ -1,0 +1,103 @@
+{
+ "scenario_name": "three_vessel_crossing_without_collision_domain",
+ "best_scene": {
+  "_data": [
+   [
+    {
+     "id": 0,
+     "type": "PanamaxCruiseShip",
+     "length": 249.02583253245953,
+     "breadth": 32.3,
+     "height": 19.791666666666664,
+     "draft": 7.916666666666666,
+     "mass": 39083634.14906952,
+     "safety_radius": 996.1033301298381,
+     "_is_os": true,
+     "_max_speed": 11.163444,
+     "_max_angular_speed": 0.04,
+     "_max_acceleration": 0.06,
+     "_rudder_mass": 0,
+     "_rudder_length": 4.980516650649191,
+     "_rudder_width": 0.1,
+     "_rudder_height": 15.833333333333332,
+     "_propeller_diameter": 4.749999999999999,
+     "_thruster_mass": 39161.95806519992,
+     "_motor_length": 7.124999999999998,
+     "_steering_type": "rudder",
+     "_block_coefficient": 0.6,
+     "is_vessel": true
+    },
+    {
+     "x": 0,
+     "y": 0,
+     "speed": 2.9016011342884513,
+     "heading": 1.5707963267948966
+    }
+   ],
+   [
+    {
+     "id": 1,
+     "type": "UnspecifiedVesselType",
+     "length": 58.31911412545314,
+     "breadth": 8.972171403915867,
+     "height": 7.476809503263223,
+     "draft": 2.9907238013052893,
+     "mass": 1040525.074894426,
+     "safety_radius": 233.27645650181256,
+     "_is_os": false,
+     "_max_speed": 25.722235,
+     "_max_angular_speed": 0.03,
+     "_max_acceleration": 0.3,
+     "_rudder_mass": 0,
+     "_rudder_length": 1.1663822825090628,
+     "_rudder_width": 0.1,
+     "_rudder_height": 5.981447602610579,
+     "_propeller_diameter": 1.7944342807831735,
+     "_thruster_mass": 1042.6102954853968,
+     "_motor_length": 2.69165142117476,
+     "_steering_type": "rudder",
+     "_block_coefficient": 0.65,
+     "is_vessel": true
+    },
+    {
+     "x": 9127.87781361004,
+     "y": 6694.596014327613,
+     "speed": 19.328297582587414,
+     "heading": -2.5515874622629346
+    }
+   ],
+   [
+    {
+     "id": 2,
+     "type": "UnspecifiedVesselType",
+     "length": 175.99134446704383,
+     "breadth": 27.07559145646828,
+     "height": 22.562992880390237,
+     "draft": 9.025197152156094,
+     "mass": 28595238.45468251,
+     "safety_radius": 703.9653778681753,
+     "_is_os": false,
+     "_max_speed": 25.722235,
+     "_max_angular_speed": 0.03,
+     "_max_acceleration": 0.3,
+     "_rudder_mass": 0,
+     "_rudder_length": 3.5198268893408766,
+     "_rudder_width": 0.1,
+     "_rudder_height": 18.05039430431219,
+     "_propeller_diameter": 5.415118291293656,
+     "_thruster_mass": 28652.543541766045,
+     "_motor_length": 8.122677436940485,
+     "_steering_type": "rudder",
+     "_block_coefficient": 0.65,
+     "is_vessel": true
+    },
+    {
+     "x": 7724.953068771065,
+     "y": -8490.606836621175,
+     "speed": 25.248845848890173,
+     "heading": 2.3101551616105813
+    }
+   ]
+  ]
+ }
+}

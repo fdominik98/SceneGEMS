@@ -23,7 +23,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
       />
       <FieldIssues reasons={own.byField.get("monitor")} />
       <div className="wiz-row">
-        <Field label="Scene generation timeout" htmlFor="wiz-scene-timeout" hint="The generation's own time limit for one scene." issues={own.byField.get("scene_generation_timeout_s")}>
+        <Field label="Scene generation timeout" htmlFor="wiz-scene-timeout" hint="The generation's own time limit for one scene." tip="How long the scene generator may sample for one scene. A scene that does not satisfy its FEC when the time is up is not valid: the case is dropped and counts against the FEC's failure budget." issues={own.byField.get("scene_generation_timeout_s")}>
           <NumberField
             id="wiz-scene-timeout"
             integer
@@ -34,7 +34,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
             onChange={(value) => update((next) => void (next.domain.sceneGenerationTimeoutS = value))}
           />
         </Field>
-        <Field label="Enforce low TCPA" htmlFor="wiz-low-tcpa" hint="Scenes are generated with the low time to the closest point of approach enforced." issues={own.byField.get("enforce_low_tcpa")}>
+        <Field label="Enforce low TCPA" htmlFor="wiz-low-tcpa" hint="Scenes are generated with the low time to the closest point of approach enforced." tip="Every vessel pair that is at risk of collision must also reach its closest point of approach soon: within the safe temporal distance of the COLREGS constants. Off, the pair only has to be on a collision course and in sight." issues={own.byField.get("enforce_low_tcpa")}>
           <label className="wiz-check">
             <input id="wiz-low-tcpa" type="checkbox" checked={domain.enforceLowTcpa} onChange={(event) => update((next) => void (next.domain.enforceLowTcpa = event.target.checked))} />
             Generate with low TCPA

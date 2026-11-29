@@ -58,6 +58,13 @@ Things that mean the same look the same:
 - A file is opened from a button with the browser's own file field hidden (`UploadControl` of the wizard
   too), and a checkbox says in words what it does, never the config key it writes (the keys of the control
   node's generator and stack parameters are the exception: `ParameterInput` labels them by key on purpose).
+- Every configuration field explains itself in a tooltip (native `title`) on its name, which carries `has-tip`
+  (`components.css`: a dotted underline and the help cursor, the look of the monitor's `mon-hint`), whether or
+  not the wizard shows its explanations. On the workbench pages `Setting`, `NumberSetting` and `CheckSetting`
+  (`pages/StepPanel.tsx`) mark the name and copy the title to the control as `aria-description`; their texts
+  are in `controls/settingTips.ts`. In the wizard `Field` takes `tip` (its text hint when left out), `Tip`
+  explains a legend or a column, an option's label carries its hint as `title`, and `fieldTips.ts` builds
+  the texts of catalog parameters. `wizard/wizardTooltips.dom.test.tsx` fails on a wizard field without one.
 - The four step panels share their words (`pages/stepWords.ts`): `NO_INPUT_STATUS` ("No input yet"),
   `readyStatus(verb)` ("Ready to plan") and `describeWhere(resources)`; a disabled run button always says in
   its tooltip what it waits for, the input first and then the first notice.
@@ -237,6 +244,16 @@ or the catalog class), and `controls/sceneSelection.placeOfInput` selects it whe
 puts it into the editor otherwise; showing a batch row's case keeps the selection. The wizard's
 `PresetBar` starts a draft from a campaign preset (`presetDraft.ts`: `draftFromConfig`, the inverse
 of `configBuilder.ts`) and saves the draft as one without its input (`presetConfigOf`).
+
+The wizard's dialogs share `DialogLayer.tsx`: a fixed layer under the scrollbars' layer, the focus kept inside and given
+back on close, Escape and a click beside it close. Outputs of Campaign History reach the Input page through one
+selector for every first step after the exploration (`HistoryInputSelector.tsx`: a button, then `HistoryPicker.tsx` in
+the dialog): the entries that ran a fitting step (`stepPlan.sourceStepsFor`), read 100 at a time with "Show older
+entries", each with its output count (one `listOutputs` row per step for the total; an entry with none cannot be
+chosen), then the outputs of the chosen entry. A scene generation start takes the FECs a design space exploration
+found (`functional_scenario` artifacts) as functional scenarios with a `source` kept in the draft only
+(`inputItems.scenariosFromOutputs`), a later start takes items (`itemsFromOutputs`); both skip what the draft holds.
+The page lists what was chosen in a table (`ScenarioFiles.tsx`, `ItemInput.tsx`).
 
 The wizard picks presets and a run's stack from catalogs: `CatalogDialog.tsx` draws search, filters
 and groups over any items, `catalogModel.ts` holds their rules (values of one filter are alternatives

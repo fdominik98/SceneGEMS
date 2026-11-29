@@ -13,7 +13,7 @@ function entryLabel(step: WizardStepId, reason: Reason): string {
     return `Run ${number}`;
   }
   if (reason.list === "scenario") {
-    return `Scenario file ${number}`;
+    return `Functional scenario ${number}`;
   }
   return reason.list === "item" ? `Input item ${number}` : `Scope entry ${number}`;
 }

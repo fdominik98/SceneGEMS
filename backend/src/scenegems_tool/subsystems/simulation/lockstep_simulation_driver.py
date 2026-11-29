@@ -91,7 +91,7 @@ class LockstepSimulationDriver:
         Returns the lockstep runner's result (its run record, steps and state digest), or None for a run that was stopped.
         """
         dt = float(self.trajectories.time_step)
-        steps = int(round(self.trajectories.timespan / dt))
+        steps = self.trajectories.steps_to_last_scene(dt)
         paced = self.kind != "mavlink"
         started = self._clock()
 

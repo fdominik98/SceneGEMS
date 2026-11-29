@@ -29,6 +29,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     hashed_form,
     load_campaign_config,
     parse_campaign_config,
+    stack_with_retired_entry,
     with_domain_defaults,
 )
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import KinematicMode
@@ -209,9 +210,11 @@ def test_the_hash_is_the_sha256_of_canonical_json():
     stored = config.to_json()
     hashed = hashed_form(stored)
     assert config.config_hash() == hashlib.sha256(canonical_json(hashed).encode("utf-8")).hexdigest()
-    # the hashed form is the stored JSON with one key under its first name
-    assert {key: value for key, value in hashed.items() if key != "resources"} == {key: value for key, value in stored.items() if key != "resources"}
+    # the hashed form is the stored JSON with one key under its first name and each run's retired steps null
+    assert {key: value for key, value in hashed.items() if key not in ("resources", "execution")} == {key: value for key, value in stored.items() if key not in ("resources", "execution")}
     assert hashed["resources"].pop(HASHED_WORKER_NODES_KEY) == stored["resources"].pop("worker_nodes") and hashed["resources"] == stored["resources"]
+    assert [run["stack"] for run in hashed["execution"]["runs"]] == [{**run["stack"], "steps": None} for run in stored["execution"]["runs"]]
+    assert all("steps" not in run["stack"] for run in stored["execution"]["runs"])
 
 
 def test_the_hash_does_not_depend_on_key_order_or_source():
@@ -466,4 +469,33 @@ def test_the_hash_covers_the_selected_worker_nodes_under_the_name_stored_hashes_
     stored = chosen.to_json()
     assert stored["resources"]["worker_nodes"] == ["lab-1"] and "nodes" not in stored["resources"]
     renamed = dict(stored, resources={("nodes" if key == "worker_nodes" else key): value for key, value in stored["resources"].items()})
+    renamed["execution"] = {**stored["execution"], "runs": [{**run, "stack": {**run["stack"], "steps": None}} for run in stored["execution"]["runs"]]}
     assert chosen.config_hash() == canonical_json_sha256(renamed) != campaign_config_from_dict(STORED_MINIMAL).config_hash()
+
+
+# The retired run length: every run simulates to the last scene of its trajectories
+
+RETIRED_STEPS_STACKS = [
+    {"simulation_layer": "kinematic", "mode": "replay"},
+    {"simulation_layer": "ardupilot_sim", "mode": "replay"},
+    {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "replay"},
+]
+
+
+@pytest.mark.parametrize("stack", RETIRED_STEPS_STACKS, ids=["kinematic", "ardupilot", "custom"])
+def test_a_stored_stack_with_a_null_steps_loads_without_it(stack):
+    config = campaign_config_from_dict(_with(execution={"runs": [{"stack": {**stack, "steps": None}}]}))
+    assert "steps" not in type(config.execution.runs[0].stack).model_fields
+    assert "steps" not in config.to_json()["execution"]["runs"][0]["stack"]
+
+
+@pytest.mark.parametrize("stack", RETIRED_STEPS_STACKS, ids=["kinematic", "ardupilot", "custom"])
+def test_a_stack_that_asks_for_a_run_length_is_refused(stack):
+    reasons = _reasons(_with(execution={"runs": [{"stack": {**stack, "steps": 30}}]}))
+    assert "steps is no longer a stack parameter: every run simulates to the last scene of its trajectories" in reasons
+
+
+def test_the_hashes_cover_the_retired_steps_of_every_stack_but_an_attended_one():
+    assert stack_with_retired_entry({"simulation_layer": "kinematic", "mode": "replay"}) == {"simulation_layer": "kinematic", "mode": "replay", "steps": None}
+    attended = {"attended": True, "vessels": {}}
+    assert stack_with_retired_entry(attended) == attended and "steps" not in stack_with_retired_entry(attended)

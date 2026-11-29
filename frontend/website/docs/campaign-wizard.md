@@ -60,6 +60,8 @@ Each box says in a few words what its page holds (the FECs and cases of the inpu
 
 The pages show their fields with little text by default: a field's explanation appears while you edit it, and of a set of options only the chosen one explains itself. Tick **Show explanations** above the map to see every explanation and the notes about each page. The choice is kept in this browser.
 
+Whatever the choice, every setting explains itself in a tooltip: hold the pointer over a name with a dotted underline, or over an option, to read what it does. The workbench pages, the Connections page and the Domain Configuration page explain their settings the same way.
+
 ## Pages
 
 The wizard shows only the pages the chosen steps need. Each step the campaign runs has a page of its own with its settings and the monitor after it.
@@ -67,7 +69,7 @@ The wizard shows only the pages the chosen steps need. Each step the campaign ru
 | Page | Shown when | What it holds |
 |------|------------|---------------|
 | Steps | always | The campaign's name and description, the first and the last step |
-| Input | always | What the first step starts from: catalog FECs and scenario files, scenes, or trajectories. A campaign that starts with the exploration takes none: its FECs come from the exploration |
+| Input | always | What the first step starts from: catalog FECs and functional scenarios, scenes, or trajectories. A campaign that starts with the exploration takes none: its FECs come from the exploration |
 | Domain | always | The cluster's domain configuration, or customized COLREGS constants, vessel types and obstacle types for this campaign only |
 | Design space exploration | design space exploration is a step | The specification, the scope, the maximum number of FECs, the timeout and, when later steps run, the cases and the failure budget of each explored FEC |
 | Scene generation | scene generation is a step | The monitor after scene generation, the scene generation timeout and the low TCPA option |
@@ -115,12 +117,14 @@ The Input page depends on the first step. A campaign that starts with the design
 
 ### Scene generation
 
-A functional equivalence class (FEC) is one functional scenario: a scenario of the control node's catalog, or a file you add.
+A functional equivalence class (FEC) is one functional scenario: a scenario of the control node's catalog, a file you add, or a FEC a design space exploration found.
 
 - **Catalog FECs**: pick folders, patterns or FECs from the control node's catalog, each scope entry with a quota and a failure budget.
-- **Functional scenario files**: add your own functional scenario files (`.problem` files). Each file is uploaded to the control node when you pick it and becomes a FEC of its own named `scenario/<name>`, with a quota and a failure budget. Give each file a name without a slash; names must differ.
+- **Functional scenarios**: each becomes a FEC of its own named `scenario/<name>`, with a quota and a failure budget, listed in one table. Give each a name without a slash; names must differ. With several, **Set the quota and failure budget of every scenario** sets them all at once.
+  - **Add scenario files**: your own functional scenario files (`.problem` files). Each file is uploaded to the control node when you pick it.
+  - **Choose from Campaign History**: the FECs a design space exploration found, in a campaign or on the Design Space Exploration page. The selector lists the entries that ran the exploration with how many FECs each found; choose one, then add its FECs one by one, the page shown, or all of them. A FEC added twice, or with the same text as a scenario already chosen, is skipped. The campaign keeps the FEC's text; Campaign History does not link the new campaign to the entry the FECs came from.
 
-Use either or both. Scope entries without FECs are ignored while there are scenario files.
+Use either or both. Scope entries without FECs are ignored while there are functional scenarios.
 
 #### Quota and failure budget
 
@@ -138,8 +142,8 @@ The base seed on the Policy page is where the case seeds start: case k of every 
 
 A campaign that starts with trajectory generation takes **scenes**. One that starts with simulation takes **trajectories**. Each item is one case. Take them from Campaign History, from files, or both.
 
-- **From Campaign History**: choose an entry, then a step of it (the scenes of scene generation, or the planned trajectories of trajectory generation and the recorded trajectories of a simulation run), then add outputs one by one, the outputs shown, or every output of the step (the first 1000 when there are more). Outputs the step dropped or found invalid cannot be added. Each item keeps a link to its source, so Campaign History shows what the campaign was made from.
-- **From files**: scene and trajectory files must be JSON. Each file is uploaded to the control node when you pick it and keeps the file name as its source.
+- **Choose from Campaign History**: opens a selector of its own. It lists the entries that ran the step whose outputs fit, newest first with **Show older entries** for the rest, and how many outputs each has (an entry with none cannot be chosen). Choose an entry, then a step of it (the scenes of scene generation, or the planned trajectories of trajectory generation and the recorded trajectories of a simulation run), then add outputs one by one, the outputs shown, or every output of the step (the first 1000 when there are more). Outputs the step dropped or found invalid cannot be added. **Done** closes the selector; the page lists what you chose. Each item keeps a link to its source, so Campaign History shows what the campaign was made from.
+- **Add scene files** or **Add trajectory files**: the files must be JSON. Each file is uploaded to the control node when you pick it and keeps the file name as its source.
 
 Items have a name you can change. Remove items from the chosen list at any time.
 
@@ -149,6 +153,6 @@ The control node keeps an uploaded file for 24 hours unless a campaign uses it. 
 
 ## Review and create
 
-The review step checks the config on the control node as soon as it is complete and has stopped changing. Reasons the control node gives are listed with the page and the entry they belong to, such as a scenario file or an input item that no longer exists on the control node. **Create paused** stores the campaign without starting it. **Create and start** also needs a usable machine for every job the steps need; the Resources page lists what is missing. The campaign appears in Campaign History with the kind campaign and the origin wizard.
+The review step checks the config on the control node as soon as it is complete and has stopped changing. Reasons the control node gives are listed with the page and the entry they belong to, such as a functional scenario or an input item that no longer exists on the control node. **Create paused** stores the campaign without starting it. **Create and start** also needs a usable machine for every job the steps need; the Resources page lists what is missing. The campaign appears in Campaign History with the kind campaign and the origin wizard.
 
 A draft saved by an earlier version of the wizard opens as a campaign with all three steps, on the Input page in place of the former Scope page.

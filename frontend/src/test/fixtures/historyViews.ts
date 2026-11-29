@@ -162,6 +162,28 @@ export function sampleMonitorVerdict(overrides: Record<string, unknown> = {}): R
   };
 }
 
+/** A FEC a design space exploration found, as the outputs of the step list it: complete and valid, with its functional scenario and its counts. */
+export function sampleExploredOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    case_id: 4,
+    case_index: 0,
+    fec_id: "explored/00000",
+    state: "complete",
+    reason: null,
+    artifact: sampleArtifactRef({ kind: "functional_scenario", media_type: "text/plain" }),
+    valid: true,
+    complete: null,
+    run_index: null,
+    repeat_index: null,
+    run_record_id: null,
+    verdict: null,
+    input_source: null,
+    vessel_count: 2,
+    obstacle_count: 0,
+    ...overrides,
+  };
+}
+
 /** A case a step dropped (an invalid scene): no output. */
 export function sampleDroppedOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return sampleSceneOutput({ case_id: 8, case_index: 3, state: "dropped", reason: "scene is not valid", artifact: null, valid: false, verdict: null, ...overrides });

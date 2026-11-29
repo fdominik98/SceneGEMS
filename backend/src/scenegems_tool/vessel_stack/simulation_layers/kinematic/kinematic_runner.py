@@ -205,7 +205,7 @@ def run_kinematic_instance(
                 )
             )
         simulation = hosting.kinematic_simulation(scene, dt, [participant.participant_id for participant in participants.values()])
-        result = run_lockstep(simulation, participants, steps if steps is not None else int(round(trajectories.timespan / dt)), instance.environment.seed, on_step)
+        result = run_lockstep(simulation, participants, steps if steps is not None else trajectories.steps_to_last_scene(dt), instance.environment.seed, on_step)
         reports = participant_reports(participants)
     finally:
         hosting.close()

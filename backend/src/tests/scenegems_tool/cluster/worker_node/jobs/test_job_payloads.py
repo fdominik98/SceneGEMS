@@ -30,7 +30,7 @@ def trajectories(head_on_trajectories):
 def test_kinematic_payload_defaults(trajectories):
     payload = KinematicSimulationPayload.model_validate({"runner": "kinematic", "trajectories": trajectories})
     assert payload.mode == KinematicMode.REPLAY
-    assert (payload.dt, payload.steps, payload.seed, payload.include_trajectories) == (None, None, 0, True)
+    assert (payload.dt, payload.seed, payload.include_trajectories) == (None, 0, True) and "steps" not in type(payload).model_fields
 
 
 def test_kinematic_closed_loop_payload_with_parameters(trajectories):
@@ -75,7 +75,7 @@ def test_a_usv_navigation_horizon_must_be_positive():
         {"mode": "replay", "own_ship_id": 0},
         {"mode": "teleport"},
         {"dt": 0},
-        {"steps": 0},
+        {"steps": 30},  # a run simulates to the last scene of its trajectories: no run length
         {"unknown_field": 1},
         {"trajectories": {"time_step": 1}},
         {"trajectories": {"time_step": 1, "scene_list": []}},

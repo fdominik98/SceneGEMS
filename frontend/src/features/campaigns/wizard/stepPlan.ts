@@ -104,15 +104,37 @@ export function itemKindsFor(steps: readonly CampaignStep[]): readonly string[] 
   }
 }
 
-/** The steps of Campaign History whose outputs fit the first step as input. */
+/**
+ * The steps of Campaign History whose outputs fit the first step as input: the FECs a design space exploration
+ * found for scene generation (as functional scenarios), scenes for trajectory generation, trajectories for simulation.
+ */
 export function sourceStepsFor(steps: readonly CampaignStep[]): CampaignStep[] {
   switch (inputKindOf(steps)) {
+    case "catalog_or_scenarios":
+      return ["design_space_exploration"];
     case "scenes":
       return ["scene_generation"];
     case "trajectories":
       return ["trajectory_generation", "simulation"];
     default:
       return [];
+  }
+}
+
+/** The artifact kinds an output of Campaign History may have to be the first step's input. */
+export function historyKindsFor(steps: readonly CampaignStep[]): readonly string[] {
+  return inputKindOf(steps) === "catalog_or_scenarios" ? ["functional_scenario"] : itemKindsFor(steps);
+}
+
+/** What the outputs the first step takes from Campaign History are called, many and one. */
+export function historyNounFor(steps: readonly CampaignStep[]): { many: string; one: string } {
+  switch (inputKindOf(steps)) {
+    case "catalog_or_scenarios":
+      return { many: "FECs", one: "FEC" };
+    case "scenes":
+      return { many: "scenes", one: "scene" };
+    default:
+      return { many: "trajectories", one: "trajectory set" };
   }
 }
 

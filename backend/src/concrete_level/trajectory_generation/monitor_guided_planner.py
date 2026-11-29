@@ -8,9 +8,11 @@ from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.trajectories import Trajectories
 from concrete_level.trajectory_generation.maneuvering_domain import CorridorShape
 from concrete_level.trajectory_generation.seed_trajectory import (
+    RepairHold,
     clone_as_root,
     detach_node,
     extend_seed_nodes,
+    failed_pairs,
     first_failure_index,
     original_headings_from_root,
     repair_window,
@@ -23,7 +25,7 @@ from utils.colregs_approximations import COLREGSConstraints
 
 
 class MonitorGuidedPlanner:
-    """Plans the vessels' trajectories over the whole horizon at once, offline.
+    """Plans the vessels' trajectories at once, offline, until every give-way vessel is back on its original track.
 
     The seed follows each give-way vessel's maneuvering corridor step by step. While the
     COLREGS monitor fails the seed, the corridors of the vessels it names are reshaped
@@ -36,7 +38,9 @@ class MonitorGuidedPlanner:
 
     ANIM_UPDATE_INTERVAL: int = 1  # seed steps between two observer previews
     VERBOSE: bool = True
-    DIRECTION_THRESHOLD = 1.0  # meter: how close a repaired stretch must come to the seed to rejoin it
+    # Meter: the least distance from the seed's track at which a repaired stretch rejoins it. A
+    # vessel's own tolerance grows to a quarter of the way it makes in a step (WindowRepairSpec.tolerance).
+    DIRECTION_THRESHOLD = 1.0
     BEST_RANDOM_NODES_K: int = 20  # cheapest leaves expanded per window search round
     WINDOW_MAX_ITERATIONS: int = 24
     MAX_REPAIR_ROUNDS: int = 6
@@ -91,14 +95,15 @@ class MonitorGuidedPlanner:
         # and its costs use the same shapes, so they work on the corridor the seed follows.
         self.corridor_shapes: Dict[ConcreteActor, CorridorShape] = {}
 
-        # other_trajectories is the constant-course baseline for the whole scene, so its
-        # timespan is the horizon the planner is expected to cover, and that is what
-        # sets how far ahead each vessel's goal sits.
+        # other_trajectories is the constant-course baseline for the whole scene. Its timespan is
+        # how long the seed looks out for a first encounter: a plan in which no vessel has had to
+        # give way by then ends there. Once one has, the plan goes on until every give-way vessel
+        # is back on its original track (seed_goes_on), and each vessel's goal lies past the far
+        # end of its corridor, however far that is.
         self.trajectory_objective_set = TrajectoryObjectiveSet(
             self.trajectory_tree_builder.root,
             self.time_step,
             self.VERBOSE,
-            goal_horizon=float(self.other_trajectories.timespan),
         )
 
     @property
@@ -219,11 +224,12 @@ class MonitorGuidedPlanner:
         if rejoined is not None:
             return rejoined
         wide = repair_window(nodes, failure_index, True, self.DIRECTION_THRESHOLD, self.corridor_shapes)
-        return self._repair_widened(nodes, spec, path, wide, original_headings, horizon)
+        return self._repair_widened(nodes, failure_index, spec, path, wide, original_headings, horizon)
 
     def _repair_widened(
         self,
         nodes: List[SceneNode],
+        failure_index: int,
         spec: WindowRepairSpec,
         path: Optional[List[SceneNode]],
         wide: Optional[WindowRepairSpec],
@@ -231,14 +237,14 @@ class MonitorGuidedPlanner:
         horizon: float,
     ) -> List[SceneNode]:
         if not self._wider_window(spec, wide) or wide is None:
-            return self._splice_or_keep(nodes, spec, path, original_headings, horizon)
+            return self._splice_or_keep(nodes, failure_index, spec, path, original_headings, horizon)
         wide_path = self._search_window(wide)
         rejoined = self._splice_if_rejoined(nodes, wide, wide_path, original_headings, horizon)
         if rejoined is not None:
             return rejoined
-        if wide_path is not None:
-            return self._splice_extend(nodes, wide, wide_path, original_headings, horizon)
-        return self._splice_or_keep(nodes, spec, path, original_headings, horizon)
+        if wide_path is not None and self._passes_failure(wide, wide_path, failure_index):
+            return self._splice_extend(nodes, wide, wide_path, original_headings, horizon, hold=self._repair_hold(nodes, failure_index, wide))
+        return self._splice_or_keep(nodes, failure_index, spec, path, original_headings, horizon)
 
     def _splice_if_rejoined(
         self,
@@ -255,14 +261,31 @@ class MonitorGuidedPlanner:
     def _splice_or_keep(
         self,
         nodes: List[SceneNode],
+        failure_index: int,
         spec: WindowRepairSpec,
         path: Optional[List[SceneNode]],
         original_headings: Dict[ConcreteActor, float],
         horizon: float,
     ) -> List[SceneNode]:
-        if path is None:
+        """Splice in a window path that did not rejoin only when it gets past the failed step; keep the plan otherwise.
+
+        A search that died before the failure left a turn of a step or two, and splicing it in
+        gave the plan a hook (the seed after it turned straight back) without moving the failure:
+        every later repair round then searched the same window again.
+        """
+        if path is None or not self._passes_failure(spec, path, failure_index):
             return nodes
-        return self._splice_extend(nodes, spec, path, original_headings, horizon)
+        return self._splice_extend(nodes, spec, path, original_headings, horizon, hold=self._repair_hold(nodes, failure_index, spec))
+
+    @staticmethod
+    def _passes_failure(spec: WindowRepairSpec, path: List[SceneNode], failure_index: int) -> bool:
+        """Whether the window path reaches the failed step: each of its nodes passed the monitor, so the failure is gone."""
+        return spec.start + path[-1].window_depth >= failure_index
+
+    @staticmethod
+    def _repair_hold(nodes: List[SceneNode], failure_index: int, spec: WindowRepairSpec) -> RepairHold:
+        """The hold of a path that did not rejoin: its freed vessels keep their heading until the pairs of the failure are past and clear."""
+        return RepairHold(spec.free_actors, failed_pairs(nodes[failure_index]))
 
     def _wider_window(self, spec: WindowRepairSpec, wide: Optional[WindowRepairSpec]) -> bool:
         if wide is None:
@@ -276,10 +299,12 @@ class MonitorGuidedPlanner:
         window_path: List[SceneNode],
         original_headings: Dict[ConcreteActor, float],
         horizon: float,
+        hold: Optional[RepairHold] = None,
     ) -> List[SceneNode]:
+        """The plan up to the window's start, the window path, then the seed on from its end (``hold`` keeping vessels on their heading)."""
         spliced = [detach_node(node) for node in nodes[: spec.start + 1]]
         spliced.extend(detach_node(node) for node in window_path[1:])
-        return extend_seed_nodes(spliced, self.monitor, original_headings, self.time_step, horizon, should_stop=self._should_stop, shapes=self.corridor_shapes)
+        return extend_seed_nodes(spliced, self.monitor, original_headings, self.time_step, horizon, should_stop=self._should_stop, shapes=self.corridor_shapes, hold=hold)
 
     def _search_window(self, spec: WindowRepairSpec) -> Optional[List[SceneNode]]:
         tree = TrajectoryTreeBuilder(self.start_scene, self.time_step, self.monitor, root_node=clone_as_root(spec.seed_nodes[spec.start]))
@@ -287,7 +312,6 @@ class MonitorGuidedPlanner:
             tree.root,
             self.time_step,
             False,
-            goal_horizon=float(self.other_trajectories.timespan),
             corridor_shapes=self.corridor_shapes,
         )
         objectives.window_spec = spec
@@ -329,7 +353,6 @@ class MonitorGuidedPlanner:
             tree.root,
             self.time_step,
             self.VERBOSE,
-            goal_horizon=float(self.other_trajectories.timespan),
             corridor_shapes=self.corridor_shapes,
         )
         current = tree.root
@@ -426,7 +449,10 @@ class MonitorGuidedPlanner:
             self._observer(best, monitored, self._iteration_count)
 
     def plan_trajectory(self) -> Tuple[Trajectories, int]:
-        """Plan the trajectories over the whole horizon.
+        """Plan the trajectories until every give-way vessel is back on its original track.
+
+        A scene in which no vessel has had to give way is planned for the timespan of
+        other_trajectories.
 
         Returns the planned trajectories and the number of seed steps taken.
         Raises an exception if no path can be found.

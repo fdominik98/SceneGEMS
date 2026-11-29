@@ -1,11 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { usePersistedState } from "../../../app/usePersistedState";
 import { EmptyState } from "../../../components/EmptyState";
-import { IconButton } from "../../../components/IconButton";
-import { CloseIcon } from "../../../components/icons";
 import { plural } from "../campaignFormat";
 import { activePicks, facetViews, filterCatalog, groupCatalog, picksFromStorage, togglePick, type CatalogModel, type FacetView } from "./catalogModel";
+import { DialogLayer } from "./DialogLayer";
 
 interface CatalogDialogProps<T> {
   title: string;
@@ -18,8 +16,6 @@ interface CatalogDialogProps<T> {
   renderItem: (item: T) => ReactNode;
   onClose: () => void;
 }
-
-const FOCUSABLE = ":is(button, input, select, a[href]):not(:disabled)";
 
 function FacetFilter({ facet, onToggle }: { facet: FacetView; onToggle: (value: string) => void }) {
   return (
@@ -40,12 +36,9 @@ function FacetFilter({ facet, onToggle }: { facet: FacetView; onToggle: (value: 
 
 /**
  * A catalog to pick from: search, filters and a grouping over the items, each item drawn by the
- * caller. Laid over the page in a fixed layer (the scrollbars' layer stays above it, which a native
- * modal dialog would cover), it takes the focus and gives it back when it closes.
+ * caller, in the wizard's dialog layer (`DialogLayer`); the search box takes the focus.
  */
 export function CatalogDialog<T>({ title, noun, storageKey, items, model, renderItem, onClose }: CatalogDialogProps<T>) {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [storedPicks, setStoredPicks] = usePersistedState<unknown>(`wizard-catalog:${storageKey}:filters`, {});
@@ -58,100 +51,59 @@ export function CatalogDialog<T>({ title, noun, storageKey, items, model, render
   const groups = useMemo(() => groupCatalog(shown, grouping), [shown, grouping]);
   const filtered = Object.keys(picks).length > 0 || query.trim() !== "";
 
-  useEffect(() => {
-    const opener = document.activeElement;
-    searchRef.current?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) {
-        opener.focus();
-      }
-    };
-  }, []);
-
   const clear = () => {
     setStoredPicks({});
     setQuery("");
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.key !== "Tab" || !dialogRef.current) {
-      return;
-    }
-    // The page behind stays out of the tab order
-    const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
-  return createPortal(
-    <div
-      className="wiz-catalog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+  return (
+    <DialogLayer
+      title={title}
+      closeLabel="Close the catalog"
+      onClose={onClose}
+      initialFocus={searchRef}
+      head={<input ref={searchRef} type="search" placeholder={`Find a ${noun}`} aria-label={`Find a ${noun}`} value={query} onChange={(event) => setQuery(event.target.value)} />}
     >
-      <div ref={dialogRef} className="wiz-catalog" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-        <header className="wiz-catalog-head">
-          <h3 id={titleId}>{title}</h3>
-          <input ref={searchRef} type="search" placeholder={`Find a ${noun}`} aria-label={`Find a ${noun}`} value={query} onChange={(event) => setQuery(event.target.value)} />
-          <IconButton label="Close the catalog" icon={<CloseIcon />} onClick={onClose} />
-        </header>
-        <div className="wiz-catalog-body">
-          <aside className="wiz-catalog-filters" aria-label="Filters">
-            {facets.map((facet) => (
-              <FacetFilter key={facet.key} facet={facet} onToggle={(value) => setStoredPicks(togglePick(picks, facet.key, value))} />
-            ))}
-          </aside>
-          <div className="wiz-catalog-results">
-            <div className="wiz-catalog-bar">
-              <span className="meta" role="status">
-                {filtered ? `${shown.length} of ${plural(items.length, noun)}` : plural(items.length, noun)}
-              </span>
-              <button type="button" disabled={!filtered} onClick={clear}>
-                Clear filters
-              </button>
-              <label className="wiz-catalog-group-by">
-                <span>Group by</span>
-                <select value={grouping.key} onChange={(event) => setGroupBy(event.target.value)}>
-                  {model.groupings.map((entry) => (
-                    <option key={entry.key} value={entry.key}>
-                      {entry.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {shown.length === 0 && <EmptyState title={`No ${noun} matches`}>Clear the filters or try other words.</EmptyState>}
-            {groups.map((group) => (
-              <section key={group.value} className="wiz-catalog-group" aria-label={group.label}>
-                <h4>
-                  {group.label} <span className="wiz-catalog-count">{group.items.length}</span>
-                </h4>
-                <ul className="wiz-catalog-grid">
-                  {group.items.map((item) => (
-                    <li key={model.idOf(item)}>{renderItem(item)}</li>
-                  ))}
-                </ul>
-              </section>
-            ))}
+      <div className="wiz-catalog-body">
+        <aside className="wiz-catalog-filters" aria-label="Filters">
+          {facets.map((facet) => (
+            <FacetFilter key={facet.key} facet={facet} onToggle={(value) => setStoredPicks(togglePick(picks, facet.key, value))} />
+          ))}
+        </aside>
+        <div className="wiz-catalog-results">
+          <div className="wiz-catalog-bar">
+            <span className="meta" role="status">
+              {filtered ? `${shown.length} of ${plural(items.length, noun)}` : plural(items.length, noun)}
+            </span>
+            <button type="button" disabled={!filtered} onClick={clear}>
+              Clear filters
+            </button>
+            <label className="wiz-catalog-group-by">
+              <span>Group by</span>
+              <select value={grouping.key} onChange={(event) => setGroupBy(event.target.value)}>
+                {model.groupings.map((entry) => (
+                  <option key={entry.key} value={entry.key}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
+          {shown.length === 0 && <EmptyState title={`No ${noun} matches`}>Clear the filters or try other words.</EmptyState>}
+          {groups.map((group) => (
+            <section key={group.value} className="wiz-catalog-group" aria-label={group.label}>
+              <h4>
+                {group.label} <span className="wiz-catalog-count">{group.items.length}</span>
+              </h4>
+              <ul className="wiz-catalog-grid">
+                {group.items.map((item) => (
+                  <li key={model.idOf(item)}>{renderItem(item)}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       </div>
-    </div>,
-    document.body
+    </DialogLayer>
   );
 }

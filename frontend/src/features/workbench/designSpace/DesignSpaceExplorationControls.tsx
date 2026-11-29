@@ -13,6 +13,7 @@ import { useExplorationInputStore } from "./explorationInputStore";
 import { useExplorationStore } from "./explorationStore";
 import { explorationInputProblem } from "./explorationModel";
 import { ScopeInput } from "./ScopeInput";
+import { EXPLORATION_SCOPE_TITLE, EXPLORATION_TIMEOUT_TITLE, MAX_FECS_TITLE } from "../controls/settingTips";
 
 interface Props {
   resources: JobTypeResources;
@@ -100,8 +101,8 @@ export function DesignSpaceExplorationControls({ resources, busy, onExplore, onS
             Edit in the specification pane
           </button>
         </span>
-        <span className="step-setting step-scope">
-          <label className="step-setting-label" htmlFor="design-space-scope">
+        <span className="step-setting step-scope" title={EXPLORATION_SCOPE_TITLE}>
+          <label className="step-setting-label has-tip" htmlFor="design-space-scope">
             Scope
           </label>
           <ScopeInput id="design-space-scope" value={scope} onChange={setScope} disabled={busy} />
@@ -110,7 +111,7 @@ export function DesignSpaceExplorationControls({ resources, busy, onExplore, onS
 
       <StepRow label="Setup">
         <EntrySeedField disabled={busy} />
-        <Setting label="Max FECs" title="Stop after this many FECs; empty explores every FEC of the design space">
+        <Setting label="Max FECs" title={MAX_FECS_TITLE}>
           <span className="step-number" style={{ "--field-ch": 6 } as CSSProperties}>
             <NumberField integer min={1} value={maxFecs} placeholder="every" ariaLabel="Max FECs" disabled={busy} onChange={(value) => setMaxFecs(value === null ? null : Math.max(1, value))} />
           </span>
@@ -124,7 +125,7 @@ export function DesignSpaceExplorationControls({ resources, busy, onExplore, onS
           width={5}
           value={timeoutSeconds}
           disabled={busy}
-          title="How long the search may run; the FECs found until then are kept"
+          title={EXPLORATION_TIMEOUT_TITLE}
           onChange={setTimeoutSeconds}
         />
       </StepRow>

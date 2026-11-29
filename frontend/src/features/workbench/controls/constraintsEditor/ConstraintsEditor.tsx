@@ -9,6 +9,8 @@ import { findParseFailure, type ModelOptions } from "./fieldModel";
 
 export type ConstraintsEditorTab = "form" | "yaml";
 
+const SHOW_KEYS_TITLE = "Show each setting's key in the YAML beside its name; the choice is kept in this browser.";
+
 export interface ConstraintsEditorProps extends ModelOptions {
   /** The YAML text. The editor keeps no copy: it shows this text and reports every change. */
   text: string;
@@ -42,9 +44,9 @@ export function ConstraintsEditor({ text, onTextChange, initialTab = "form", lab
           {failure ? <span className="ce-tab-flag" title="The YAML does not parse">!</span> : null}
         </button>
         {tab === "form" ? (
-          <label className="check ce-keys-toggle">
-            <input type="checkbox" checked={showKeys} onChange={(event) => setShowKeys(event.target.checked)} />
-            <span>Show technical names</span>
+          <label className="check ce-keys-toggle" title={SHOW_KEYS_TITLE}>
+            <input type="checkbox" checked={showKeys} aria-description={SHOW_KEYS_TITLE} onChange={(event) => setShowKeys(event.target.checked)} />
+            <span className="has-tip">Show technical names</span>
           </label>
         ) : null}
       </div>

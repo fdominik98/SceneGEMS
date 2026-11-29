@@ -16,7 +16,7 @@ import { PageEntryStatus } from "../pages/PageEntryStatus";
 import { PageInputPanel } from "../pages/PageInputPanel";
 import { inputOfFile, trajectoriesOfTrajectoryPage, trajectoryContentOfDocument } from "../pages/pageHandoff";
 import { useSimulationPageStore, type PageInput } from "../pages/pageStore";
-import { StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
+import { Setting, StepPanel, StepRow, type StepNotice, type StepStatus } from "../pages/StepPanel";
 import { NO_INPUT_STATUS, readyStatus } from "../pages/stepWords";
 
 interface Props {
@@ -141,8 +141,7 @@ export function SimulationRunPanel({ streamControls, colregsConstraintsContent }
             Start
           </button>
         ) : plan !== null ? (
-          <label className="step-setting" title={pacedOnWorkerNode ? "The pace the worker node runs the simulation at while you watch" : "SITL runs free at the job's speedup, so this is the speed the arriving run plays at here, as the playback bar's"}>
-            <span className="step-setting-label">Watch at</span>
+          <Setting label="Watch at" title={pacedOnWorkerNode ? "The pace the worker node runs the simulation at while you watch" : "SITL runs free at the job's speedup, so this is the speed the arriving run plays at here, as the playback bar's"}>
             <select
               value={pacedOnWorkerNode ? run.speed : playbackSpeed}
               onChange={(e) => (pacedOnWorkerNode ? streamControls.setClusterRunSpeed(Number(e.target.value)) : streamControls.setSpeed(Number(e.target.value)))}
@@ -153,7 +152,7 @@ export function SimulationRunPanel({ streamControls, colregsConstraintsContent }
                 </option>
               ))}
             </select>
-          </label>
+          </Setting>
         ) : null}
         <button type="button" onClick={streamControls.stopSimulationOnCluster}>
           Stop

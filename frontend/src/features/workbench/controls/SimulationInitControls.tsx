@@ -46,6 +46,27 @@ import {
   type VesselInitConnectionDraft,
 } from "./simulationInitConfig";
 import { vesselNameOf, vesselRole } from "../../../domain/simulation/actorNaming";
+import {
+  AGENT_TOPIC_TITLE,
+  ASV_SYSTEM_TITLE,
+  CONTROL_LAYER_TITLE,
+  GAZEBO_MODEL_TITLE,
+  PACE_TITLE,
+  SIMULATOR_TITLE,
+  VESSEL_KIND_TITLE,
+  VESSEL_MODEL_TITLE,
+  WAVE_TITLES,
+  WIND_TITLES,
+} from "./settingTips";
+
+/** A column of a setup table whose header explains what its cells set. */
+function TipHeader({ label, title }: { label: string; title: string }) {
+  return (
+    <th title={title}>
+      <span className="has-tip">{label}</span>
+    </th>
+  );
+}
 
 const SDF_FILE_ACCEPT = ".sdf,.xml,.world,.model,text/xml,application/xml";
 
@@ -365,7 +386,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
 
   return (
     <StepRow label="Setup">
-      <Setting label="Simulator">
+      <Setting label="Simulator" title={SIMULATOR_TITLE}>
         <select value={simulatorType} disabled={disabled} onChange={(e) => setSimulatorType(e.target.value as GlobalSimulatorType)}>
           {GLOBAL_SIMULATOR_TYPES.map((type) => (
             <option key={type} value={type}>
@@ -384,7 +405,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
           width={3}
           value={simulationSpeed}
           disabled={disabled}
-          title={`Real-time factor of an attended or an ArduPilot run, ${SIMULATION_SPEED_MIN} to ${SIMULATION_SPEED_MAX}`}
+          title={PACE_TITLE}
           onChange={setSimulationSpeed}
         />
       ) : null}
@@ -395,9 +416,9 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
           <thead>
             <tr>
               <th>Vessel</th>
-              <th>Kind</th>
-              <th>ASV system</th>
-              <th>Control layer</th>
+              <TipHeader label="Kind" title={VESSEL_KIND_TITLE} />
+              <TipHeader label="ASV system" title={ASV_SYSTEM_TITLE} />
+              <TipHeader label="Control layer" title={CONTROL_LAYER_TITLE} />
             </tr>
           </thead>
           <tbody>
@@ -412,7 +433,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                       <VesselLabel id={draft.vesselId} ownShip={ownShipIds.has(draft.vesselId)} />
                     </td>
                     <td>
-                      <select aria-label={`Kind of ${name}`} value={draft.context} disabled={disabled} onChange={(e) => updateKind(draft.vesselId, e.target.value as SimulationContext)}>
+                      <select aria-label={`Kind of ${name}`} title={VESSEL_KIND_TITLE} value={draft.context} disabled={disabled} onChange={(e) => updateKind(draft.vesselId, e.target.value as SimulationContext)}>
                         <option value="simulation">Simulated</option>
                         <option value="real">Real vessel</option>
                       </select>
@@ -420,6 +441,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                     <td>
                       <select
                         aria-label={`ASV system of ${name}`}
+                        title={ASV_SYSTEM_TITLE}
                         value={draft.asvSystem}
                         disabled={disabled}
                         onChange={(e) => updateConnection(draft.vesselId, "asvSystem", e.target.value as AsvSystem)}
@@ -444,7 +466,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                           aria-label={`Control layer of ${name}`}
                           value={draft.controlLayer}
                           disabled={disabled}
-                          title={controlLayerChoice(stackOptions, simulatorType, draft.asvSystem, draft.controlLayer).reason}
+                          title={[CONTROL_LAYER_TITLE, controlLayerChoice(stackOptions, simulatorType, draft.asvSystem, draft.controlLayer).reason].filter(Boolean).join(" ")}
                           onChange={(e) => updateConnection(draft.vesselId, "controlLayer", e.target.value as ControlLayer)}
                         >
                           {CONTROL_LAYERS.map((layer) => {
@@ -475,16 +497,16 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
       <Disclosure id="simulation:environment" variant="link" headingLevel={null} title="Wind and waves" openTitle="Hide wind and waves" hint={environmentHint} className="step-more">
         <div className="step-more-body">
           <span className="step-more-group">Wind</span>
-          <NumberSetting label="East" unit="m/s" min={-50} max={50} width={5} value={windEast} disabled={disabled} onChange={setWindEast} />
-          <NumberSetting label="North" unit="m/s" min={-50} max={50} width={5} value={windNorth} disabled={disabled} onChange={setWindNorth} />
-          <NumberSetting label="Up" unit="m/s" min={-20} max={20} width={5} value={windUp} disabled={disabled} onChange={setWindUp} />
+          <NumberSetting label="East" unit="m/s" min={-50} max={50} width={5} value={windEast} disabled={disabled} title={WIND_TITLES.east} onChange={setWindEast} />
+          <NumberSetting label="North" unit="m/s" min={-50} max={50} width={5} value={windNorth} disabled={disabled} title={WIND_TITLES.north} onChange={setWindNorth} />
+          <NumberSetting label="Up" unit="m/s" min={-20} max={20} width={5} value={windUp} disabled={disabled} title={WIND_TITLES.up} onChange={setWindUp} />
           <span className="step-row-full" aria-hidden />
           <span className="step-more-group">Waves</span>
-          <NumberSetting label="Amplitude" unit="m" min={0} max={20} width={5} value={wave.amplitude} disabled={disabled} onChange={(v) => updateWave({ amplitude: v })} />
-          <NumberSetting label="Period" unit="s" min={0.5} max={60} width={5} value={wave.period} disabled={disabled} onChange={(v) => updateWave({ period: v })} />
-          <NumberSetting label="Steepness" min={0} max={1} width={4} value={wave.steepness} disabled={disabled} onChange={(v) => updateWave({ steepness: v })} />
-          <NumberSetting label="Going east" unit="m/s" min={-50} max={50} width={5} value={wave.east} disabled={disabled} onChange={(v) => updateWave({ east: v })} />
-          <NumberSetting label="Going north" unit="m/s" min={-50} max={50} width={5} value={wave.north} disabled={disabled} onChange={(v) => updateWave({ north: v })} />
+          <NumberSetting label="Amplitude" unit="m" min={0} max={20} width={5} value={wave.amplitude} disabled={disabled} title={WAVE_TITLES.amplitude} onChange={(v) => updateWave({ amplitude: v })} />
+          <NumberSetting label="Period" unit="s" min={0.5} max={60} width={5} value={wave.period} disabled={disabled} title={WAVE_TITLES.period} onChange={(v) => updateWave({ period: v })} />
+          <NumberSetting label="Steepness" min={0} max={1} width={4} value={wave.steepness} disabled={disabled} title={WAVE_TITLES.steepness} onChange={(v) => updateWave({ steepness: v })} />
+          <NumberSetting label="Going east" unit="m/s" min={-50} max={50} width={5} value={wave.east} disabled={disabled} title={WAVE_TITLES.east} onChange={(v) => updateWave({ east: v })} />
+          <NumberSetting label="Going north" unit="m/s" min={-50} max={50} width={5} value={wave.north} disabled={disabled} title={WAVE_TITLES.north} onChange={(v) => updateWave({ north: v })} />
         </div>
       </Disclosure>
 
@@ -502,7 +524,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
               <thead>
                 <tr>
                   <th>Vessel</th>
-                  <th>Topic</th>
+                  <TipHeader label="Topic" title={AGENT_TOPIC_TITLE} />
                 </tr>
               </thead>
               <tbody>
@@ -513,7 +535,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                     </td>
                     <td>
                       {draft.context === "real" ? (
-                        <input aria-label={`Topic of ${vesselText(draft.vesselId, ownShipIds.has(draft.vesselId))}`} title="Where the agent on board the vessel publishes" value={draft.topic} disabled={disabled} onChange={(e) => updateConnection(draft.vesselId, "topic", e.target.value)} />
+                        <input aria-label={`Topic of ${vesselText(draft.vesselId, ownShipIds.has(draft.vesselId))}`} title={AGENT_TOPIC_TITLE} value={draft.topic} disabled={disabled} onChange={(e) => updateConnection(draft.vesselId, "topic", e.target.value)} />
                       ) : (
                         <span className="step-value-note" title="A simulated vessel gets its topic from the job that runs it: the vessel's name and the job's id">
                           set by the job
@@ -544,8 +566,8 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                 <thead>
                   <tr>
                     <th>Vessel</th>
-                    <th>Vessel model</th>
-                    <th>Gazebo model</th>
+                    <TipHeader label="Vessel model" title={VESSEL_MODEL_TITLE} />
+                    <TipHeader label="Gazebo model" title={GAZEBO_MODEL_TITLE} />
                   </tr>
                 </thead>
                 <tbody>
@@ -560,7 +582,7 @@ export function SimulationInitControls({ streamControls, onSetupChange, attended
                         </td>
                         <td>
                           {presets.length > 0 ? (
-                            <select aria-label={`Vessel model of ${name}`} value={chosen?.id ?? ""} disabled={disabled} onChange={(e) => chooseVesselModel(draft.vesselId, e.target.value)}>
+                            <select aria-label={`Vessel model of ${name}`} title={VESSEL_MODEL_TITLE} value={chosen?.id ?? ""} disabled={disabled} onChange={(e) => chooseVesselModel(draft.vesselId, e.target.value)}>
                               <option value="">Automatic</option>
                               {presets.map((preset) => (
                                 <option key={preset.id} value={preset.id}>

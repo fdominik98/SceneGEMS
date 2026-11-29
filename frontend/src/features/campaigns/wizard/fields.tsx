@@ -1,9 +1,25 @@
 import { useId, useState, type ReactNode } from "react";
 import type { CatalogParameter, StepMonitor } from "../../../domain/cluster/campaignApi";
 import type { Reason } from "./reasons";
+import { constraintText, defaultText, monitorTip, parameterTip } from "./fieldTips";
 import { UNLIMITED_FAILURE_BUDGET, type FailureBudgetDraft } from "./wizardState";
 
-/** Form pieces of the wizard: labelled fields with their reasons, number inputs, and an input for each catalog parameter type. */
+/**
+ * Form pieces of the wizard: labelled fields with their reasons, number inputs, and an input for each catalog parameter type.
+ * Every field explains itself in a tooltip on its name (`has-tip`), whether or not the wizard shows its explanations.
+ */
+
+/** A name whose tooltip says what it means; plain text without a tip. */
+export function Tip({ tip, children }: { tip?: string; children: ReactNode }) {
+  if (!tip) {
+    return <>{children}</>;
+  }
+  return (
+    <span className="has-tip" title={tip}>
+      {children}
+    </span>
+  );
+}
 
 export function FieldIssues({ reasons, showField = false }: { reasons: readonly Reason[] | undefined; showField?: boolean }) {
   if (!reasons || reasons.length === 0) {
@@ -31,9 +47,11 @@ const MONITOR_CHOICES: { value: StepMonitor; label: string; hint: (output: strin
 export function MonitorChoice({ name, legend, output, value, onChange }: { name: string; legend: string; output: string; value: StepMonitor; onChange: (value: StepMonitor) => void }) {
   return (
     <fieldset className="wiz-choice">
-      <legend>{legend}</legend>
+      <legend>
+        <Tip tip={monitorTip(output)}>{legend}</Tip>
+      </legend>
       {MONITOR_CHOICES.map((choice) => (
-        <label key={choice.value} className={`wiz-option${value === choice.value ? " wiz-option--on" : ""}`}>
+        <label key={choice.value} className={`wiz-option${value === choice.value ? " wiz-option--on" : ""}`} title={choice.hint(output)}>
           <input type="radio" name={name} checked={value === choice.value} onChange={() => onChange(choice.value)} />
           <span>
             <strong>{choice.label}</strong>
@@ -48,6 +66,8 @@ export function MonitorChoice({ name, legend, output, value, onChange }: { name:
 export interface FieldProps {
   label: ReactNode;
   hint?: ReactNode;
+  /** The tooltip of the field's name: what it does. The hint when left out and the hint is text. */
+  tip?: string;
   issues?: readonly Reason[];
   htmlFor?: string;
   children: ReactNode;
@@ -55,12 +75,13 @@ export interface FieldProps {
   inline?: boolean;
 }
 
-export function Field({ label, hint, issues, htmlFor, children, inline }: FieldProps) {
+export function Field({ label, hint, tip, issues, htmlFor, children, inline }: FieldProps) {
   const invalid = issues !== undefined && issues.length > 0;
+  const explained = tip ?? (typeof hint === "string" ? hint : undefined);
   return (
     <div className={`wiz-field${inline ? " wiz-field--inline" : ""}${invalid ? " wiz-field--invalid" : ""}`}>
       <label className="wiz-label" htmlFor={htmlFor}>
-        {label}
+        <Tip tip={explained}>{label}</Tip>
       </label>
       <div className="wiz-control">
         {children}
@@ -86,11 +107,13 @@ export interface NumberFieldProps {
   invalid?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
+  /** What the value does, for assistive technology (the tooltip of the field's name says it on hover). */
+  ariaDescription?: string;
   suffix?: string;
 }
 
 /** A number input that keeps what is typed until it reads as a number; an empty box is null. */
-export function NumberField({ id, value, onChange, integer, min, max, placeholder, invalid, disabled, ariaLabel, suffix }: NumberFieldProps) {
+export function NumberField({ id, value, onChange, integer, min, max, placeholder, invalid, disabled, ariaLabel, ariaDescription, suffix }: NumberFieldProps) {
   const [draft, setDraft] = useState(formatNumber(value));
   const [seen, setSeen] = useState(value);
   if (value !== seen) {
@@ -129,6 +152,7 @@ export function NumberField({ id, value, onChange, integer, min, max, placeholde
         placeholder={placeholder}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-description={ariaDescription}
         aria-invalid={invalid || unreadable ? true : undefined}
         className={invalid || unreadable ? "wiz-input-invalid" : undefined}
         onChange={(event) => commit(event.target.value)}
@@ -143,14 +167,14 @@ export function NumberField({ id, value, onChange, integer, min, max, placeholde
  * unlimited class is never abandoned, so a scenario that never gives a valid scene runs until a stop condition or
  * the operator ends the campaign.
  */
-export function FailureBudgetField({ id, value, invalid, onChange }: { id: string; value: FailureBudgetDraft; invalid?: boolean; onChange: (value: FailureBudgetDraft) => void }) {
+export function FailureBudgetField({ id, value, invalid, ariaLabel, onChange }: { id: string; value: FailureBudgetDraft; invalid?: boolean; ariaLabel?: string; onChange: (value: FailureBudgetDraft) => void }) {
   const unlimited = value === UNLIMITED_FAILURE_BUDGET;
   const [replaced, setReplaced] = useState<number | null>(null);
   return (
     <span className="wiz-budget">
       <span className="wiz-budget-row">
-        <NumberField id={id} integer min={0} value={unlimited ? null : value} placeholder={unlimited ? "unlimited" : undefined} disabled={unlimited} invalid={invalid} onChange={onChange} />
-        <label className="wiz-check">
+        <NumberField id={id} integer min={0} value={unlimited ? null : value} placeholder={unlimited ? "unlimited" : undefined} disabled={unlimited} invalid={invalid} ariaLabel={ariaLabel} onChange={onChange} />
+        <label className="wiz-check" title="Never abandon the FEC: dropped and failed cases are replaced until its quota is complete.">
           <input
             type="checkbox"
             checked={unlimited}
@@ -169,31 +193,6 @@ export function FailureBudgetField({ id, value, invalid, onChange }: { id: strin
       {unlimited && <span className="wiz-hint wiz-hint--warn wiz-budget-note">Never abandoned: it runs until its quota is complete, a stop condition of the Policy step ends the campaign, or you stop it.</span>}
     </span>
   );
-}
-
-function constraintText(parameter: CatalogParameter): string {
-  const parts: string[] = [];
-  if (parameter.minimum !== null && parameter.minimum !== undefined) {
-    parts.push(`at least ${parameter.minimum}`);
-  }
-  if (parameter.exclusive_minimum !== null && parameter.exclusive_minimum !== undefined) {
-    parts.push(`above ${parameter.exclusive_minimum}`);
-  }
-  if (parameter.maximum !== null && parameter.maximum !== undefined) {
-    parts.push(`at most ${parameter.maximum}`);
-  }
-  return parts.join(", ");
-}
-
-function defaultText(parameter: CatalogParameter): string | undefined {
-  const { default: fallback } = parameter;
-  if (fallback === null || fallback === undefined) {
-    return undefined;
-  }
-  if (typeof fallback === "object") {
-    return Array.isArray(fallback) ? fallback.join(", ") : undefined;
-  }
-  return String(fallback);
 }
 
 function MapInput({ value, onChange }: { value: Record<string, number>; onChange: (value: Record<string, number> | undefined) => void }) {
@@ -254,6 +253,7 @@ export function ParameterInput({ parameter, value, onChange, issues, absentText 
   const fallback = defaultText(parameter);
   const placeholder = fallback ?? (parameter.required ? "required" : (absentText ?? "left out"));
   const constraints = constraintText(parameter);
+  const tip = parameterTip(parameter, absentText);
   const hint = (
     <>
       {parameter.description}
@@ -343,7 +343,7 @@ export function ParameterInput({ parameter, value, onChange, issues, absentText 
       control = <span className="meta">This value is set in the YAML.</span>;
   }
   return (
-    <Field label={label} htmlFor={id} hint={hint} issues={issues}>
+    <Field label={label} htmlFor={id} hint={hint} tip={tip} issues={issues}>
       {control}
     </Field>
   );

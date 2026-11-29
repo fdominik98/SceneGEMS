@@ -305,7 +305,7 @@ def run_gz_custom(
             thrusters[vessel.id] = thruster_constants(dynamics)
             models[vessel.id] = agent_name
             vessels[vessel.id] = vessel
-        steps = steps if steps is not None else int(round(trajectories.timespan / dt))
+        steps = steps if steps is not None else trajectories.steps_to_last_scene(dt)
         link.connect(connect_timeout_s)
         result = run_gz_lockstep(link, models, participants, autopilots, vessels, thrusters, dt, steps, simulation.environment.seed, control_dt=control_dt, on_step=on_step)
     finally:

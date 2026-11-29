@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { outputRowSchema } from "../../../domain/cluster/historyApi";
 import { artifactRefSchema } from "../../../domain/cluster/schemas";
-import { sampleArtifactRef, sampleDroppedOutput, sampleSceneOutput, sampleSimulationOutput, sampleTrajectoryOutput } from "../../../test/fixtures/historyViews";
-import { baseName, configRefOf, itemFromOutput, itemFromUpload, outputProblem, outputUsable, sameOutput, scenarioFromUpload, uniqueName, uploadHoursLeft, uploadNote } from "./inputItems";
+import { sampleArtifactRef, sampleDroppedOutput, sampleExploredOutput, sampleSceneOutput, sampleSimulationOutput, sampleTrajectoryOutput } from "../../../test/fixtures/historyViews";
+import {
+  baseName,
+  configRefOf,
+  exploredFecLabel,
+  itemFromOutput,
+  itemFromUpload,
+  itemsFromOutputs,
+  outputProblem,
+  outputUsable,
+  sameOutput,
+  sameScenario,
+  scenarioFromOutput,
+  scenarioFromUpload,
+  scenariosFromOutputs,
+  uniqueName,
+  uploadHoursLeft,
+  uploadNote,
+} from "./inputItems";
 import { fileProblem } from "./useArtifactUpload";
 import { UPLOAD_LIFETIME_MS } from "./wizardState";
 
@@ -123,5 +140,62 @@ describe("fileProblem", () => {
 
   it("takes any text as a functional scenario", () => {
     expect(fileProblem("problem p { }", "functional_scenario")).toBeNull();
+  });
+});
+
+describe("functional scenarios from the FECs an exploration found", () => {
+  const FEC_REF = sampleArtifactRef({ sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 });
+  const FEC = outputRowSchema.parse(sampleExploredOutput({ fec_id: "explored/00012", artifact: FEC_REF }));
+
+  it("reads an explored FEC's id as a number", () => {
+    expect(exploredFecLabel("explored/00012")).toBe("FEC 12");
+    expect(exploredFecLabel("explored/00000")).toBe("FEC 0");
+    expect(exploredFecLabel("2vessel/head_on")).toBe("2vessel/head_on");
+  });
+
+  it("makes a scenario with the entry's name, quota 1, failure budget 0 and its source", () => {
+    const scenario = scenarioFromOutput("Two vessels", "x1", FEC, []);
+    expect(scenario).toMatchObject({
+      name: "Two vessels FEC 12",
+      fileName: "FEC 12 of Two vessels",
+      source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00012" },
+      ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 },
+      quota: 1,
+      failureBudget: 0,
+      uploadedAt: null,
+    });
+    expect(scenario?.ref).not.toHaveProperty("pointer");
+  });
+
+  it("keeps the name free of slashes, within 200 characters and apart from the names there are", () => {
+    expect(scenarioFromOutput("a/b", "x1", FEC, [])?.name).toBe("a_b FEC 12");
+    expect(scenarioFromOutput("Two vessels", "x1", FEC, ["Two vessels FEC 12"])?.name).toBe("Two vessels FEC 12 2");
+    const long = scenarioFromOutput("x".repeat(300), "x1", FEC, []);
+    expect(long?.name.length).toBeLessThanOrEqual(200);
+    expect(long?.name.endsWith(" FEC 12")).toBe(true);
+  });
+
+  it("takes only a functional scenario that exists", () => {
+    expect(scenarioFromOutput("X", "x1", SCENE, [])).toBeNull();
+    expect(scenarioFromOutput("X", "x1", outputRowSchema.parse(sampleExploredOutput({ artifact: null })), [])).toBeNull();
+  });
+
+  it("adds each FEC once: not again for the same entry and FEC, nor for the same content", () => {
+    const first = scenariosFromOutputs([], "Two vessels", "x1", [FEC, FEC]);
+    expect(first).toHaveLength(1);
+    expect(sameScenario(first[0], "x1", FEC)).toBe(true);
+    expect(scenariosFromOutputs(first, "Two vessels", "x1", [FEC])).toEqual([]);
+    // The same text in another entry is the same functional scenario
+    expect(scenariosFromOutputs(first, "Other", "x9", [FEC])).toEqual([]);
+    const upload = scenarioFromUpload("mine.problem", artifactRefSchema.parse(sampleArtifactRef({ sha256: "c".repeat(64), kind: "functional_scenario" })), [], NOW);
+    expect(scenariosFromOutputs([upload], "Two vessels", "x1", [FEC]).map((scenario) => scenario.name)).toEqual(["Two vessels FEC 12"]);
+  });
+});
+
+describe("items from the outputs of an entry", () => {
+  it("adds each usable output once and names them apart", () => {
+    const made = itemsFromOutputs([], "Scenes", "c1", "scene_generation", [SCENE, SCENE, DROPPED], ["scene"]);
+    expect(made.map((item) => item.name)).toEqual(["Scenes case 2"]);
+    expect(itemsFromOutputs(made, "Scenes", "c1", "scene_generation", [SCENE], ["scene"])).toEqual([]);
   });
 });

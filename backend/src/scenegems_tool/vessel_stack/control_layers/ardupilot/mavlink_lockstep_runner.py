@@ -288,7 +288,7 @@ def run_mavlink_stack(
             parameters=parameters.resolve(software, vessel, trajectories, dt),
         )
         vessels[vessel.id] = vessel
-    steps = steps if steps is not None else int(round(trajectories.timespan / dt))
+    steps = steps if steps is not None else trajectories.steps_to_last_scene(dt)
     try:
         participants = {vessel_id: hosting.asv_system(request) for vessel_id, request in requests.items()}
         result = run_mavlink_lockstep(links, participants, vessels, dt, steps, simulation.environment.seed, start_boot_s=start_boot_s, on_step=on_step, passive=frozenset(passive))

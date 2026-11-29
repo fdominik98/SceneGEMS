@@ -136,6 +136,17 @@ describe("SceneGenerationControls", () => {
     expect(props.onLivePreviewChange).toHaveBeenCalledWith(false);
   });
 
+  it("explains every generation setting in its tooltip", () => {
+    renderControls();
+    const setup = screen.getByRole("group", { name: "Setup" });
+    for (const name of ["Seed", "Timeout", "Low TCPA", "Live preview"]) {
+      const label = within(setup).getByText(name);
+      expect(label, name).toHaveClass("has-tip");
+      expect(label.closest("[title]")?.getAttribute("title")?.length ?? 0, name).toBeGreaterThan(40);
+    }
+    expect(within(setup).getByRole("checkbox", { name: "Low TCPA" })).toHaveAttribute("aria-description", expect.stringMatching(/closest point of approach/));
+  });
+
   it("goes on to trajectory generation only with a valid scene, and offers no simulation of a bare scene", async () => {
     const user = userEvent.setup();
     const props = renderControls({ scene: VALID_SCENE });

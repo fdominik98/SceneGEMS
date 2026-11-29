@@ -18,6 +18,17 @@ const VESSEL_TYPES = [
   "",
 ].join("\n");
 
+describe("the explanations of the form", () => {
+  it("marks a column the YAML explains and gives each of its cells the explanation", () => {
+    render(<ConstraintsForm text={VESSEL_TYPES} onTextChange={() => undefined} tableMinRows={1} />);
+    expect(screen.getByText("Block coefficient", { selector: ".ce-column-label" })).toHaveClass("has-tip");
+    const cell = screen.getByRole("textbox", { name: "MiniUSV block_coefficient" });
+    expect(cell).toHaveAttribute("title", expect.stringMatching(/Hull fullness/));
+    expect(cell).toHaveAttribute("aria-description", expect.stringMatching(/Hull fullness/));
+    expect(screen.getByRole("combobox", { name: "MiniUSV steering_type" })).toHaveAttribute("aria-description", expect.stringMatching(/How the vessel turns/));
+  });
+});
+
 describe("the steering type choice list", () => {
   it("offers the three steering types and writes the picked one to the YAML", () => {
     const onTextChange = vi.fn();

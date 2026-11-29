@@ -10,6 +10,7 @@ from scenegems_tool.assurance.pipeline.payload_builder import (
     PayloadError,
     required_fingerprints,
     scenario_content_of,
+    stack_key,
     trajectories_of_trajectory_result,
     validate_payload,
 )
@@ -205,3 +206,29 @@ def test_monitor_submissions_take_their_graphs_priorities():
     simulate = builder.submission(Step(PipelineStage.SIMULATE, 0, 0), builder.simulation(1, 0, {"trajectory_data": REFERENCE}), "k3", EXPECTED)
     assert (scene.priority, planned.priority, simulate.priority) == (11, 13, 14)
     assert scene.job_type == JobType.MONITORING_POST_HOC and set(scene.requirements.fingerprints) == set(required_fingerprints(["monitoring"], EXPECTED))
+
+
+@pytest.mark.parametrize(
+    "stack",
+    [
+        {"simulation_layer": "kinematic", "mode": "replay", "dt": 1.0},
+        {"simulation_layer": "ardupilot_sim", "mode": "replay", "dt": 1.0},
+        {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "replay"},
+    ],
+    ids=["kinematic", "ardupilot", "custom"],
+)
+def test_a_simulation_payload_names_no_run_length(stack):
+    payload = _builder(runs=[{"stack": stack, "monitor": "post_hoc"}]).simulation(5, 0, {"trajectory_data": {"trajectories": trajectories_data()}})
+    assert "steps" not in payload
+
+
+@pytest.mark.parametrize(
+    "stack",
+    [{"simulation_layer": "kinematic", "mode": "replay"}, {"simulation_layer": "ardupilot_sim", "mode": "replay"}, {"simulation_layer": "gazebo", "control_layer": "custom", "mode": "replay"}],
+    ids=["kinematic", "ardupilot", "custom"],
+)
+def test_the_stack_key_keeps_the_null_steps_the_stored_calibrations_were_keyed_with(stack):
+    config = campaign_config_from_dict(config_dict(runs=[{"stack": stack, "monitor": "post_hoc"}]))
+    key = stack_key(config, 0)
+    assert key["steps"] is None
+    assert key == {**config.execution.runs[0].stack.model_dump(mode="json"), "steps": None}

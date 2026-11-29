@@ -204,7 +204,7 @@ function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undef
     }
   }
   if (draft.input.scenarios.length > 0) {
-    facts.push(fact(plural(draft.input.scenarios.length, "scenario file")));
+    facts.push(fact(plural(draft.input.scenarios.length, "functional scenario")));
   }
   if (facts.length === 0) {
     facts.push(fact("Nothing chosen yet", "warn"));

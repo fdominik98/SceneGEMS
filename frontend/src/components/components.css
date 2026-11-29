@@ -347,3 +347,14 @@
   border-bottom-color: var(--accent);
   color: var(--text);
 }
+
+/*
+ * The name of a setting whose tooltip (its `title`) explains what it does: a dotted underline and the help cursor,
+ * the same look as the monitor's explained labels (`mon-hint`). Every configuration field of the console has one.
+ */
+.has-tip {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--text-dim);
+  text-underline-offset: 2px;
+}

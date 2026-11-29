@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from concrete_level.colregs_monitoring.colregs_monitor import COLREGSMonitor
+from concrete_level.colregs_monitoring.situation_context import COLREGSType
 from concrete_level.models.actor_state import ActorState
 from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.relation import Relation
@@ -24,10 +25,13 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     PHASE_OUTBOUND,
     PHASE_PARALLEL,
     LatchedGiveWayStore,
+    RepairHold,
     build_seed_nodes,
     clone_as_root,
     corridor_shape_ladder,
     detach_node,
+    extend_seed_nodes,
+    failed_pairs,
     failure_give_way_actors,
     first_failure_index,
     follow_step,
@@ -39,6 +43,7 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     repair_window,
     search_seed_corridors,
     seed_desired_heading,
+    seed_goes_on,
     seed_maneuver_finished,
     stand_on_bound_actors,
     window_rejoins,
@@ -66,6 +71,112 @@ def clean_nodes():
 
 def _domain():
     return SimpleNamespace(t0=10.0, along_c=50.0, near_outer=lambda across: abs(across) > 20.0, near_track=lambda across: abs(across) < 5.0)
+
+
+def _latched(nodes) -> LatchedGiveWayStore:
+    store = LatchedGiveWayStore()
+    for node in nodes:
+        store.update(node.monitored_scene_with_results)
+    return store
+
+
+def _seed(target: ActorState, horizon: float):
+    scene = ConcreteScene({OWN_SHIP: ActorState(0.0, 0.0, 8.0, 0.0), TARGET: target})
+    return build_seed_nodes(COLREGSMonitor(scene, constants(), judge_initial_scene=False), 15, horizon)
+
+
+class TestSeedLength:
+    """The seed ends once every give-way ship is back on its track, and at the horizon only when no ship gives way."""
+
+    CROSSING_TARGET = ActorState(3600.0, -3600.0, 8.0, math.pi / 2)
+    PARALLEL_TARGET = ActorState(0.0, 12000.0, 8.0, 0.0)  # 12 km to port on the same course: never an encounter
+
+    def test_a_seed_with_no_give_way_ship_ends_at_the_horizon(self):
+        nodes = _seed(self.PARALLEL_TARGET, 300.0)
+        assert not _latched(nodes).domains()
+        assert nodes[-1].monitored_scene_with_results.timestamp == 300
+
+    def test_a_seed_goes_on_past_the_horizon_until_the_give_way_ship_is_back(self):
+        nodes = _seed(self.CROSSING_TARGET, 60.0)
+        latched = _latched(nodes)
+        assert set(latched.domains()) == {OWN_SHIP}
+        assert nodes[-1].monitored_scene_with_results.timestamp > 60
+        assert seed_maneuver_finished(nodes, latched)
+        assert not seed_maneuver_finished(nodes[:-1], latched), "it ends at the first node it is back"
+
+    def test_the_return_deadline_is_three_times_the_way_round_the_corridor(self):
+        latched = _latched(_seed(self.CROSSING_TARGET, 60.0))
+        domain = latched.domains()[OWN_SHIP]
+        path = max(domain.along_d, domain.along_c) + 2.0 * abs(domain.outer_across)
+        assert latched.return_deadline() == pytest.approx(seed_trajectory.SEED_RETURN_TIME_FACTOR * path / 8.0)
+
+    def test_a_seed_that_cannot_get_back_ends_at_the_return_deadline(self, monkeypatch):
+        monkeypatch.setattr(seed_trajectory, "seed_maneuver_finished", lambda nodes, latched: False)
+        latched = SimpleNamespace(domains=lambda: {OWN_SHIP: object()}, return_deadline=lambda: 900.0)
+
+        def at(timestamp):
+            return [SimpleNamespace(monitored_scene_with_results=SimpleNamespace(timestamp=timestamp))]
+
+        assert seed_goes_on(at(885), latched, horizon=60.0), "the horizon no longer bounds it"
+        assert not seed_goes_on(at(900), latched, horizon=60.0)
+
+    def test_a_seed_whose_give_way_ships_are_back_ends_before_the_horizon(self, monkeypatch):
+        monkeypatch.setattr(seed_trajectory, "seed_maneuver_finished", lambda nodes, latched: True)
+        latched = SimpleNamespace(domains=lambda: {OWN_SHIP: object()}, return_deadline=lambda: 900.0)
+        assert not seed_goes_on([SimpleNamespace(monitored_scene_with_results=SimpleNamespace(timestamp=30))], latched, horizon=3600.0)
+
+
+class TestRepairHold:
+    """A repaired stretch that does not rejoin leaves its vessels turned out: the seed after it holds them until past and clear."""
+
+    PAIR = Relation(OWN_SHIP, TARGET)
+
+    @classmethod
+    def _scene(cls, timestamp, passed=None):
+        states = {} if passed is None else {cls.PAIR: SimpleNamespace(actors_passed_each_other=passed)}
+        return SimpleNamespace(timestamp=timestamp, colregs_state_set=states)
+
+    def test_the_vessels_are_held_until_the_pair_has_passed_and_then_for_good(self):
+        hold = RepairHold({TARGET}, [self.PAIR])
+        assert hold.held(self._scene(0, False), constants()) == {TARGET}
+        assert hold.held(self._scene(90, False), constants()) == {TARGET}, "past the persistence time, but not past each other"
+        assert hold.held(self._scene(105, True), constants()) == set()
+        assert hold.held(self._scene(120, False), constants()) == set(), "once let go, not held again"
+
+    def test_the_vessels_are_held_for_the_heading_persistence_time_at_least(self):
+        persistence = constants().HEADING_PERSISTENCE_TIME
+        hold = RepairHold({TARGET}, [self.PAIR])
+        assert hold.held(self._scene(30, True), constants()) == {TARGET}
+        assert hold.held(self._scene(30 + persistence - 1, True), constants()) == {TARGET}
+        assert hold.held(self._scene(30 + persistence, True), constants()) == set()
+
+    def test_a_pair_the_monitor_does_not_track_does_not_keep_them(self):
+        hold = RepairHold({TARGET}, [self.PAIR])
+        hold.held(self._scene(0), constants())
+        assert hold.held(self._scene(constants().HEADING_PERSISTENCE_TIME), constants()) == set()
+
+    def test_the_failed_pairs_leave_rules_kept_per_vessel_out(self):
+        failed = {self.PAIR: ["Rule 8(d)"], Relation(TARGET, TARGET): ["Rule 17"], Relation(OWN_SHIP, OWN_SHIP): []}
+        node = SimpleNamespace(monitor_result_map_set=SimpleNamespace(get_failed_rules=lambda: failed))
+        assert failed_pairs(node) == [self.PAIR]
+
+    def test_the_seed_on_from_a_repair_keeps_a_held_vessel_on_its_heading(self):
+        """The own ship gives way to a crossing target and starts its outbound turn at node ``turn``."""
+        scene = ConcreteScene({OWN_SHIP: ActorState(0.0, 0.0, 8.0, 0.0), TARGET: TestSeedLength.CROSSING_TARGET})
+        monitor = COLREGSMonitor(scene, constants(), judge_initial_scene=False)
+        seed = build_seed_nodes(monitor, 15, 60.0)
+        turn = next(index for index, node in enumerate(seed) if abs(node.heading_steps.get(OWN_SHIP, 0.0)) > 1e-9)
+        headings = original_headings_from_root(seed[0])
+        free = extend_seed_nodes(seed[:turn], monitor, headings, 15, 60.0)
+        held = extend_seed_nodes(seed[:turn], monitor, headings, 15, 60.0, hold=RepairHold({OWN_SHIP}, []))
+
+        def heading(nodes, index):
+            return nodes[index].scene[OWN_SHIP].heading
+
+        assert heading(free, turn) != heading(free, turn - 1), "without a hold it turns where the seed did"
+        steps = constants().HEADING_PERSISTENCE_TIME // 15 + 1  # 70 s: held for five steps of 15 s
+        assert all(heading(held, turn + k) == heading(held, turn - 1) for k in range(steps))
+        assert heading(held, turn + steps) != heading(held, turn - 1), "let go, it follows its corridor"
 
 
 class TestPhases:
@@ -132,22 +243,62 @@ class TestFailures:
         """Rule 17 is keyed by the target with itself: the repair has to steer the target, not the own ship."""
         failed = [relation for relation, rules in failing_nodes[31].monitor_result_map_set.get_failed_rules().items() if rules]
         assert failed == [Relation(TARGET, TARGET)]
-        assert failure_give_way_actors(failing_nodes[31]) == {TARGET}
+        assert failure_give_way_actors(failing_nodes, 31) == {TARGET}
 
     def test_a_rule_of_an_encounter_frees_its_give_way_actors(self, clean_nodes):
         results = SimpleNamespace(get_failed_rules=lambda: {Relation(OWN_SHIP, TARGET): ["a failed rule"]})
         node = SimpleNamespace(monitor_result_map_set=results, monitored_scene_with_results=clean_nodes[10].monitored_scene_with_results)
-        assert failure_give_way_actors(node) == {OWN_SHIP}
+        assert failure_give_way_actors([node], 0) == {OWN_SHIP}
 
     def test_a_vessel_rule_can_be_repaired_after_every_encounter_is_over(self, failing_nodes):
         """With every context OTHER nobody gives way; the fallback freed no one and the repair gave up."""
         results = SimpleNamespace(get_failed_rules=lambda: {Relation(TARGET, TARGET): ["a failed rule"]})
         over = SimpleNamespace(situation_context_set={})
         node = SimpleNamespace(monitor_result_map_set=results, monitored_scene_with_results=over)
-        assert failure_give_way_actors(node) == {TARGET}
+        assert failure_give_way_actors([node], 0) == {TARGET}
 
     def test_without_a_failed_rule_every_live_give_way_actor_is_named(self, clean_nodes):
-        assert failure_give_way_actors(clean_nodes[10]) == {OWN_SHIP}
+        assert failure_give_way_actors(clean_nodes, 10) == {OWN_SHIP}
+
+    def test_a_rule_of_an_encounter_that_is_over_frees_the_vessel_that_gave_way_in_it(self):
+        """Rule 8(d) is checked until the vessels are past and clear, after their encounter has reverted to OTHER.
+
+        The live give-way vessel (here the own ship, giving way in another encounter) is not the one that
+        owed the room: the target gave way in this pair while it was still in a situation.
+        """
+        pair = Relation(OWN_SHIP, TARGET)
+
+        def context(situation_type, give_way=()):
+            return SimpleNamespace(situation_type=situation_type, actors=(OWN_SHIP, TARGET), is_give_way_actor=lambda actor: actor in give_way)
+
+        def node(contexts, failed=()):
+            results = SimpleNamespace(get_failed_rules=lambda: {relation: ["Rule 8(d)"] for relation in failed})
+            return SimpleNamespace(monitor_result_map_set=results, monitored_scene_with_results=SimpleNamespace(situation_context_set=contexts))
+
+        other_encounter = context(COLREGSType.CROSSING_FROM_PORT, give_way=(OWN_SHIP,))
+        nodes = [
+            node({pair: context(COLREGSType.OTHER)}),
+            node({pair: context(COLREGSType.OVERTAKING_TO_PORT, give_way=(TARGET,)), "another pair": other_encounter}),
+            node({pair: context(COLREGSType.OTHER), "another pair": other_encounter}),
+            node({pair: context(COLREGSType.OTHER), "another pair": other_encounter}, failed=(pair,)),
+        ]
+        assert failure_give_way_actors(nodes, 3) == {TARGET}
+        assert failure_give_way_actors(nodes[:1] + nodes[2:], 2) == {OWN_SHIP}, "a pair never in a situation falls back to the live give-way vessels"
+
+    @pytest.mark.slow
+    def test_the_overtaking_ship_is_freed_once_its_overtaking_is_over(self):
+        """The three-vessel scene on its default corridors: Rule 8(d) fails between the own ship and TS1 at 630 s.
+
+        TS1 overtook the own ship until 615 s; the own ship gives way to TS2. Freeing the own ship left no
+        repair that could pass the step, whatever it did from 330 s on; TS1 is the vessel to steer.
+        """
+        scene = _three_vessel_scene()
+        nodes = build_seed_nodes(COLREGSMonitor(scene, constants(), judge_initial_scene=False), 15, 3600.0)
+        failure = first_failure_index(nodes)
+        vessels = {vessel.name: vessel for vessel in scene.vessels}
+        assert failure == 42
+        assert nodes[failure].monitor_result_map_set.get_failed_rules()[Relation(vessels["os"], vessels["ts1"])]
+        assert failure_give_way_actors(nodes, failure) == {vessels["ts1"]}
 
     @pytest.mark.parametrize("extra_phase", [False, True])
     def test_the_repair_window_surrounds_the_failure(self, failing_nodes, extra_phase):
@@ -229,9 +380,11 @@ class TestHeadOnWhileOvertaken:
         return [math.degrees(node.scene[vessels[name]].heading) for node in nodes]
 
     def test_the_seed_fails_no_rule(self, seed):
+        """It runs past the 720 s horizon it is given, to 885 s, where every give-way ship is back on its track."""
         nodes, _ = seed
-        assert len(nodes) == 49
+        assert len(nodes) == 60
         assert first_failure_index(nodes) is None
+        assert seed_maneuver_finished(nodes, _latched(nodes))
 
     def test_every_give_way_ship_turns_inside_the_early_action_window(self, seed):
         window = constants().IMMEDIATE_HEADING_CHANGE_TIME // self.TIME_STEP
@@ -240,10 +393,14 @@ class TestHeadOnWhileOvertaken:
             assert headings[window] != pytest.approx(headings[0]), name
 
     def test_the_own_ship_holds_its_course_until_the_overtaking_ship_is_clear(self, seed):
-        """It is past C at node 24 (360 s) and would turn back there; TS1 is clear at node 39 (585 s)."""
+        """It is past C at node 24 (360 s) and would turn back there; TS1 is clear at node 42 (630 s).
+
+        TS1 never draws ahead: it diverges 11 degrees and passes 1.6 km off, and the overtaking
+        ends when each vessel is abaft the other's beam.
+        """
         headings = self._headings(seed, "os")
-        assert headings[24:40] == pytest.approx([90.0] * 16)
-        assert headings[40] == pytest.approx(120.0)
+        assert headings[24:43] == pytest.approx([90.0] * 19)
+        assert headings[43] == pytest.approx(120.0)
 
     def test_a_slow_turning_ship_settles_on_its_course_on_the_parallel_leg(self, seed):
         """TS1 turns 25.8 degrees a step at most; the rest of the way back used to alternate around the course."""
@@ -271,9 +428,41 @@ class TestNodes:
 
 
 class TestWindowRejoin:
+    """The own ship runs east along the x axis at 8 m/s; one node per second."""
+
     @staticmethod
-    def _spec(nodes, tolerance=5.0):
-        return WindowRepairSpec(seed_nodes=nodes, start=0, end=2, free_actors={OWN_SHIP}, rejoin_scene=nodes[2].scene, rejoin_tolerance=tolerance)
+    def _spec(nodes, tolerance=5.0, end=2):
+        return WindowRepairSpec(seed_nodes=nodes, start=0, end=end, free_actors={OWN_SHIP}, rejoin_scene=nodes[end].scene, rejoin_tolerance=tolerance)
+
+    @staticmethod
+    def _at(node, depth, dy=0.0):
+        seed = node.scene[OWN_SHIP]
+        return SimpleNamespace(window_depth=depth, scene={OWN_SHIP: ActorState(seed.x, seed.y + dy, seed.speed, seed.heading)})
+
+    def test_a_node_behind_the_seed_point_on_its_track_rejoins(self, failing_nodes):
+        """A detour at the same speed leaves a vessel behind the seed: it may rejoin half a window back."""
+        spec = self._spec(failing_nodes, end=4)
+        assert window_rejoins(self._at(failing_nodes[3], 4), spec, 1)
+        assert window_rejoins(self._at(failing_nodes[2], 4), spec, 1)
+        assert not window_rejoins(self._at(failing_nodes[0], 4), spec, 1), "16 m behind the track's start, more than half the window back"
+
+    def test_a_node_beside_the_track_rejoins_within_the_tolerance_only(self, failing_nodes):
+        spec = self._spec(failing_nodes, end=4)
+        assert window_rejoins(self._at(failing_nodes[3], 4, dy=4.5), spec, 1)
+        assert not window_rejoins(self._at(failing_nodes[3], 4, dy=5.5), spec, 1)
+
+    def test_the_tolerance_grows_to_a_quarter_of_the_way_a_vessel_makes_in_a_step(self, failing_nodes):
+        spec = self._spec(failing_nodes)
+        assert spec.tolerance(OWN_SHIP, 1) == 5.0, "2 m a quarter step is less than the tolerance given"
+        assert spec.tolerance(OWN_SHIP, 15) == pytest.approx(0.25 * 8.0 * 15)
+        assert window_rejoins(self._at(failing_nodes[2], 2, dy=25.0), spec, 15)
+
+    def test_the_track_miss_is_the_distance_to_the_track_and_the_heading_error_against_it(self, failing_nodes):
+        spec = self._spec(failing_nodes, end=4)
+        seed = failing_nodes[3].scene[OWN_SHIP]
+        miss, heading_error = spec.track_miss(OWN_SHIP, ActorState(seed.x, seed.y - 3.0, seed.speed, seed.heading + 0.2))
+        assert miss == pytest.approx(3.0)
+        assert heading_error == pytest.approx(0.2)
 
     def test_a_node_too_early_in_the_window_does_not_rejoin(self, failing_nodes):
         failing_nodes[2].window_depth = 1
