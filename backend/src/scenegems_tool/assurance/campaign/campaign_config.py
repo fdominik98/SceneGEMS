@@ -1,29 +1,36 @@
 """The campaign config: what a campaign runs, as an immutable, hashed pydantic model.
 
 Sections:
-    format          1 (the default), 2 or 3
+    format          1 (the default), 2, 3 or 4
     steps           format 2: the consecutive part of the chain design_space_exploration, scene_generation,
                     trajectory_generation, simulation the campaign runs, in chain order; the last three by default
     design_space_exploration  the first step's input, required when the campaign runs it: the specification (the
                     metamodel and the well-formedness constraints, the first part of a FEC specification; the one
                     of backend/assets/design_space/ when left out) and the
-                    scope, a cap on the FECs, the time limit, and the quota and failure budget every FEC it finds
-                    gets; such a campaign names no scope and no input, its FECs come from the exploration
+                    scope, a cap on the FECs, the time limit, the quota every FEC it finds gets, and a failure
+                    budget (before format 4 every FEC's it finds, from format 4 on the exploration's own); such
+                    a campaign names no scope and no input, its FECs come from the exploration
     scope           FECs, functional equivalence classes (catalog ids or folder patterns), each entry
-                    with a quota and a failure budget (a number of cases, or unlimited: the FEC is never
-                    abandoned); format 3 lists them under fecs, formats 1 and 2 under classes
+                    with a quota and, before format 4, a failure budget (a number of cases, or unlimited:
+                    the FEC is never abandoned); formats 3 and 4 list them under fecs, formats 1 and 2
+                    under classes
     input           format 2: functional scenarios given as content (a campaign that starts with scene
                     generation) or items, outputs of earlier steps or uploaded files (one that starts later)
     domain          COLREGS constants, vessel types and obstacle types as content (defaults: the
                     cluster's domain configuration when the control node fills them in, else the default
-                    presets of backend/assets/domain_config/), the scene generation timeout, enforce_low_tcpa
-    scene_generation  format 2: the monitor of the generated scenes (post_hoc or empty)
+                    presets of backend/assets/domain_config/), the scene generation timeout before
+                    format 4, enforce_low_tcpa
+    scene_generation  format 2: the monitor of the generated scenes (post_hoc or empty); format 4: the
+                    timeout, the failure budget and the monitor's timeout
     trajectories    the generator: monitor_driven_rrt with its search parameters (the wire keys of
                     TrajectoryGenerationParams) or straight with its timespan; the timeout; format 2:
-                    the monitor of the planned trajectories (post_hoc or empty)
+                    the monitor of the planned trajectories (post_hoc or empty); format 4: the failure
+                    budget and the monitor's timeout
     execution       the runs of every case: a stack (the kinematic layer, ArduPilot on SITL or Gazebo, or
                     the custom controller on Gazebo, each with replay or USV Navigation on the own
-                    ship), an environment, a seed, repeats, the monitor
+                    ship), an environment, a seed, repeats, the monitor; format 4: the runs' timeout
+                    (each stack's own when empty), the failure budget and the timeouts of the monitor and
+                    the calibration
     resources       the worker nodes it may use (all when none are named), required worker node labels, queue depth
                     caps per stage, priority
     policy          retention, whether to keep frames, the campaign seed, stop conditions
@@ -40,10 +47,21 @@ but not used; the design_space_exploration section is left out of the JSON of a 
 has none, so the configs stored before the step existed keep their hashes too. Format 3 is format 2 with a scope entry's FECs under fecs instead of
 classes; formats 1 and 2 keep the name classes in their JSON, so their hashes stay.
 
+Format 4 gives each step its own timeout and failure budget: a task that fails or times out
+starts over in the same case, up to failure_budget new tries, each with the step's timeout; the
+monitor and calibration tasks of a step use its budget with their own timeouts. A case whose
+last try fails is not replaced, so format 4 takes no failure budget of a scope entry or of a
+functional scenario, and the scene generation timeout moves from the domain to
+scene_generation.timeout_s; the exploration's failure_budget is its own new tries. Formats 1 to
+3 refuse the new fields and leave them out of their JSON, so their hashes stay; each of their
+jobs has LEGACY_MAX_ATTEMPTS attempts with the same seed instead (CampaignConfig.max_attempts).
+
 The campaign seed (policy.seed) is the base the case seeds count up from: case k of a class
 gets the campaign seed + k, an item's one case the campaign seed + its item number
 (case_seed). Every step of a case uses its case seed: scene generation, trajectory
-generation and every run, unless the run fixes its own seed (RunConfig.seed_for).
+generation and every run, unless the run fixes its own seed (RunConfig.seed_for). A new try of a
+generation step (exploration, scene, trajectories) counts its seed up by TRY_SEED_STRIDE per try
+(try_seed); a run and a monitor keep theirs.
 """
 
 from enum import Enum
@@ -78,7 +96,9 @@ from scenegems_tool.subsystems.design_space_exploration.design_space import pars
 from scenegems_tool.subsystems.trajectory_generation.trajectory_generation_types import TrajectoryGenerationParams
 
 CONFIG_FORMAT = 1  # the format of a config that names none
-LATEST_FORMAT = 3  # the format the console writes
+LATEST_FORMAT = 4  # the newest format; the shipped presets write it
+FORMATS = (1, 2, 3, 4)
+TRIES_FORMAT = 4  # the first format whose steps have their own timeouts and failure budgets
 MAX_SEED = 2**31 - 1  # seeds are 31-bit, so every consumer (numpy included) takes them
 ITEM_CLASS_PREFIX = "item/"  # the class of input.items[n] is item/<n>
 
@@ -144,6 +164,45 @@ def budget_limit(failure_budget: Union[int, str]) -> Optional[int]:
     return failure_budget if isinstance(failure_budget, int) else None
 
 
+# Tries and timeouts of a step (format 4)
+
+MAX_FAILURE_BUDGET = 20  # the most new tries a step's task may get
+DEFAULT_FAILURE_BUDGET = 2  # new tries of a failed or timed-out task: three tries, as many as a job's attempts before format 4
+DEFAULT_SCENE_TIMEOUT_S = 60  # the scene generation's own time limit
+DEFAULT_MONITOR_TIMEOUT_S = 600.0  # a monitoring.post_hoc job's, as its payload defaults to
+DEFAULT_CALIBRATION_TIMEOUT_S = 600.0  # a calibration.deviation job's, as its payload defaults to
+LEGACY_MAX_ATTEMPTS = 3  # a job's attempts before format 4, as cluster/protocol/jobs.JobSubmission defaults to
+TRY_SEED_STRIDE = 2**20  # try t of a generation task counts its seed up by t x this, apart from the seeds of the next cases
+_TRY_COUNT: TypeAdapter[int] = TypeAdapter(Annotated[int, Field(ge=0, le=MAX_FAILURE_BUDGET)])
+
+
+def _number_of_tries(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+    """Validates a step's failure budget as a number of new tries, so an error names the field once; unlimited is not one."""
+    reason = f"a step's failure budget is a number of new tries from 0 to {MAX_FAILURE_BUDGET}, not {value!r}"
+    if isinstance(value, bool):
+        raise ValueError(reason)
+    try:
+        return _TRY_COUNT.validate_python(value)
+    except ValidationError as error:
+        raise ValueError(reason) from error
+
+
+# The new tries a step's failed or timed-out task gets, in the same case
+StepFailureBudget = Annotated[int, WrapValidator(_number_of_tries)]
+
+
+def try_seed(case_seed_value: int, try_index: int) -> int:
+    """The seed of try try_index of a generation task: the case seed plus the try times TRY_SEED_STRIDE, within 31 bits.
+
+    Try 0 keeps the case seed. Case k of a class already has campaign seed + k, so a stride of 1
+    would give try t the scene of case k + t; the stride keeps the tries of a case apart from the
+    seeds of the cases after it.
+    """
+    if try_index < 0:
+        raise ValueError(f"try indexes start at 0, got {try_index}")
+    return (case_seed_value + try_index * TRY_SEED_STRIDE) % (MAX_SEED + 1)
+
+
 def _generation_step_monitor(monitor: MonitorImplementation) -> MonitorImplementation:
     if monitor == MonitorImplementation.LIVE:
         raise ValueError("a generated scene or trajectory set is monitored post_hoc or not at all (empty)")
@@ -164,7 +223,7 @@ class ScopeEntry(ConfigModel):
     fecs: Tuple[str, ...] = ()
     patterns: Tuple[str, ...] = ()
     quota: int = Field(ge=1)  # complete cases (with a verdict per run) the FEC needs
-    failure_budget: FailureBudget = 0  # dropped and failed cases the FEC may use up before it is abandoned
+    failure_budget: FailureBudget = 0  # before format 4: dropped and failed cases the FEC may use up before it is abandoned
 
     @model_validator(mode="after")
     def _names_fecs(self) -> "ScopeEntry":
@@ -209,7 +268,7 @@ class FunctionalScenarioInput(ConfigModel):
     name: str = Field(min_length=1, max_length=200, pattern=r"^[^/]+$")
     ref: InputRef
     quota: int = Field(ge=1)
-    failure_budget: FailureBudget = 0
+    failure_budget: FailureBudget = 0  # before format 4, as a scope entry's
 
     @field_validator("ref")
     @classmethod
@@ -268,7 +327,10 @@ class DesignSpaceExplorationConfig(ConfigModel):
 
     The specification is Refinery source; the scope lists `<class> = <count>` or
     `<class> = <lower>..<upper>` entries (subsystems/design_space_exploration/design_space.py).
-    Every FEC found becomes a class explored/<index> with this quota and failure budget.
+    Every FEC found becomes a class explored/<index> with this quota. Before format 4 the failure
+    budget is each explored FEC's; from format 4 on it is the exploration's own (new tries of an
+    exploration that fails), a number of tries from 0 to MAX_FAILURE_BUDGET, DEFAULT_FAILURE_BUDGET
+    when left out (CampaignConfig fills it in).
     """
 
     # The metamodel and the well-formedness constraints, and whatever the family fixes; the specification the control node ships when left out
@@ -277,7 +339,7 @@ class DesignSpaceExplorationConfig(ConfigModel):
     max_fecs: Optional[int] = Field(default=1000, ge=1)  # the exploration stops at this many FECs; None: every FEC
     timeout_s: float = Field(default=600.0, gt=0)  # the exploration's time limit; the FECs found until then are used
     quota: int = Field(default=1, ge=1)  # complete cases each explored FEC needs
-    failure_budget: FailureBudget = 0  # dropped and failed cases an explored FEC may use up before it is abandoned
+    failure_budget: FailureBudget = 0  # before format 4: an explored FEC's (dropped and failed cases); from format 4 on: the exploration's new tries
 
     @field_validator("specification")
     @classmethod
@@ -303,7 +365,7 @@ class DomainConfig(ConfigModel):
     colregs_constants: str = Field(default_factory=lambda: read_domain_file(DEFAULT_COLREGS_CONSTANTS_FILE))  # YAML content
     vessel_types: str = Field(default_factory=lambda: read_domain_file(DEFAULT_VESSEL_TYPES_FILE))
     obstacle_types: str = Field(default_factory=lambda: read_domain_file(DEFAULT_OBSTACLE_TYPES_FILE))
-    scene_generation_timeout_s: int = Field(default=60, gt=0)  # the generation's own time limit
+    scene_generation_timeout_s: int = Field(default=DEFAULT_SCENE_TIMEOUT_S, gt=0)  # before format 4: the generation's own time limit (scene_generation.timeout_s from format 4 on)
     enforce_low_tcpa: bool = False
 
     @field_validator("colregs_constants", "vessel_types", "obstacle_types")
@@ -323,7 +385,12 @@ class DomainConfig(ConfigModel):
 
 
 class SceneGenerationConfig(ConfigModel):
+    """Format 2: the monitor of the generated scenes; format 4: also the step's timeout, failure budget and monitor timeout."""
+
     monitor: MonitorImplementation = MonitorImplementation.EMPTY  # post_hoc judges each scene as a one-scene log
+    timeout_s: int = Field(default=DEFAULT_SCENE_TIMEOUT_S, gt=0)  # format 4: the generation's own time limit, each try
+    failure_budget: StepFailureBudget = DEFAULT_FAILURE_BUDGET  # format 4: new tries of a failed or timed-out generation or scene monitor
+    monitor_timeout_s: float = Field(default=DEFAULT_MONITOR_TIMEOUT_S, gt=0)  # format 4: the scene monitor's time limit, each try
 
     _monitor = field_validator("monitor")(_generation_step_monitor)
 
@@ -336,8 +403,10 @@ class TrajectoriesConfig(ConfigModel):
     # monitor_driven_rrt (the monitor-guided planner) only: its parameters by their wire keys (timeStep, maxIterations, ...); its defaults when absent
     params: Dict[str, Union[bool, int, float]] = Field(default_factory=dict)
     timespan_s: Optional[float] = Field(default=None, gt=0)  # straight only, required there: how far every vessel goes straight on
-    timeout_s: float = Field(default=1800.0, gt=0)  # how long a trajectory generation job may take
+    timeout_s: float = Field(default=1800.0, gt=0)  # how long a trajectory generation job may take (from format 4 on: each try)
     monitor: MonitorImplementation = MonitorImplementation.EMPTY  # format 2: post_hoc judges the planned trajectories
+    failure_budget: StepFailureBudget = DEFAULT_FAILURE_BUDGET  # format 4: new tries of a failed or timed-out generation or trajectory monitor
+    monitor_timeout_s: float = Field(default=DEFAULT_MONITOR_TIMEOUT_S, gt=0)  # format 4: the trajectory monitor's time limit, each try
 
     _monitor = field_validator("monitor")(_generation_step_monitor)
 
@@ -668,7 +737,16 @@ class RunConfig(ConfigModel):
 
 
 class ExecutionConfig(ConfigModel):
+    """The runs of every case; format 4: also the simulation step's timeout, failure budget and the timeouts of its monitor and calibration.
+
+    An attended run keeps its own timeouts (AttendedStackConfig): an operator starts and ends it.
+    """
+
     runs: Tuple[RunConfig, ...] = Field(default_factory=lambda: (RunConfig(),), min_length=1)
+    timeout_s: Optional[float] = Field(default=None, gt=0)  # format 4: each run's time limit, each try; each stack's own default when absent
+    failure_budget: StepFailureBudget = DEFAULT_FAILURE_BUDGET  # format 4: new tries of a failed or timed-out run, its monitor or its calibration
+    monitor_timeout_s: float = Field(default=DEFAULT_MONITOR_TIMEOUT_S, gt=0)  # format 4: the post hoc monitor's time limit, each try
+    calibration_timeout_s: float = Field(default=DEFAULT_CALIBRATION_TIMEOUT_S, gt=0)  # format 4: the calibration's time limit, each try
 
 
 # Resources
@@ -782,10 +860,35 @@ FORMAT_2_FIELDS = ("steps", "input", "scene_generation", "design_space_explorati
 OPTIONAL_SECTIONS = ("design_space_exploration",)
 FORMAT_2_TRAJECTORY_FIELDS = ("monitor",)
 FORMAT_1_EXCLUDED: Dict[str, Any] = {**{name: True for name in FORMAT_2_FIELDS}, "trajectories": set(FORMAT_2_TRAJECTORY_FIELDS)}
+# The step fields of format 4 by section; formats 1 to 3 take none of them and their JSON leaves them out, so their hashes stay
+FORMAT_4_STEP_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "scene_generation": ("timeout_s", "failure_budget", "monitor_timeout_s"),
+    "trajectories": ("failure_budget", "monitor_timeout_s"),
+    "execution": ("timeout_s", "failure_budget", "monitor_timeout_s", "calibration_timeout_s"),
+}
+# What the step fields replace: format 4 takes none of these and its JSON leaves them out
+CLASS_BUDGET_FIELD = "failure_budget"  # of a scope entry and of a functional scenario given as content
+SCENE_TIMEOUT_FIELD = "scene_generation_timeout_s"  # of the domain section
+# The section of each step's failure budget and timeouts
+STEP_SECTIONS = {
+    CampaignStep.DESIGN_SPACE_EXPLORATION: "design_space_exploration",
+    CampaignStep.SCENE_GENERATION: "scene_generation",
+    CampaignStep.TRAJECTORY_GENERATION: "trajectories",
+    CampaignStep.SIMULATION: "execution",
+}
+
+
+def _without_key(entries: Any, key: str) -> Any:
+    """A list of mappings with the key left out of each; anything else as it is."""
+    if not isinstance(entries, list):
+        return entries
+    return [{name: value for name, value in entry.items() if name != key} if isinstance(entry, dict) else entry for entry in entries]
 
 
 class CampaignConfig(ConfigModel):
-    format: Literal[1, 2, 3] = CONFIG_FORMAT
+    """A campaign's config; the module docstring describes its sections and formats."""
+
+    format: Literal[1, 2, 3, 4] = CONFIG_FORMAT
     name: str = Field(min_length=1, max_length=256)
     description: str = ""
     steps: Tuple[CampaignStep, ...] = DEFAULT_STEPS
@@ -804,15 +907,26 @@ class CampaignConfig(ConfigModel):
     def _fec_key_of_the_format(cls, data: Any) -> Any:
         """Takes a scope entry's FECs under the name of the config's format: classes in formats 1 and 2, fecs from format 3 on."""
         config_format = data.get("format", CONFIG_FORMAT) if isinstance(data, Mapping) else None
-        if config_format not in (*LEGACY_FORMATS, LATEST_FORMAT) or not isinstance(data.get("scope"), (list, tuple)):
+        if config_format not in FORMATS or not isinstance(data.get("scope"), (list, tuple)):
             return data  # an unknown format is reported by the format field
         legacy = config_format in LEGACY_FORMATS
         wrong = FEC_KEY if legacy else LEGACY_FEC_KEY
         misnamed = [str(index) for index, entry in enumerate(data["scope"]) if isinstance(entry, Mapping) and wrong in entry]
         if misnamed:
-            hint = "fecs need format 3; formats 1 and 2 call them classes" if legacy else "format 3 calls them fecs, not classes"
+            hint = "fecs need format 3; formats 1 and 2 call them classes" if legacy else f"format {config_format} calls them fecs, not classes"
             raise ValueError(f"scope.{', scope.'.join(misnamed)}: {hint}")
         return {**data, "scope": _renamed_scope(data["scope"], LEGACY_FEC_KEY, FEC_KEY)} if legacy else data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _exploration_budget_of_the_format(cls, data: Any) -> Any:
+        """From format 4 on the exploration's failure budget is its own new tries, DEFAULT_FAILURE_BUDGET when left out; before, an explored FEC's, 0 when left out."""
+        if not isinstance(data, Mapping) or data.get("format") != TRIES_FORMAT:
+            return data
+        section = data.get("design_space_exploration")
+        if not isinstance(section, Mapping) or CLASS_BUDGET_FIELD in section:
+            return data
+        return {**data, "design_space_exploration": {**section, CLASS_BUDGET_FIELD: DEFAULT_FAILURE_BUDGET}}
 
     @field_validator("steps")
     @classmethod
@@ -833,9 +947,31 @@ class CampaignConfig(ConfigModel):
                 raise ValueError(f"{', '.join(newer)} need format 2")
             if not self.scope:
                 raise ValueError("a format 1 config needs at least one scope entry")
+        problems = self._step_fields_of_the_format()
+        if problems:
+            raise ValueError("; ".join(problems))
         if self.runs_step(CampaignStep.DESIGN_SPACE_EXPLORATION) and self.design_space_exploration is None:
             raise ValueError("steps name design_space_exploration, which needs the design_space_exploration section (specification and scope)")
         return self
+
+    def _step_fields_of_the_format(self) -> Tuple[str, ...]:
+        """What the config names against its format: the step fields before format 4, the class budgets and the domain's scene timeout from format 4 on."""
+        if not self.has_step_tries:
+            newer = [f"{section}.{name}" for section, names in FORMAT_4_STEP_FIELDS.items() for name in names if name in getattr(self, section).model_fields_set]
+            return (f"{', '.join(newer)} need format 4",) if newer else ()
+        problems = []
+        budgets = [f"scope.{index}.{CLASS_BUDGET_FIELD}" for index, entry in enumerate(self.scope) if CLASS_BUDGET_FIELD in entry.model_fields_set]
+        budgets += [f"input.functional_scenarios.{index}.{CLASS_BUDGET_FIELD}" for index, scenario in enumerate(self.input.functional_scenarios) if CLASS_BUDGET_FIELD in scenario.model_fields_set]
+        if budgets:
+            problems.append(f"{', '.join(budgets)}: format 4 gives each step its own failure budget (failure_budget of design_space_exploration, scene_generation, trajectories and execution)")
+        if SCENE_TIMEOUT_FIELD in self.domain.model_fields_set:
+            problems.append(f"domain.{SCENE_TIMEOUT_FIELD}: format 4 names it scene_generation.timeout_s")
+        if self.design_space_exploration is not None:
+            try:
+                _number_of_tries(self.design_space_exploration.failure_budget, None)
+            except ValueError as error:
+                problems.append(f"design_space_exploration.failure_budget: from format 4 on it is the exploration's own; {error}")
+        return tuple(problems)
 
     @property
     def first_step(self) -> CampaignStep:
@@ -844,11 +980,57 @@ class CampaignConfig(ConfigModel):
     def runs_step(self, step: CampaignStep) -> bool:
         return step in self.steps
 
+    # Tries and timeouts
+
+    @property
+    def has_step_tries(self) -> bool:
+        """Whether each step has its own timeouts and failure budget (format 4), so a failed task starts over in its case."""
+        return self.format >= TRIES_FORMAT
+
+    def failure_budget_of(self, step: CampaignStep) -> int:
+        """The new tries a failed or timed-out task of the step gets in its case; 0 before format 4, where a job's attempts retry it instead."""
+        if not self.has_step_tries:
+            return 0
+        section = getattr(self, STEP_SECTIONS[step])
+        if section is None:  # an exploration the campaign does not run
+            return DEFAULT_FAILURE_BUDGET
+        return int(section.failure_budget)
+
+    @property
+    def max_attempts(self) -> int:
+        """The attempts of each job: 1 from format 4 on, where each try is a job of its own; before, the job default, each with the same seed."""
+        return 1 if self.has_step_tries else LEGACY_MAX_ATTEMPTS
+
+    @property
+    def scene_timeout_s(self) -> int:
+        """The scene generation's own time limit: scene_generation.timeout_s from format 4 on, domain.scene_generation_timeout_s before."""
+        return self.scene_generation.timeout_s if self.has_step_tries else self.domain.scene_generation_timeout_s
+
+    def monitor_timeout_of(self, step: CampaignStep) -> float:
+        """The time limit of the post hoc monitor of the step's outputs; before format 4 the job's default."""
+        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
+            raise ValueError("the design space exploration has no monitor")
+        if not self.has_step_tries:
+            return DEFAULT_MONITOR_TIMEOUT_S
+        return float(getattr(self, STEP_SECTIONS[step]).monitor_timeout_s)
+
+    @property
+    def run_timeout_s(self) -> Optional[float]:
+        """The time limit of every run but an attended one; None: each stack's own default (always before format 4)."""
+        return self.execution.timeout_s if self.has_step_tries else None
+
+    @property
+    def calibration_timeout_s(self) -> float:
+        """The calibration's time limit; before format 4 the job's default."""
+        return self.execution.calibration_timeout_s if self.has_step_tries else DEFAULT_CALIBRATION_TIMEOUT_S
+
     def to_json(self) -> Dict[str, Any]:
         """The config as JSON with every default filled in: what the database stores and the hash covers.
 
         A format 1 config leaves the format 2 fields out, so its hash is the one it always had;
-        formats 1 and 2 write a scope entry's FECs as classes, as they always did.
+        formats 1 and 2 write a scope entry's FECs as classes, as they always did. Formats 1 to 3
+        leave the step fields of format 4 out, so their hashes stay too; format 4 leaves out the
+        class budgets and the domain's scene timeout it replaces.
         """
         data = self.model_dump(mode="json", exclude=FORMAT_1_EXCLUDED) if self.format == 1 else self.model_dump(mode="json")
         for section in OPTIONAL_SECTIONS:
@@ -856,6 +1038,14 @@ class CampaignConfig(ConfigModel):
                 data.pop(section, None)
         if self.format in LEGACY_FORMATS:
             data["scope"] = _renamed_scope(data["scope"], FEC_KEY, LEGACY_FEC_KEY)
+        if self.has_step_tries:
+            data["scope"] = _without_key(data["scope"], CLASS_BUDGET_FIELD)
+            data["input"] = {**data["input"], "functional_scenarios": _without_key(data["input"]["functional_scenarios"], CLASS_BUDGET_FIELD)}
+            data["domain"] = {name: value for name, value in data["domain"].items() if name != SCENE_TIMEOUT_FIELD}
+        else:
+            for section, names in FORMAT_4_STEP_FIELDS.items():
+                if section in data:
+                    data[section] = {name: value for name, value in data[section].items() if name not in names}
         return data
 
     def config_hash(self) -> str:

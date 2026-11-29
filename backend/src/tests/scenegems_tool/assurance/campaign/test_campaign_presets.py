@@ -2,7 +2,7 @@ import pytest
 import yaml
 
 from scenegems_tool.assurance.campaign import CampaignConfigError, parse_campaign_config, validate_campaign_config
-from scenegems_tool.assurance.campaign.campaign_config import CampaignStep
+from scenegems_tool.assurance.campaign.campaign_config import DEFAULT_FAILURE_BUDGET, LATEST_FORMAT, CampaignStep
 from scenegems_tool.assurance.campaign.campaign_presets import NO_INPUT_REASON, builtin_presets, preset_config
 
 MINIMAL = {"format": 2, "name": "lab", "steps": ["simulation"]}
@@ -39,6 +39,26 @@ def test_the_shipped_presets_cover_every_step_start_and_simulator():
     assert {tuple(preset.config["steps"]) for preset in presets} >= {("scene_generation",), ("scene_generation", "trajectory_generation")}
     layers = {run["stack"]["simulation_layer"] for preset in presets for run in preset.config.get("execution", {}).get("runs", [])}
     assert layers == {"kinematic", "ardupilot_sim", "gazebo"}
+
+
+STEP_SECTIONS = {"design_space_exploration": "design_space_exploration", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
+
+
+def test_the_shipped_presets_give_each_step_they_run_its_tries_and_timeouts():
+    """Format 4: a failure budget (the default) for every step a preset runs, the scene timeout in its step, no class budgets."""
+    for preset in builtin_presets():
+        data = preset.config
+        assert data["format"] == LATEST_FORMAT, preset.preset_id
+        assert all("failure_budget" not in entry for entry in data.get("scope", [])), preset.preset_id
+        assert "scene_generation_timeout_s" not in data.get("domain", {}), preset.preset_id
+        config = parse_campaign_config(yaml.safe_dump(data))
+        for step in config.steps:
+            assert data[STEP_SECTIONS[step.value]]["failure_budget"] == DEFAULT_FAILURE_BUDGET == config.failure_budget_of(step), (preset.preset_id, step)
+        if config.runs_step(CampaignStep.SCENE_GENERATION):
+            assert data["scene_generation"]["timeout_s"] == config.scene_timeout_s, preset.preset_id
+        if config.runs_step(CampaignStep.TRAJECTORY_GENERATION):
+            assert "timeout_s" in data["trajectories"], preset.preset_id
+        assert config.max_attempts == 1
 
 
 def test_a_preset_config_is_yaml_text_or_a_mapping():

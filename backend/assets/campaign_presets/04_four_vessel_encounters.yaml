@@ -1,5 +1,5 @@
 # Shipped with the control node image: a campaign preset (scenegems_tool/assurance/campaign/campaign_presets.py).
-format: 3
+format: 4
 name: "Four-vessel encounters on the kinematic layer"
 description: >-
   One case of every four-vessel FEC (84 FECs) through the whole chain with a kinematic replay
@@ -9,19 +9,23 @@ steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [4vessel_*_scenarios]
     quota: 1
-    failure_budget: 2
 domain:
-  scene_generation_timeout_s: 180
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 180
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 3600
+  failure_budget: 2
 execution:
   runs:
     - name: kinematic replay
       stack: {simulation_layer: kinematic, mode: replay}
       repeats: 1
       monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
 policy:
   retention: all
   seed: 20261029

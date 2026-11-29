@@ -1,5 +1,5 @@
 # Shipped with the control node image: a campaign preset (scenegems_tool/assurance/campaign/campaign_presets.py).
-format: 3
+format: 4
 name: "USV Navigation against the planned trajectories"
 description: >-
   Three cases of every two- and three-vessel FEC, each simulated twice on the kinematic layer:
@@ -9,13 +9,15 @@ steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_*_scenarios, 3vessel_*_scenarios]
     quota: 3
-    failure_budget: 3
 domain:
-  scene_generation_timeout_s: 120
   enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 120
+  failure_budget: 2
 trajectories:
   generator: monitor_driven_rrt
   timeout_s: 1800
+  failure_budget: 2
 execution:
   runs:
     - name: planned trajectories
@@ -26,6 +28,8 @@ execution:
       stack: {simulation_layer: kinematic, mode: usv_navigation}
       repeats: 1
       monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
 policy:
   retention: all
   seed: 20261029
