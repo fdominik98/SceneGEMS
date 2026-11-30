@@ -9,7 +9,7 @@ import { emptyDraft, emptyRun, type WizardDraft } from "./wizardState";
 const EXIT_CAMPAIGN_YAML = `
 format: 4
 name: phase 4 exit campaign
-description: Two- and three-vessel FECs with 15 scenes each and USV Navigation on the kinematic layer.
+description: Two- and three-vessel FECs with 15 scene generation replicas and USV Navigation on the kinematic layer.
 steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_*_scenarios, 3vessel_*_scenarios]
@@ -49,7 +49,7 @@ const catalog: BuilderCatalog = { stacks: parsedCatalog.stacks, generators: pars
 function exitDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "phase 4 exit campaign";
-  draft.description = "Two- and three-vessel FECs with 15 scenes each and USV Navigation on the kinematic layer.";
+  draft.description = "Two- and three-vessel FECs with 15 scene generation replicas and USV Navigation on the kinematic layer.";
   draft.scope = [{ id: "s1", classes: [], patterns: ["2vessel_*_scenarios", "3vessel_*_scenarios"] }];
   draft.scenes.replicas = 15;
   draft.runs = [{ ...emptyRun("kinematic.usv_navigation", "post_hoc"), id: "r1", name: "usv_navigation" }];

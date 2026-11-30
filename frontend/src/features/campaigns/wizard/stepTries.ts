@@ -1,5 +1,4 @@
 import type { CampaignStep } from "../../../domain/cluster/schemas";
-import { plural } from "../campaignFormat";
 import { CAMPAIGN_STEP_LABELS, inputKindOf, normalizeSteps, runsStep } from "./stepPlan";
 import { DEFAULT_FAILURE_BUDGET, DEFAULT_REPLICAS, type WizardDraft } from "./wizardState";
 
@@ -42,8 +41,6 @@ export interface StepTasks {
   step: CampaignStep;
   label: string;
   replicas: number;
-  /** The tasks each task of the step before gets (the first step: each FEC): the replicas, for the simulation times the run configs. Null for the exploration. */
-  perParent: number | null;
   /** The tasks of the step each FEC (each item) gets; null for the exploration, which is what finds the FECs. */
   perFec: number | null;
   /** The exploration's tasks in all, its scopes times its replicas; null for the other steps. */
@@ -67,7 +64,7 @@ export function stepTasks(draft: WizardDraft): StepTasks[] {
   const add = (step: CampaignStep, replicas: number | null, failureBudget: number | null, timeouts: string[], configs = 1) => {
     const own = replicasOf(replicas);
     perFec *= own * configs;
-    rows.push({ step, label: CAMPAIGN_STEP_LABELS[step], replicas: own, perParent: own * configs, perFec, inAll: null, tries: triesOf(failureBudget), timeouts });
+    rows.push({ step, label: CAMPAIGN_STEP_LABELS[step], replicas: own, perFec, inAll: null, tries: triesOf(failureBudget), timeouts });
   };
   if (runsStep(draft.steps, "design_space_exploration")) {
     const replicas = replicasOf(exploration.replicas);
@@ -75,7 +72,6 @@ export function stepTasks(draft: WizardDraft): StepTasks[] {
       step: "design_space_exploration",
       label: CAMPAIGN_STEP_LABELS.design_space_exploration,
       replicas,
-      perParent: null,
       perFec: null,
       inAll: exploration.scopes.length * replicas,
       tries: triesOf(exploration.failureBudget),
@@ -102,12 +98,10 @@ export function stepTasks(draft: WizardDraft): StepTasks[] {
   return rows;
 }
 
-/** What the tasks of a step that runs per FEC are called, one and many. */
-const TASK_NOUNS: Partial<Record<CampaignStep, [string, string]>> = {
-  scene_generation: ["scene", "scenes"],
-  trajectory_generation: ["trajectory set", "trajectory sets"],
-  simulation: ["run", "runs"],
-};
+/** "a", "a and b", "a, b and c". */
+export function listed(parts: readonly string[]): string {
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join("");
+}
 
 /** What the tasks of the first step are planned for: a FEC, a FEC the exploration finds, or an input item. */
 export function plannedUnit(draft: WizardDraft): string {
@@ -122,13 +116,14 @@ export function plannedUnit(draft: WizardDraft): string {
 }
 
 /**
- * The tasks planned for each FEC in words, one factor per step ("2 scenes x 3 trajectory sets x 4 runs per FEC");
- * the runs of a trajectory set are the replicas of every run config. Null for an exploration alone.
+ * The tasks planned for each FEC in words ("2 scene generation, 6 trajectory generation and 24 simulation tasks per
+ * FEC"), step by step the numbers of the review's table. Null for an exploration alone.
  */
 export function plannedPerFec(draft: WizardDraft): string | null {
-  const factors = stepTasks(draft).flatMap((row) => {
-    const nouns = TASK_NOUNS[row.step];
-    return nouns && row.perParent !== null ? [plural(row.perParent, nouns[0], nouns[1])] : [];
-  });
-  return factors.length > 0 ? `${factors.join(" x ")} per ${plannedUnit(draft)}` : null;
+  const steps = stepTasks(draft).flatMap((row) => (row.perFec === null ? [] : [{ count: row.perFec, text: `${row.perFec} ${row.label.toLowerCase()}` }]));
+  if (steps.length === 0) {
+    return null;
+  }
+  const noun = steps.length === 1 && steps[0].count === 1 ? "task" : "tasks";
+  return `${listed(steps.map((step) => step.text))} ${noun} per ${plannedUnit(draft)}`;
 }

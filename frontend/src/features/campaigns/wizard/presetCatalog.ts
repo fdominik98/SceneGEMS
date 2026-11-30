@@ -29,8 +29,8 @@ export interface PresetFacts {
   exploredScopes: string[];
   /** FECs of its scope; null when it has no scope or the FEC catalog is not read yet. */
   fecs: number | null;
-  /** The scenes it generates for each of those FECs: the replicas of its scene generation. */
-  scenesPerFec: number;
+  /** The replicas of its scene generation task. */
+  sceneReplicas: number;
   /** The stacks of its runs, in catalog order; none when it does not simulate. */
   stacks: CatalogStack[];
   /** A run needs a stack the control node does not offer or cannot run. */
@@ -60,7 +60,7 @@ export function presetFacts(preset: CampaignPreset, catalog: BuilderCatalog | nu
     explores,
     exploredScopes: explores ? draft.exploration.scopes.map((scope) => scope.trim()).filter((scope) => scope !== "") : [],
     fecs: plan?.classes ?? null,
-    scenesPerFec: replicasOf(draft.scenes.replicas),
+    sceneReplicas: replicasOf(draft.scenes.replicas),
     stacks: catalog?.stacks.filter((stack) => used.has(stack.id)) ?? [],
     blocked: catalog !== null && runs.some((run) => !catalog.stacks.some((stack) => stack.id === run.stackId && stack.available)),
   };
@@ -153,5 +153,5 @@ export function scopeTags(facts: PresetFacts): string[] {
     return [];
   }
   const obstacles = facts.obstacles.every((count) => count === 0) ? "no obstacles" : facts.obstacles.includes(0) ? "with and without obstacles" : `with ${countRange(facts.obstacles, "obstacle")}`;
-  return [`${countRange(facts.vessels, "vessel")}, ${obstacles}`, `${plural(facts.fecs ?? 0, "FEC")}, ${plural(facts.scenesPerFec, "scene")} per FEC`];
+  return [`${countRange(facts.vessels, "vessel")}, ${obstacles}`, `${plural(facts.fecs ?? 0, "FEC")}, ${plural(facts.sceneReplicas, "scene generation replica")}`];
 }

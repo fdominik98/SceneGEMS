@@ -181,10 +181,6 @@
   text-overflow: ellipsis;
 }
 
-.cmap-fact--wrap {
-  white-space: normal;
-  text-wrap: balance;
-}
 
 .cmap-fact--plain {
   color: var(--text);

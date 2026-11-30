@@ -9,7 +9,7 @@ function draftOf(change: (draft: WizardDraft) => void = () => undefined): Wizard
   return draft;
 }
 
-/** Two scenes, three trajectory sets per scene and two replicas of two runs: 2 x 3 x 4 runs per FEC. */
+/** Two replicas of scene generation, three of trajectory generation and two of two runs: 2, 6 and 24 tasks per FEC. */
 function replicated(): WizardDraft {
   return draftOf((draft) => {
     draft.scenes.replicas = 2;
@@ -24,10 +24,10 @@ function replicated(): WizardDraft {
 
 describe("stepTasks", () => {
   it("plans each step's tasks per FEC from the replicas of the steps before and its own, the simulation times the run configs", () => {
-    expect(stepTasks(replicated()).map((row) => [row.step, row.replicas, row.perParent, row.perFec])).toEqual([
-      ["scene_generation", 2, 2, 2],
-      ["trajectory_generation", 3, 3, 6],
-      ["simulation", 2, 4, 24],
+    expect(stepTasks(replicated()).map((row) => [row.step, row.replicas, row.perFec])).toEqual([
+      ["scene_generation", 2, 2],
+      ["trajectory_generation", 3, 6],
+      ["simulation", 2, 24],
     ]);
   });
 
@@ -73,19 +73,19 @@ describe("stepTasks", () => {
 });
 
 describe("plannedPerFec", () => {
-  it("says the tasks of each FEC as one factor per step, the repeats of a run not counted", () => {
+  it("says the tasks of each FEC step by step, the repeats of a run not counted", () => {
     const draft = replicated();
     draft.runs[0].repeats = 5;
-    expect(plannedPerFec(draft)).toBe("2 scenes x 3 trajectory sets x 4 runs per FEC");
-    expect(plannedPerFec(draftOf())).toBe("1 scene x 1 trajectory set x 1 run per FEC");
+    expect(plannedPerFec(draft)).toBe("2 scene generation, 6 trajectory generation and 24 simulation tasks per FEC");
+    expect(plannedPerFec(draftOf())).toBe("1 scene generation, 1 trajectory generation and 1 simulation tasks per FEC");
   });
 
   it("names what the tasks are planned for: a FEC, an explored FEC or an item", () => {
     expect(plannedUnit(draftOf())).toBe("FEC");
     const items = draftOf((draft) => void (draft.steps = ["simulation"]));
-    expect([plannedUnit(items), plannedPerFec(items)]).toEqual(["item", "1 run per item"]);
+    expect([plannedUnit(items), plannedPerFec(items)]).toEqual(["item", "1 simulation task per item"]);
     const exploring = draftOf((draft) => void (draft.steps = ["design_space_exploration", "scene_generation", "trajectory_generation"]));
-    expect(plannedPerFec(exploring)).toBe("1 scene x 1 trajectory set per explored FEC");
+    expect(plannedPerFec(exploring)).toBe("1 scene generation and 1 trajectory generation tasks per explored FEC");
   });
 
   it("is null for an exploration alone", () => {

@@ -4,7 +4,7 @@ import { workerNodeViewSchema } from "../../../domain/cluster/schemas";
 import { sampleCatalogClasses, sampleCatalogStacks } from "../../../test/fixtures/campaignCatalog";
 import { sampleWorkerNode } from "../../../test/fixtures/clusterViews";
 import { needLabel, type RequiredCapability, type ResourcePlan } from "../resourcePlan";
-import { buildCampaignMap, CARD_WIDTH, drawingOffset, inputFecs, reviewStatusOf, STAGE_HEIGHT, type MapContext, type MapFact } from "./campaignMapModel";
+import { buildCampaignMap, CARD_HEAD_HEIGHT, CARD_WIDTH, drawingOffset, FACT_HEIGHT, inputFecs, reviewStatusOf, STAGE_HEIGHT, type MapContext, type MapFact } from "./campaignMapModel";
 import { emptyDraft, emptyRun, WIZARD_STEPS, type InputItemDraft, type WizardDraft, type WizardStepId } from "./wizardState";
 
 const stacks = catalogStacksSchema.parse(sampleCatalogStacks);
@@ -176,7 +176,7 @@ describe("what the cards say", () => {
     expect(runs[1].facts[0].tone).toBe("warn");
   });
 
-  it("states the control node's check and the tasks planned per FEC on the review card, over more than one line", () => {
+  it("states the control node's check and the tasks planned per FEC on the review card, a line a step", () => {
     const draft = draftOf((next) => {
       next.scope = [{ id: "s", classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: [] }];
       next.scenes.replicas = 2;
@@ -190,10 +190,26 @@ describe("what the cards say", () => {
     const review = buildCampaignMap(draft, context({ review: "accepted" })).cards.find((card) => card.id === "review");
     expect(review?.facts).toEqual([
       { text: "Accepted by the control node", tone: "ok" },
-      { text: "2 scenes x 3 trajectory sets x 4 runs per FEC", tone: "muted", wrap: true },
+      { text: "Tasks per FEC:", tone: "muted" },
+      { text: "2 scene generation", tone: "muted" },
+      { text: "6 trajectory generation", tone: "muted" },
+      { text: "24 simulation", tone: "muted" },
     ]);
     const scenesOnly = buildCampaignMap({ ...draft, steps: ["scene_generation"] }, context({ review: "refused" })).cards.find((card) => card.id === "review");
-    expect(texts(scenesOnly?.facts ?? [])).toEqual(["Refused by the control node", "2 scenes per FEC"]);
+    expect(texts(scenesOnly?.facts ?? [])).toEqual(["Refused by the control node", "Tasks per FEC:", "2 scene generation"]);
+  });
+
+  it("makes the review card as tall as its lines, and the drawing with it", () => {
+    const draft = draftOf((next) => {
+      next.steps = ["trajectory_generation", "simulation"];
+      next.input.items = [item("a", { file: "a.json" })];
+    });
+    const map = buildCampaignMap(draft, context());
+    const review = map.cards.find((card) => card.id === "review") as (typeof map.cards)[number];
+    expect(review.height).toBe(CARD_HEAD_HEIGHT + review.facts.length * FACT_HEIGHT);
+    expect(review.height).toBeGreaterThan(STAGE_HEIGHT);
+    expect(map.height).toBeGreaterThanOrEqual(review.y + review.height);
+    expect(review.y).toBe((map.height - review.height) / 2);
   });
 
   it("plans nothing on the review card while the input brings no FEC", () => {
@@ -202,7 +218,7 @@ describe("what the cards say", () => {
     // The catalog is not read yet: the tasks per FEC need no count of FECs
     const named = draftOf((next) => void (next.scope[0].patterns = ["2vessel_*"]));
     const unread = buildCampaignMap(named, context({ classes: undefined })).cards.find((card) => card.id === "review");
-    expect(texts(unread?.facts ?? [])).toEqual(["Not checked on the control node", "1 scene x 1 trajectory set x 1 run per FEC"]);
+    expect(texts(unread?.facts ?? [])).toEqual(["Not checked on the control node", "Tasks per FEC:", "1 scene generation", "1 trajectory generation", "1 simulation"]);
   });
 });
 
@@ -329,7 +345,7 @@ describe("a campaign that explores the design space", () => {
     const card = (id: string) => map.cards.find((entry) => entry.id === id) as (typeof map.cards)[number];
     expect(texts(card("design_space_exploration").facts)).toEqual(["Scope TS = 2, StaticObstacle = 0", "At most 1000 FECs"]);
     expect(texts(card("input").facts)).toEqual(["None: the FECs come from the exploration"]);
-    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "2 scenes per explored FEC"]);
+    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "Tasks per explored FEC:", "2 scene generation"]);
     expect(inputFecs(explores(), classes)).toBeNull();
     const alone = buildCampaignMap(explores((draft) => void (draft.steps = ["design_space_exploration"])), context());
     expect(texts(alone.cards.find((entry) => entry.id === "review")?.facts ?? [])).toEqual(["Not checked on the control node", "The FECs are counted by the exploration"]);

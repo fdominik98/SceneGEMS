@@ -48,14 +48,14 @@ describe("the replicas of the Simulation page", () => {
     await user.type(replicas, "4");
     expect(latest().execution.replicas).toBe(4);
     expect(within(section).getByRole("note")).toHaveTextContent(
-      "Replicas run with other seeds, repeats with the same seed. Each trajectory set gets 8 runs (2 run configs x 4 replicas), 16 simulations with the repeats."
+      "Replicas run with other seeds, repeats with the same seed. Each trajectory set gets 8 simulation tasks (2 run configs x 4 replicas), 16 simulations with the repeats."
     );
   });
 
   it("says one number when every run repeats as often, and nothing of repeats while each runs once", () => {
     const { section } = setup((draft) => void (draft.execution.replicas = 2));
     expect(within(section).getByRole("status", { name: "Repeats of the runs" })).toHaveTextContent("1");
-    expect(within(section).getByRole("note")).toHaveTextContent("Each trajectory set gets 2 runs (1 run config x 2 replicas).");
+    expect(within(section).getByRole("note")).toHaveTextContent("Each trajectory set gets 2 simulation tasks (1 run config x 2 replicas).");
   });
 
   it("explains the difference in the tooltips of both", () => {

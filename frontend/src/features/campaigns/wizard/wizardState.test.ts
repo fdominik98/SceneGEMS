@@ -145,7 +145,7 @@ describe("wizard store", () => {
     const { store } = storeWith(storage);
     const migrated = store.getState().draft;
     expect(store.getState().step).toBe("scenes");
-    // The quota of every explored FEC is the scenes of each now
+    // The quota of every explored FEC is the replicas of the scene generation task now
     expect(migrated.scenes).toEqual({ replicas: 2, timeoutS: 240, failureBudget: 2, monitorTimeoutS: 600 });
     expect(migrated.domain).toEqual({ custom: false, colregsConstants: "", vesselTypes: "", obstacleTypes: "", enforceLowTcpa: true });
     expect(migrated.trajectories).toEqual({ replicas: 1, generator: "monitor_driven_rrt", parameters: { maxIterations: 500 }, timeoutS: 900, failureBudget: 2, monitorTimeoutS: 600 });
@@ -161,7 +161,7 @@ describe("wizard store", () => {
     expect(storeWith(storage).store.getState().draft.exploration.failureBudget).toBe(5);
   });
 
-  it("gives a version 3 draft the largest quota as its scenes, its one scope as a list and its case limit as the task limit", () => {
+  it("gives a version 3 draft the largest quota as its scene generation replicas, its one scope as a list and its case limit as the task limit", () => {
     const storage = new MemoryStorage();
     const draft = {
       ...emptyDraft(),

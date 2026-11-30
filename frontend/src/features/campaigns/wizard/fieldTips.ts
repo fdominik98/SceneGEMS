@@ -22,12 +22,12 @@ export type LimitedStep = "exploration" | "scenes" | "trajectories" | "runs";
 /** What the replicas of a step do. */
 export const REPLICA_TIPS: Record<LimitedStep, string> = {
   exploration:
-    "How often each scope is explored, each time with another seed. It helps when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is kept once. Every replica is a task of its own, so replicas may run on different machines.",
+    "The replicas of the design space exploration task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is kept once. Replicas may run on different machines.",
   scenes:
-    "How many scenes each FEC gets, each generated from another seed. Every scene goes on by itself, with tries of its own and its own trajectory sets and runs, and none waits for another. Replicas may run on different machines.",
+    "The replicas of the scene generation task of each FEC: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, and none waits for another. Replicas may run on different machines.",
   trajectories:
-    "How many trajectory sets are planned for each scene, each from another seed. Every set goes on by itself, with tries of its own and its own runs. The straight generator draws no random numbers, so its replicas come out the same.",
-  runs: "How often each run simulates each trajectory set, each time with another seed and as a task of its own. Repeats differ: they run the same seed again, for the repeatability calibration. Where the seed does not change a stack's result, every replica gives the same one.",
+    "The replicas of the trajectory generation task of each scene: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own runs. The straight generator draws no random numbers, so its replicas come out the same.",
+  runs: "The replicas of the simulation task of each run on each trajectory set: the same task again, each with a different seed. Repeats differ: they run the same seed again, for the repeatability calibration. Where the seed does not change a stack's result, every replica gives the same one.",
 };
 
 export const MONITOR_REPLICAS_TIP = "A monitor judges each output once and would give the same result again, so it always has one replica.";

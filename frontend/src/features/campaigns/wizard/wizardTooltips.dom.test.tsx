@@ -180,10 +180,10 @@ describe("the Replicas field of each step says what replicas do there", () => {
       draft.sceneMonitor = "post_hoc";
       draft.runs = [emptyRun("kinematic.replay", "live")];
     });
-    expect(tipOf(ExplorationStep, exploring)).toContain("How often each scope is explored");
-    expect(tipOf(ScenesStep, monitored)).toContain("How many scenes each FEC gets");
-    expect(tipOf(withCatalog(TrajectoriesStep), draftOf())).toContain("trajectory sets are planned for each scene");
-    expect(tipOf(withCatalog(RunsStep), draftOf())).toContain("How often each run simulates each trajectory set");
+    expect(tipOf(ExplorationStep, exploring)).toContain("The replicas of the design space exploration task of each scope");
+    expect(tipOf(ScenesStep, monitored)).toContain("The replicas of the scene generation task of each FEC");
+    expect(tipOf(withCatalog(TrajectoriesStep), draftOf())).toContain("The replicas of the trajectory generation task of each scene");
+    expect(tipOf(withCatalog(RunsStep), draftOf())).toContain("The replicas of the simulation task of each run");
     expect(tipOf(ScenesStep, monitored, "Monitor replicas")).toContain("A monitor judges each output once and would give the same result again");
     expect(tipOf(withCatalog(RunsStep), monitored, "Monitor replicas")).toContain("always has one replica");
   });

@@ -238,7 +238,7 @@ export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { cat
           {plan && (
             <p className="wiz-total" role="status">
               <strong>{plural(plan.classes, "FEC")}</strong> selected.
-              <span className="wiz-hint wiz-explain"> Each gets as many scenes as the replicas on the Scene generation page.</span>
+              <span className="wiz-hint wiz-explain"> The scene generation task of each takes the replicas set on the Scene generation page.</span>
             </p>
           )}
         </div>

@@ -214,7 +214,7 @@ describe("creating the campaign", () => {
     expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per FEC" })).toBeVisible();
     expect(within(tasks).getByRole("row", { name: "Scene generation 2 2 up to 3 60 s, monitor 600 s" })).toBeVisible();
     expect(within(tasks).queryByRole("row", { name: /Trajectory|Simulation/ })).not.toBeInTheDocument();
-    expect(await screen.findByText("2 scenes per FEC", { selector: "strong" })).toBeVisible();
+    expect(await screen.findByText("2 scene generation tasks per FEC", { selector: "strong" })).toBeVisible();
     expect(screen.queryByText(/quotas this campaign was loaded with/)).not.toBeInTheDocument();
     expect(parse(sent)).not.toHaveProperty("execution");
     expect(parse(sent)).not.toHaveProperty("trajectories");
@@ -269,7 +269,7 @@ describe("creating the campaign", () => {
     expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per explored FEC" })).toBeVisible();
     expect(within(tasks).getByRole("row", { name: "Design space exploration 3 6 in all, before the FECs up to 3 600 s" })).toBeVisible();
     expect(within(tasks).getByRole("row", { name: "Scene generation 4 4 up to 3 60 s" })).toBeVisible();
-    expect(await screen.findByText(/its FECs come from the design space exploration/i)).toHaveTextContent("4 scenes per explored FEC");
+    expect(await screen.findByText(/its FECs come from the design space exploration/i)).toHaveTextContent("4 scene generation tasks per explored FEC");
   });
 
   it("does not check the control node while a later start has no input, and says what is missing", async () => {

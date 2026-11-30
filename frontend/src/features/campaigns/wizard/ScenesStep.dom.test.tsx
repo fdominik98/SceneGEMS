@@ -22,13 +22,13 @@ describe("the Scene generation page", () => {
     expect(latest().sceneMonitor).toBe("post_hoc");
   });
 
-  it("sets the replicas, the scenes of each FEC, from 1 to 100", async () => {
+  it("sets the replicas of the scene generation task, from 1 to 100", async () => {
     const { latest, user } = setup();
     const replicas = screen.getByRole("spinbutton", { name: "Replicas" });
     expect(replicas).toHaveValue(1);
     expect(replicas).toHaveAttribute("min", "1");
     expect(replicas).toHaveAttribute("max", "100");
-    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("How many scenes each FEC gets"));
+    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("The replicas of the scene generation task of each FEC"));
     await user.clear(replicas);
     await user.type(replicas, "12");
     expect(latest().scenes.replicas).toBe(12);

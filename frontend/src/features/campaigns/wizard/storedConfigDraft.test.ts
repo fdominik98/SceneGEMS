@@ -115,7 +115,7 @@ describe("draftFromStoredConfig", () => {
     expect(fromTasks.input.items.map((entry) => entry.source)).toEqual([{ campaign_id: "c-1", task_id: 41, step: "scene_generation" }]);
   });
 
-  it("turns the quota of every explored FEC of a stored config before format 4 into the scenes of each", () => {
+  it("turns the quota of every explored FEC of a stored config before format 4 into the scene generation replicas", () => {
     const exploring = {
       ...STORED_FULL_CHAIN,
       steps: ["design_space_exploration", "scene_generation"],
@@ -126,7 +126,7 @@ describe("draftFromStoredConfig", () => {
     expect([draft.exploration.scopes, draft.exploration.replicas, draft.scenes.replicas, draft.mergedQuotas]).toEqual([["TS = 2"], 1, 4, null]);
   });
 
-  it("takes the largest of the quotas of a stored config before format 4, its scenarios' included", () => {
+  it("takes the largest of the quotas of a stored config before format 4 as the scene generation replicas, its scenarios' included", () => {
     const scenario = { name: "mine", ref: { sha256: SHA, size_bytes: 120, kind: "functional_scenario", media_type: "text/plain", pointer: null }, quota: 1, failure_budget: 0 };
     const scope = [{ fecs: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 5, failure_budget: 0 }, { fecs: [], patterns: ["3vessel_*_scenarios"], quota: 2, failure_budget: 0 }];
     const draft = draftFromStoredConfig({ ...STORED_FULL_CHAIN, scope, input: { functional_scenarios: [scenario], items: [] } }, catalog);
@@ -221,7 +221,7 @@ describe("draftFromStoredConfig", () => {
     expect([config.scope, config.execution]).toEqual([undefined, undefined]);
   });
 
-  it("keeps uploaded scenario files, their quota as the scenes and without the failure budget of formats 1 to 3", () => {
+  it("keeps uploaded scenario files, their quota as the scene generation replicas and without the failure budget of formats 1 to 3", () => {
     const scenario = { name: "my_head_on", ref: { sha256: SHA, size_bytes: 120, kind: "functional_scenario", media_type: "text/plain; charset=utf-8", pointer: null }, quota: 3, failure_budget: "unlimited" };
     const stored = { ...STORED_FULL_CHAIN, steps: ["scene_generation"], scope: [], input: { functional_scenarios: [scenario], items: [] } };
     const draft = draftFromStoredConfig(stored, catalog, { clusterDomain: CLUSTER_DOMAIN });

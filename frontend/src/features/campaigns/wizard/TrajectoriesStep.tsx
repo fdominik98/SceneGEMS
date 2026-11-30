@@ -116,7 +116,7 @@ export function TrajectoriesStep({ draft, update, reasons, catalog }: StepProps 
         <ReplicasField
           id="wiz-trajectory-replicas"
           value={draft.trajectories.replicas}
-          hint="Trajectory sets per scene, each from another seed."
+          hint="Replicas of each scene's trajectory generation task, each with a different seed."
           tip={REPLICA_TIPS.trajectories}
           issues={byField.get("replicas")}
           onChange={(value) => update((next) => void (next.trajectories.replicas = value))}

@@ -51,11 +51,11 @@ describe("the Trajectory generation page", () => {
     expect(screen.getByRole("spinbutton", { name: "Monitor timeout" })).toHaveValue(600);
   });
 
-  it("sets the replicas, the trajectory sets of each scene, and shows the monitor's fixed at 1", async () => {
+  it("sets the replicas of the trajectory generation task and shows the monitor's fixed at 1", async () => {
     const { latest, user } = setup();
     const replicas = screen.getByRole("spinbutton", { name: "Replicas" });
     expect(replicas).toHaveValue(1);
-    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("trajectory sets are planned for each scene"));
+    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("The replicas of the trajectory generation task of each scene"));
     await user.clear(replicas);
     await user.type(replicas, "3");
     expect(latest().trajectories.replicas).toBe(3);

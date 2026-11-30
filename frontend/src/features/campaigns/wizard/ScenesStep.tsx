@@ -16,7 +16,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
 
   return (
     <div className="wiz-step">
-      <p className="meta wiz-explain">Scene generation turns each FEC into concrete scenes, as many as the replicas.</p>
+      <p className="meta wiz-explain">A scene generation task turns a FEC into a concrete scene; its replicas do so again with other seeds.</p>
       <MonitorChoice
         name="wiz-scene-monitor"
         legend="Monitor after scene generation"
@@ -29,7 +29,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
         <ReplicasField
           id="wiz-scene-replicas"
           value={scenes.replicas}
-          hint="Scenes per FEC, each from another seed."
+          hint="Replicas of each FEC's scene generation task, each with a different seed."
           tip={REPLICA_TIPS.scenes}
           issues={own.byField.get("replicas")}
           onChange={(value) => update((next) => void (next.scenes.replicas = value))}

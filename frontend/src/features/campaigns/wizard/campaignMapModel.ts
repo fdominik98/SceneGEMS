@@ -6,7 +6,7 @@ import { parseDesignSpaceScope } from "../../../domain/designSpace/designSpaceSc
 import { isEmptyScopeEntry } from "./configBuilder";
 import { planScope } from "./scopePlan";
 import { CAMPAIGN_STEP_LABELS, CHAIN, inputKindOf, normalizeSteps } from "./stepPlan";
-import { plannedPerFec } from "./stepTries";
+import { plannedUnit, stepTasks } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import type { RetentionPolicy, RunDraft, WizardDraft, WizardStepId } from "./wizardState";
 
@@ -23,8 +23,6 @@ export type MapTone = "plain" | "ok" | "warn" | "bad" | "muted";
 export interface MapFact {
   text: string;
   tone: MapTone;
-  /** Shown over more than one line when it does not fit one; the other facts are cut short. */
-  wrap?: boolean;
 }
 
 /** `skipped` is a step of the chain the campaign does not run. */
@@ -103,6 +101,9 @@ export const CARD_WIDTH = 188;
 export const SKIPPED_WIDTH = 132;
 export const COLUMN_GAP = 44;
 export const STAGE_HEIGHT = 100;
+/** The height of a card's title with its padding, and of each fact under it: a card with more facts than a stage card holds is that much taller. */
+export const CARD_HEAD_HEIGHT = 42;
+export const FACT_HEIGHT = 20;
 export const RUN_HEIGHT = 80;
 export const SKIPPED_HEIGHT = 64;
 export const FRAME_PAD = 8;
@@ -276,8 +277,13 @@ function reviewFacts(draft: WizardDraft, context: MapContext, steps: readonly Ca
   if (inputFecs(draft, context.classes) === 0) {
     return facts;
   }
-  const planned = plannedPerFec({ ...draft, steps: [...steps] });
-  facts.push({ ...fact(planned ?? "The FECs are counted by the exploration", "muted"), wrap: true });
+  const campaign = { ...draft, steps: [...steps] };
+  const planned = stepTasks(campaign).filter((row) => row.perFec !== null);
+  if (planned.length === 0) {
+    facts.push(fact("The FECs are counted by the exploration", "muted"));
+  } else {
+    facts.push(fact(`Tasks per ${plannedUnit(campaign)}:`, "muted"), ...planned.map((row) => fact(`${row.perFec} ${row.label.toLowerCase()}`, "muted")));
+  }
   return facts;
 }
 
@@ -362,7 +368,9 @@ export function buildCampaignMap(draft: WizardDraft, context: MapContext): Campa
   const steps = normalizeSteps(draft.steps);
   const columns = columnsOf(steps);
   const runsHeight = FRAME_HEAD + draft.runs.length * RUN_HEIGHT + Math.max(0, draft.runs.length - 1) * RUN_GAP + FRAME_PAD;
-  const height = steps.includes("simulation") ? Math.max(STAGE_HEIGHT, runsHeight) : STAGE_HEIGHT;
+  const review = reviewFacts(draft, context, steps);
+  const reviewHeight = Math.max(STAGE_HEIGHT, CARD_HEAD_HEIGHT + review.length * FACT_HEIGHT);
+  const height = Math.max(reviewHeight, steps.includes("simulation") ? runsHeight : STAGE_HEIGHT);
   const middle = (size: number) => (height - size) / 2;
 
   const cards: MapCard[] = [];
@@ -434,7 +442,7 @@ export function buildCampaignMap(draft: WizardDraft, context: MapContext): Campa
         break;
       }
       case "review":
-        cards.push({ id: "review", kind: "review", title: "Review", facts: reviewFacts(draft, context, steps), page: "review", problems: 0, x, y: middle(STAGE_HEIGHT), width: CARD_WIDTH, height: STAGE_HEIGHT });
+        cards.push({ id: "review", kind: "review", title: "Review", facts: review, page: "review", problems: 0, x, y: middle(reviewHeight), width: CARD_WIDTH, height: reviewHeight });
         connect("review");
         feeding = [];
         x += CARD_WIDTH + COLUMN_GAP;

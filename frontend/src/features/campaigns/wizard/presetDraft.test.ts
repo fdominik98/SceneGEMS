@@ -142,7 +142,7 @@ describe("draftFromConfig", () => {
     expect(built.trajectories).toEqual({ generator: "monitor_driven_rrt", params: { maxIterations: 4000 }, timeout_s: 900, failure_budget: 2, replicas: 1 });
   });
 
-  it("takes the largest of differing quotas as the scenes of every FEC, and keeps them for the review", () => {
+  it("takes the largest of differing quotas as the scene generation replicas, and keeps them for the review", () => {
     const scope = [
       { fecs: ["2vessel_0obstacle_scenarios/fec1"], quota: 2 },
       { patterns: ["3vessel_*_scenarios"], quota: 7 },

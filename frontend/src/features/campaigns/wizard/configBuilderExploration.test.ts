@@ -134,7 +134,7 @@ describe("the config of a campaign that explores", () => {
     });
   });
 
-  it("turns the quota of every explored FEC of a config before format 4 into the scenes of each", () => {
+  it("turns the quota of every explored FEC of a config before format 4 into the scene generation replicas", () => {
     const section = { scope: "TS = 2", max_fecs: 100, timeout_s: 120, quota: 3, failure_budget: 0 };
     const draft = draftFromConfig({ format: 3, name: "older", steps: ["design_space_exploration", "scene_generation"], design_space_exploration: section }, catalog);
     expect([draft.exploration.replicas, draft.scenes.replicas, draft.mergedQuotas]).toEqual([1, 3, null]);

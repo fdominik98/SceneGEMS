@@ -161,7 +161,7 @@ describe("the preset bar", () => {
     const dialog = await openCatalog(user);
     const card = presetCard(dialog, SITL_PRESET.name);
     expect(within(card).getByText("2 vessels, no obstacles")).toBeVisible();
-    expect(within(card).getByText("3 FECs, 2 scenes per FEC")).toBeVisible();
+    expect(within(card).getByText("3 FECs, 2 scene generation replicas")).toBeVisible();
     expect(within(card).getByText("Replay on ArduPilot SITL")).toBeVisible();
     expect(within(card).getByText("Whole chain")).toBeVisible();
   });

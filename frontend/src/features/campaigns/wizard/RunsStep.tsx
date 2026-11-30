@@ -334,7 +334,7 @@ function simulationsPerSet(draft: StepProps["draft"]): string {
   const replicas = replicasOf(draft.execution.replicas);
   const tasks = replicas * draft.runs.length;
   const simulations = replicas * draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0);
-  const planned = `Each trajectory set gets ${plural(tasks, "run")} (${plural(draft.runs.length, "run config")} x ${plural(replicas, "replica")})`;
+  const planned = `Each trajectory set gets ${plural(tasks, "simulation task")} (${plural(draft.runs.length, "run config")} x ${plural(replicas, "replica")})`;
   return simulations === tasks ? `${planned}.` : `${planned}, ${plural(simulations, "simulation")} with the repeats.`;
 }
 
@@ -358,7 +358,7 @@ function RunLimits({ draft, update, reasons }: StepProps) {
         <ReplicasField
           id="wiz-run-replicas"
           value={execution.replicas}
-          hint="Runs of each run config over each trajectory set, each with another seed."
+          hint="Replicas of each run's simulation task, each with a different seed."
           tip={REPLICA_TIPS.runs}
           issues={byField.get("replicas")}
           onChange={(value) => update((next) => void (next.execution.replicas = value))}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural, splitClassId } from "../campaignFormat";
 import { describeReason, reasonsByStep, type Reason } from "./reasons";
-import type { StepTasks } from "./stepTries";
+import { listed, type StepTasks } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import { WIZARD_STEP_LABELS, WIZARD_STEPS, type WizardStepId } from "./wizardState";
 
@@ -83,10 +83,6 @@ function TasksAndTries({ steps, unit }: { steps: readonly StepTasks[]; unit: str
   );
 }
 
-/** "1, 3 and 5". */
-function listed(values: readonly number[]): string {
-  return values.length > 1 ? `${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}` : values.join("");
-}
 
 export interface ReviewStepProps {
   yaml: string;
@@ -94,7 +90,7 @@ export interface ReviewStepProps {
   steps: readonly StepTasks[];
   /** What the tasks are planned per: a FEC, an explored FEC or an item. */
   unit: string;
-  /** The tasks planned per unit in words ("2 scenes x 3 trajectory sets x 4 runs per FEC"); null for an exploration alone. */
+  /** The tasks planned per unit in words ("2 scene generation and 6 trajectory generation tasks per FEC"); null for an exploration alone. */
   planned: string | null;
   /** The differing quotas of a loaded config or stored draft, which became the replicas of scene generation; null otherwise. */
   mergedQuotas: readonly number[] | null;
@@ -186,7 +182,7 @@ export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validatio
 
       {mergedQuotas && (
         <p className="wiz-notice" role="note">
-          The quotas this campaign was loaded with differed ({listed(mergedQuotas)}). Replicas count the same for every FEC, so the largest,{" "}
+          The quotas this campaign was loaded with differed ({listed(mergedQuotas.map(String))}). Replicas count the same for every FEC, so the largest,{" "}
           {mergedQuotas[mergedQuotas.length - 1]}, became the replicas of scene generation.
         </p>
       )}

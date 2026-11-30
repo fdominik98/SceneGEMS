@@ -137,7 +137,7 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
         <ReplicasField
           id="wiz-exploration-replicas"
           value={exploration.replicas}
-          hint="Explorations of each scope, each with another seed."
+          hint="Replicas of each scope's exploration task, each with a different seed."
           tip={REPLICA_TIPS.exploration}
           issues={own.byField.get("replicas")}
           onChange={(value) => update((next) => void (next.exploration.replicas = value))}
