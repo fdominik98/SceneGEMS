@@ -20,7 +20,8 @@ function describeSource(item: InputItemDraft): string {
   if ("file" in source) {
     return `file ${source.file}`;
   }
-  return `case ${source.case_id} of ${CAMPAIGN_STEP_LABELS[source.step].toLowerCase()}, entry ${shortHash(source.campaign_id, 8)}`;
+  const maker = "task_id" in source ? `task ${source.task_id}` : `case ${source.case_id}`;
+  return `${maker} of ${CAMPAIGN_STEP_LABELS[source.step].toLowerCase()}, entry ${shortHash(source.campaign_id, 8)}`;
 }
 
 function ItemRow({ item, index, reasons, now, onChange, onRemove }: { item: InputItemDraft; index: number; reasons: readonly Reason[]; now: number; onChange: (change: (item: InputItemDraft) => void) => void; onRemove: () => void }) {
@@ -48,7 +49,7 @@ function ItemRow({ item, index, reasons, now, onChange, onRemove }: { item: Inpu
 /**
  * The input of a campaign that starts after scene generation: scenes (trajectory generation) or
  * trajectories (simulation), taken from Campaign History (the selector's dialog) or uploaded as files.
- * Each becomes one class of one case.
+ * Each becomes a FEC of its own.
  */
 export function ItemInput({ draft, update, reasons, client, now }: StepProps & { client: OperatorClient | null; now: number }) {
   const first = firstStep(draft.steps);
@@ -85,7 +86,7 @@ export function ItemInput({ draft, update, reasons, client, now }: StepProps & {
     <div className="wiz-step">
       <p className="meta wiz-explain">
         {first === "trajectory_generation"
-          ? "Trajectory generation plans the trajectories of scenes you already have. Each scene is one case."
+          ? "Trajectory generation plans the trajectories of scenes you already have. Each scene is a FEC of its own."
           : "Simulation runs trajectories you already have: every run of the Simulation page is simulated for each of them."}
       </p>
       <FieldIssues reasons={own} showField />
@@ -110,7 +111,7 @@ export function ItemInput({ draft, update, reasons, client, now }: StepProps & {
               <tr>
                 <th>#</th>
                 <th>
-                  <Tip tip="The item's name in the campaign and its results. Each item is one case of a FEC of its own.">Name</Tip>
+                  <Tip tip="The item's name in the campaign and its results. Each item is a FEC of its own.">Name</Tip>
                 </th>
                 <th>
                   <Tip tip="What the item is and where it came from: an output of a step of an entry of Campaign History, or a file you uploaded.">Source</Tip>

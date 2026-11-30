@@ -1,13 +1,15 @@
 import { buildCampaignConfig, findGenerator, type BuilderCatalog, type ConfigObject } from "./configBuilder";
 import { normalizeNewlines } from "../../../domain/cluster/presetsApi";
 import { IMPLIED_STEPS } from "../../../domain/cluster/schemas";
-import { DEFAULT_EXPLORATION_QUOTA, DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS, designSpaceSectionOf } from "../../../domain/designSpace/designSpaceConfig";
+import { DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS, designSpaceSectionOf, explorationScopesOf } from "../../../domain/designSpace/designSpaceConfig";
+import { quotasThatCount, replicasOfQuotas, type QuotaReplicas } from "./quotaReplicas";
 import { normalizeSteps } from "./stepPlan";
 import {
   DEFAULT_CALIBRATION_TIMEOUT_S,
   DEFAULT_CAMPAIGN_SEED,
   DEFAULT_FAILURE_BUDGET,
   DEFAULT_MONITOR_TIMEOUT_S,
+  DEFAULT_REPLICAS,
   DEFAULT_SCENE_GENERATION_TIMEOUT_S,
   DEFAULT_TRAJECTORY_TIMEOUT_S,
   emptyDraft,
@@ -30,9 +32,10 @@ import {
  * the draft starts without input and saving leaves out the uploaded files and picked outputs: they
  * belong to one campaign.
  *
- * A config of format 4 states each step's failure budget and timeouts. One of formats 1 to 3 keeps
- * the timeouts it states (the scene generation's under `domain`) and gets the defaults for the rest;
- * its failure budgets were a FEC's, which the wizard no longer has.
+ * A config of format 4 states each step's replicas, failure budget and timeouts. One of formats 1 to 3
+ * keeps the timeouts it states (the scene generation's under `domain`) and gets the defaults for the
+ * rest; its failure budgets were a FEC's, which the wizard no longer has, and the largest quota of its
+ * FECs becomes the replicas of scene generation (`quotaReplicas.ts`).
  */
 
 function record(value: unknown): ConfigObject {
@@ -66,16 +69,34 @@ function stepBudgetOf(section: ConfigObject): number {
 /** A step's limits as its section states them, `timeoutS` being the time limit when it states none. */
 function stepLimitsOf(section: ConfigObject, timeoutS: number | null): StepLimitsDraft {
   return {
+    replicas: numberOr(section.replicas, DEFAULT_REPLICAS),
     timeoutS: numberOr(section.timeout_s, timeoutS),
     failureBudget: stepBudgetOf(section),
     monitorTimeoutS: numberOr(section.monitor_timeout_s, DEFAULT_MONITOR_TIMEOUT_S),
   };
 }
 
-function scenesOf(config: ConfigObject): WizardDraft["scenes"] {
+/** What the quotas of a config of before give: a config of format 4 states none. */
+function quotasOf(config: ConfigObject, steps: WizardDraft["steps"]): QuotaReplicas {
+  return replicasOfQuotas(
+    quotasThatCount(steps, {
+      scope: list(config.scope).map((item) => {
+        const entry = record(item);
+        return { named: list(entry.fecs ?? entry.classes).length + list(entry.patterns).length > 0, quota: entry.quota };
+      }),
+      scenarios: list(record(config.input).functional_scenarios).map((scenario) => record(scenario).quota),
+      exploration: record(config.design_space_exploration).quota,
+    })
+  );
+}
+
+/** The scene generation's limits; `quotaReplicas` are the replicas of a section that states none. */
+function scenesOf(config: ConfigObject, quotaReplicas: number | null | undefined): WizardDraft["scenes"] {
   // Formats 1 to 3 keep the scene generation's time limit in the domain section
   const before = numberOr(record(config.domain).scene_generation_timeout_s, DEFAULT_SCENE_GENERATION_TIMEOUT_S);
-  return stepLimitsOf(limitsSection(config, "scene_generation"), before);
+  const section = limitsSection(config, "scene_generation");
+  const scenes = stepLimitsOf(section, before);
+  return section.replicas === undefined && typeof quotaReplicas === "number" ? { ...scenes, replicas: quotaReplicas } : scenes;
 }
 
 function executionOf(config: ConfigObject): WizardDraft["execution"] {
@@ -91,7 +112,6 @@ function scopeOf(config: ConfigObject): ScopeEntryDraft[] {
       // Format 3 lists an entry's FECs under fecs, a preset saved in format 2 under classes
       classes: strings(entry.fecs ?? entry.classes),
       patterns: strings(entry.patterns),
-      quota: numberOr(entry.quota, null),
     };
   });
   return entries.length > 0 ? entries : [emptyScopeEntry()];
@@ -118,19 +138,21 @@ function explorationOf(config: ConfigObject): WizardDraft["exploration"] {
   if (section === null) {
     return emptyExploration();
   }
+  const scopes = explorationScopesOf(section);
+  const limits = limitsSection(config, "design_space_exploration");
   return {
     specification: section.specification,
     specificationLabel: null,
-    scope: section.scope,
+    scopes: scopes.length > 0 ? scopes : emptyExploration().scopes,
     maxFecs: section.max_fecs === undefined ? DEFAULT_MAX_FECS : section.max_fecs,
     timeoutS: section.timeout_s ?? DEFAULT_EXPLORATION_TIMEOUT_S,
-    quota: section.quota ?? DEFAULT_EXPLORATION_QUOTA,
-    failureBudget: stepBudgetOf(limitsSection(config, "design_space_exploration")),
+    replicas: numberOr(limits.replicas, DEFAULT_REPLICAS),
+    failureBudget: stepBudgetOf(limits),
   };
 }
 
 /** The fields of the trajectories section that are not the generator's parameters. */
-const TRAJECTORY_FIELDS = new Set(["generator", "timeout_s", "monitor", "failure_budget", "monitor_timeout_s"]);
+const TRAJECTORY_FIELDS = new Set(["generator", "timeout_s", "monitor", "failure_budget", "monitor_timeout_s", "replicas"]);
 
 function trajectoriesOf(config: ConfigObject, catalog: BuilderCatalog): WizardDraft["trajectories"] {
   const trajectories = record(config.trajectories);
@@ -199,7 +221,8 @@ function policyOf(config: ConfigObject): WizardDraft["policy"] {
     retention: RETENTIONS.includes(policy.retention as RetentionPolicy) ? (policy.retention as RetentionPolicy) : "all",
     keepFrames: policy.keep_frames === true,
     seed: numberOr(policy.seed, DEFAULT_CAMPAIGN_SEED),
-    maxCases: numberOr(stop.max_cases, null),
+    // Formats 1 to 3 limit the cases, which are the tasks of the first step now
+    maxTasks: numberOr(stop.max_tasks ?? stop.max_cases, null),
     maxFailedVerdicts: numberOr(stop.max_failed_verdicts, null),
     maxDurationS: numberOr(stop.max_duration_s, null),
   };
@@ -210,6 +233,8 @@ export function draftFromConfig(source: Record<string, unknown>, catalog: Builde
   const config = record(source);
   const steps = Array.isArray(config.steps) ? normalizeSteps(config.steps) : [...IMPLIED_STEPS];
   const runs = list(record(config.execution).runs).map((item) => runOf(item, catalog));
+  const quotas = quotasOf(config, steps);
+  const scenes = scenesOf(config, quotas.replicas);
   return {
     ...emptyDraft(),
     name: typeof config.name === "string" ? config.name : "",
@@ -220,11 +245,13 @@ export function draftFromConfig(source: Record<string, unknown>, catalog: Builde
     scope: scopeOf(config),
     exploration: explorationOf(config),
     domain: domainOf(config),
-    scenes: scenesOf(config),
+    scenes,
     trajectories: trajectoriesOf(config, catalog),
     runs: runs.length > 0 ? runs : [emptyRun()],
     execution: executionOf(config),
     policy: policyOf(config),
+    // Only a config whose quotas set the replicas has something to say about them
+    mergedQuotas: limitsSection(config, "scene_generation").replicas === undefined ? quotas.differing : null,
   };
 }
 

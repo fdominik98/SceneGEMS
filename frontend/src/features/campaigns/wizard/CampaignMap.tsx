@@ -43,7 +43,7 @@ function Facts({ facts }: { facts: readonly MapFact[] }) {
   return (
     <>
       {facts.map((fact, index) => (
-        <span key={index} className={`cmap-fact cmap-fact--${fact.tone}`}>
+        <span key={index} className={`cmap-fact cmap-fact--${fact.tone}${fact.wrap ? " cmap-fact--wrap" : ""}`}>
           {fact.text}
         </span>
       ))}

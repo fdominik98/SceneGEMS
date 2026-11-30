@@ -114,7 +114,7 @@ describe("the wizard's pages follow the chosen steps", () => {
     const draft = emptyDraft();
     draft.name = "scenes only";
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [] }];
     useWizardStore.setState({ step: "steps", draft });
     mocks.validateCampaignConfig.mockResolvedValue(VALID);
     const { user } = renderWizard();
@@ -197,7 +197,8 @@ describe("creating the campaign", () => {
     draft.name = "scenes only";
     draft.steps = ["scene_generation"];
     draft.sceneMonitor = "post_hoc";
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
+    draft.scenes.replicas = 2;
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [] }];
     useWizardStore.setState({ step: "review", draft });
     const { onCreated, user } = renderWizard();
 
@@ -207,12 +208,14 @@ describe("creating the campaign", () => {
       format: 4,
       name: "scenes only",
       steps: ["scene_generation"],
-      scene_generation: { monitor: "post_hoc", timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 },
+      scene_generation: { monitor: "post_hoc", replicas: 2, timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 },
     });
-    const tries = screen.getByRole("region", { name: "Tries and timeouts" });
-    expect(within(tries).getByRole("row", { name: "Scene generation up to 3 60 s" })).toBeVisible();
-    expect(within(tries).getByRole("row", { name: "Scene monitor up to 3 600 s" })).toBeVisible();
-    expect(within(tries).queryByRole("row", { name: /Trajectory|Simulation|Calibration/ })).not.toBeInTheDocument();
+    const tasks = screen.getByRole("region", { name: "Tasks and tries" });
+    expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per FEC" })).toBeVisible();
+    expect(within(tasks).getByRole("row", { name: "Scene generation 2 2 up to 3 60 s, monitor 600 s" })).toBeVisible();
+    expect(within(tasks).queryByRole("row", { name: /Trajectory|Simulation/ })).not.toBeInTheDocument();
+    expect(await screen.findByText("2 scenes per FEC", { selector: "strong" })).toBeVisible();
+    expect(screen.queryByText(/quotas this campaign was loaded with/)).not.toBeInTheDocument();
     expect(parse(sent)).not.toHaveProperty("execution");
     expect(parse(sent)).not.toHaveProperty("trajectories");
 
@@ -233,7 +236,7 @@ describe("creating the campaign", () => {
     const draft = emptyDraft();
     draft.name = "slow control node";
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
+    draft.scope = [{ id: "s", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [] }];
     useWizardStore.setState({ step: "review", draft });
     const { onCreated, user } = renderWizard();
     const create = await screen.findByRole("button", { name: "Create paused" });
@@ -242,6 +245,31 @@ describe("creating the campaign", () => {
     expect(await screen.findByText(/The control node did not confirm the campaign/)).toHaveTextContent("check Campaign History before you create it again");
     expect(screen.queryByText(/was not created/)).not.toBeInTheDocument();
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("says on the review that differing quotas of a loaded campaign became the replicas of scene generation", () => {
+    const draft = { ...emptyDraft(), name: "older", mergedQuotas: [1, 3, 5] };
+    useWizardStore.setState({ step: "review", draft });
+    renderWizard();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "The quotas this campaign was loaded with differed (1, 3 and 5). Replicas count the same for every FEC, so the largest, 5, became the replicas of scene generation."
+    );
+  });
+
+  it("plans the exploration's tasks and those of each explored FEC", async () => {
+    const draft = emptyDraft();
+    draft.name = "explore";
+    draft.steps = ["design_space_exploration", "scene_generation"];
+    draft.exploration = { ...draft.exploration, specification: "class OS.", scopes: ["TS = 2", "TS = 3"], replicas: 3 };
+    draft.scenes.replicas = 4;
+    mocks.validateCampaignConfig.mockResolvedValue(VALID);
+    useWizardStore.setState({ step: "review", draft });
+    renderWizard();
+    const tasks = screen.getByRole("region", { name: "Tasks and tries" });
+    expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per explored FEC" })).toBeVisible();
+    expect(within(tasks).getByRole("row", { name: "Design space exploration 3 6 in all, before the FECs up to 3 600 s" })).toBeVisible();
+    expect(within(tasks).getByRole("row", { name: "Scene generation 4 4 up to 3 60 s" })).toBeVisible();
+    expect(await screen.findByText(/its FECs come from the design space exploration/i)).toHaveTextContent("4 scenes per explored FEC");
   });
 
   it("does not check the control node while a later start has no input, and says what is missing", async () => {

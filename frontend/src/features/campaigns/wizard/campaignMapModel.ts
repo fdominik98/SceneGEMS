@@ -6,6 +6,7 @@ import { parseDesignSpaceScope } from "../../../domain/designSpace/designSpaceSc
 import { isEmptyScopeEntry } from "./configBuilder";
 import { planScope } from "./scopePlan";
 import { CAMPAIGN_STEP_LABELS, CHAIN, inputKindOf, normalizeSteps } from "./stepPlan";
+import { plannedPerFec } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import type { RetentionPolicy, RunDraft, WizardDraft, WizardStepId } from "./wizardState";
 
@@ -22,6 +23,8 @@ export type MapTone = "plain" | "ok" | "warn" | "bad" | "muted";
 export interface MapFact {
   text: string;
   tone: MapTone;
+  /** Shown over more than one line when it does not fit one; the other facts are cut short. */
+  wrap?: boolean;
 }
 
 /** `skipped` is a step of the chain the campaign does not run. */
@@ -153,10 +156,11 @@ function monitorFact(monitor: StepMonitor): MapFact {
 }
 
 /**
- * The cases the input brings (each class's quota added up, or one per item); null while the catalog a pattern needs
- * is not loaded, and for a campaign that explores the design space: its FECs are known only once the exploration ran.
+ * The FECs the input brings (those of the scope and the functional scenarios, or one per item); null while the catalog
+ * a pattern needs is not loaded, and for a campaign that explores the design space: its FECs are known only once the
+ * exploration ran.
  */
-export function plannedCases(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): number | null {
+export function inputFecs(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): number | null {
   const kind = inputKindOf(draft.steps);
   if (kind === "explored") {
     return null;
@@ -164,16 +168,10 @@ export function plannedCases(draft: WizardDraft, classes: readonly CatalogClass[
   if (kind !== "catalog_or_scenarios") {
     return draft.input.items.length;
   }
-  const scenarioCases = draft.input.scenarios.reduce((total, scenario) => total + (scenario.quota ?? 0), 0);
   if (!draft.scope.some((entry) => !isEmptyScopeEntry(entry))) {
-    return scenarioCases;
+    return draft.input.scenarios.length;
   }
-  return classes ? planScope(draft.scope, classes).casesPlanned + scenarioCases : null;
-}
-
-/** The cases of each explored FEC, as the map says it ("2 cases per explored FEC"). */
-export function casesPerExploredFec(draft: WizardDraft): string {
-  return `${plural(draft.exploration.quota ?? 1, "case")} per explored FEC`;
+  return classes ? planScope(draft.scope, classes).classes + draft.input.scenarios.length : null;
 }
 
 function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): MapFact[] {
@@ -209,10 +207,6 @@ function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undef
   if (facts.length === 0) {
     facts.push(fact("Nothing chosen yet", "warn"));
   }
-  const cases = plannedCases(draft, classes);
-  if (cases !== null && cases > 0) {
-    facts.push(fact(`${plural(cases, "case")} to complete`, "muted"));
-  }
   return facts;
 }
 
@@ -222,9 +216,21 @@ function explorationFacts(draft: WizardDraft): MapFact[] {
   if (exploration.specification.trim().length === 0) {
     facts.push(fact("No specification yet", "warn"));
   }
-  const scope = parseDesignSpaceScope(exploration.scope);
-  facts.push(scope.ok ? fact(`Scope ${exploration.scope.trim()}`) : fact(exploration.scope.trim().length === 0 ? "No scope yet" : "The scope is not valid", "warn"));
-  facts.push(fact(exploration.maxFecs === null ? "Every FEC" : `At most ${plural(exploration.maxFecs, "FEC")}`, "muted"));
+  const { scopes } = exploration;
+  const invalid = scopes.filter((scope) => !parseDesignSpaceScope(scope).ok);
+  if (invalid.length === 0) {
+    facts.push(fact(scopes.length === 1 ? `Scope ${scopes[0].trim()}` : plural(scopes.length, "scope")));
+  } else if (scopes.length === 1) {
+    facts.push(fact(scopes[0].trim().length === 0 ? "No scope yet" : "The scope is not valid", "warn"));
+  } else {
+    facts.push(fact(`${invalid.length} of ${scopes.length} scopes not valid`, "warn"));
+  }
+  const cap = exploration.maxFecs === null ? "Every FEC" : `At most ${plural(exploration.maxFecs, "FEC")}`;
+  facts.push(fact(scopes.length > 1 ? `${cap} per scope` : cap, "muted"));
+  const replicas = exploration.replicas ?? 1;
+  if (replicas > 1) {
+    facts.push(fact(`${replicas} replicas per scope`));
+  }
   return facts;
 }
 
@@ -266,25 +272,12 @@ function runFacts(run: RunDraft, stacks: CatalogStacks | undefined): MapFact[] {
 
 function reviewFacts(draft: WizardDraft, context: MapContext, steps: readonly CampaignStep[]): MapFact[] {
   const facts = [REVIEW_FACTS[context.review]];
-  if (inputKindOf(steps) === "explored") {
-    // The number of FECs is known only once the exploration ran
-    if (steps.length > 1) {
-      const perCase = steps.includes("simulation") ? draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0) : 0;
-      facts.push(fact(perCase > 0 ? `${casesPerExploredFec(draft)}, ${plural(perCase, "simulation")} per case` : casesPerExploredFec(draft), "muted"));
-    } else {
-      facts.push(fact("The FECs are counted by the exploration", "muted"));
-    }
+  // Nothing to plan while the input brings no FEC; an exploration's FECs are counted only once it ran
+  if (inputFecs(draft, context.classes) === 0) {
     return facts;
   }
-  const cases = plannedCases(draft, context.classes);
-  if (cases !== null && cases > 0) {
-    if (steps.includes("simulation")) {
-      const perCase = draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0);
-      facts.push(fact(`${plural(cases, "case")}, ${plural(cases * perCase, "simulation")}`, "muted"));
-    } else {
-      facts.push(fact(`${plural(cases, "case")} planned`, "muted"));
-    }
-  }
+  const planned = plannedPerFec({ ...draft, steps: [...steps] });
+  facts.push({ ...fact(planned ?? "The FECs are counted by the exploration", "muted"), wrap: true });
   return facts;
 }
 
@@ -302,7 +295,7 @@ function settingsOf(draft: WizardDraft, context: MapContext): MapSetting[] {
   } else {
     machines = [fact("Every machine, automatically"), fact(`${plural(plan.usable.length, "machine")} usable`, plan.usable.length > 0 ? "ok" : "warn")];
   }
-  const stops = [policy.maxCases, policy.maxFailedVerdicts, policy.maxDurationS].filter((value) => value !== null).length;
+  const stops = [policy.maxTasks, policy.maxFailedVerdicts, policy.maxDurationS].filter((value) => value !== null).length;
   const name = draft.name.trim();
   const chosen = normalizeSteps(draft.steps);
   const chain = chosen.length === 1 ? `${CAMPAIGN_STEP_LABELS[chosen[0]]} only` : `${CAMPAIGN_STEP_LABELS[chosen[0]]} to ${CAMPAIGN_STEP_LABELS[chosen[chosen.length - 1]].toLowerCase()}`;

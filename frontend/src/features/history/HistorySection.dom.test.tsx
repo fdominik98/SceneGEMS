@@ -460,11 +460,12 @@ describe("loading a campaign's config into the wizard", () => {
       steps: ["scene_generation", "trajectory_generation"],
       sceneMonitor: "post_hoc",
       trajectoryMonitor: "post_hoc",
-      scope: [{ classes: ["2vessel_0obstacle_scenarios/fec1"], quota: 5 }],
+      scope: [{ classes: ["2vessel_0obstacle_scenarios/fec1"] }],
       // The stored contents are the cluster's domain configuration: the draft uses the cluster's
       domain: { custom: false },
-      // A config of format 3 keeps its timeouts and gets the default budgets; the budgets of its FECs are not taken over
-      scenes: { timeoutS: 90, failureBudget: 2, monitorTimeoutS: 600 },
+      // A config of format 3 keeps its timeouts and gets the default budgets; the budgets of its FECs are not taken over,
+      // their quota is the scenes of each FEC
+      scenes: { replicas: 5, timeoutS: 90, failureBudget: 2, monitorTimeoutS: 600 },
       trajectories: { generator: "straight", parameters: { timespan_s: 600 }, timeoutS: 1800, failureBudget: 2 },
       policy: { seed: 7 },
     });

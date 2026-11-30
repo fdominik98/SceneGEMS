@@ -134,7 +134,8 @@ export const validatedClassSchema = z.object({
   content_hash: z.string(),
   vessel_count: z.number().int(),
   obstacle_count: z.number().int(),
-  quota: z.number().int(),
+  /** The tasks of the first step the FEC starts (the cases of a config before format 4); a control node that plans tasks may leave it out. */
+  quota: z.number().int().optional(),
   /** A FEC's failure budget of a config before format 4 (null: unlimited); a control node whose steps have their own budgets sends none. */
   failure_budget: z.number().int().nullish(),
 });
@@ -144,8 +145,8 @@ export const validationResultSchema = z.object({
   name: z.string(),
   config_hash: z.string(),
   fecs: z.array(validatedClassSchema),
-  /** The sum of the quotas: the complete cases the campaign aims for. */
-  cases_planned: z.number().int(),
+  /** The sum of the quotas; a control node that plans tasks may leave it out (the wizard works its planned tasks out itself). */
+  cases_planned: z.number().int().optional(),
   runs: z.array(
     z.object({
       run_index: z.number().int(),
@@ -261,8 +262,12 @@ export const configArtifactRefSchema = z.object({
 });
 export type ConfigArtifactRef = z.infer<typeof configArtifactRefSchema>;
 
-/** Where an input item came from: an output of a campaign in Campaign History, or an uploaded file. */
+/**
+ * Where an input item came from: an output of a campaign in Campaign History, or an uploaded file. Format 4 names the
+ * output by the task that made it (`task_id`), formats before it by its case (`case_id`).
+ */
 export const inputItemSourceSchema = z.union([
+  z.object({ campaign_id: z.string(), task_id: z.number().int(), step: campaignStepSchema }),
   z.object({ campaign_id: z.string(), case_id: z.number().int(), step: campaignStepSchema }),
   z.object({ file: z.string() }),
 ]);
@@ -272,6 +277,7 @@ export type InputItemSource = z.infer<typeof inputItemSourceSchema>;
 export const functionalScenarioInputSchema = z.object({
   name: z.string(),
   ref: configArtifactRefSchema,
+  /** Formats 1 to 3 only. */
   quota: z.number().int().positive().optional(),
   /** Formats 1 to 3 only. */
   failure_budget: z.union([z.number().int().nonnegative(), z.literal("unlimited")]).optional(),
@@ -291,11 +297,13 @@ export const campaignInputSchema = z.object({
 export type CampaignInput = z.infer<typeof campaignInputSchema>;
 
 /**
- * The tries and time limits a step's section states from format 4 on: a task that fails or times out
- * starts over in the same case, up to `failure_budget` new tries (0 to 20, 2 when left out), each with
- * the same timeout.
+ * The replicas, tries and time limits a step's section states from format 4 on: the step runs `replicas`
+ * tasks (1 to 100, 1 when left out) per FEC or per task of the step before, each with its own seed, and a
+ * task that fails or times out starts over, up to `failure_budget` new tries (0 to 20, 2 when left out),
+ * each with the same timeout.
  */
 export interface StepLimitsFields {
+  replicas?: number;
   timeout_s?: number;
   failure_budget?: number;
   /** The time limit of each try of the step's post hoc monitor. */
@@ -304,9 +312,11 @@ export interface StepLimitsFields {
 
 /**
  * The parts of a format 2, 3 or 4 config that formats after the first add (formats 3 and 4 name a scope
- * entry's FECs `fecs`, format 2 `classes`). Format 4 gives each step its limits (`StepLimitsFields`;
- * `execution` also `calibration_timeout_s`, and no `timeout_s` means each stack's own), and takes no
- * `failure_budget` of a scope entry or functional scenario and no `domain.scene_generation_timeout_s`.
+ * entry's FECs `fecs`, format 2 `classes`). Format 4 gives each step its replicas and limits
+ * (`StepLimitsFields`; `execution` also `calibration_timeout_s`, and no `timeout_s` means each stack's
+ * own), lists the exploration's scopes under `design_space_exploration.scopes`, limits the tasks of the
+ * first step with `policy.stop.max_tasks` and names an item's output by `task_id`; it takes no `quota`,
+ * no `failure_budget` of a scope entry or functional scenario and no `domain.scene_generation_timeout_s`.
  * The rest (`domain`, `resources`, `policy`, ...) are as in format 1 and stay loose here; the wizard's
  * `configBuilder.ts` owns their shape.
  */

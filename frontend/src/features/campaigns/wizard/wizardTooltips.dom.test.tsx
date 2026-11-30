@@ -107,8 +107,8 @@ describe("every configuration field of the wizard has a tooltip", () => {
       { catalog: CATALOG },
       draftOf((draft) => {
         draft.input.scenarios = [
-          { id: "s1", fileName: "a.problem", name: "a", ref: FUNCTIONAL_SCENARIO, quota: 1, uploadedAt: Date.now() },
-          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, quota: 1, uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" } },
+          { id: "s1", fileName: "a.problem", name: "a", ref: FUNCTIONAL_SCENARIO, uploadedAt: Date.now() },
+          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" } },
         ];
       })
     ));
@@ -125,7 +125,15 @@ describe("every configuration field of the wizard has a tooltip", () => {
 
   it("on the Domain page, customized", () => check(DomainStep, {}, draftOf((draft) => void (draft.domain.custom = true))));
 
-  it("on the Design space exploration page", () => check(ExplorationStep, {}, draftOf((draft) => void (draft.steps = ["design_space_exploration", "scene_generation"]))));
+  it("on the Design space exploration page, with several scopes", () =>
+    check(
+      ExplorationStep,
+      {},
+      draftOf((draft) => {
+        draft.steps = ["design_space_exploration", "scene_generation"];
+        draft.exploration.scopes = ["TS = 2", "TS = 3"];
+      })
+    ));
 
   it("on the Scene generation page, monitored", () => check(ScenesStep, {}, draftOf((draft) => void (draft.sceneMonitor = "post_hoc"))));
 
@@ -151,4 +159,32 @@ describe("every configuration field of the wizard has a tooltip", () => {
     ));
 
   it("on the Policy page, with the stop conditions", () => check(PolicyStep, {}, draftOf()));
+});
+
+describe("the Replicas field of each step says what replicas do there", () => {
+  const tipOf = (Page: ComponentType<StepProps>, draft: WizardDraft, name = "Replicas") => {
+    const view = render(
+      <WithQueries>
+        <StepHarness Page={Page} extra={{}} initial={draft} reasons={parseReasons([])} />
+      </WithQueries>
+    );
+    const tip = view.getByText(name, { selector: ".has-tip" }).getAttribute("title") ?? "";
+    view.unmount();
+    return tip;
+  };
+  const withCatalog = (Page: typeof TrajectoriesStep | typeof RunsStep) => (props: StepProps) => <Page {...props} catalog={CATALOG} />;
+
+  it("on every page with its own words, and on the monitors", () => {
+    const exploring = draftOf((draft) => void (draft.steps = ["design_space_exploration"]));
+    const monitored = draftOf((draft) => {
+      draft.sceneMonitor = "post_hoc";
+      draft.runs = [emptyRun("kinematic.replay", "live")];
+    });
+    expect(tipOf(ExplorationStep, exploring)).toContain("How often each scope is explored");
+    expect(tipOf(ScenesStep, monitored)).toContain("How many scenes each FEC gets");
+    expect(tipOf(withCatalog(TrajectoriesStep), draftOf())).toContain("trajectory sets are planned for each scene");
+    expect(tipOf(withCatalog(RunsStep), draftOf())).toContain("How often each run simulates each trajectory set");
+    expect(tipOf(ScenesStep, monitored, "Monitor replicas")).toContain("A monitor judges each output once and would give the same result again");
+    expect(tipOf(withCatalog(RunsStep), monitored, "Monitor replicas")).toContain("always has one replica");
+  });
 });

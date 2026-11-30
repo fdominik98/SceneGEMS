@@ -161,7 +161,7 @@ describe("the preset bar", () => {
     const dialog = await openCatalog(user);
     const card = presetCard(dialog, SITL_PRESET.name);
     expect(within(card).getByText("2 vessels, no obstacles")).toBeVisible();
-    expect(within(card).getByText("3 FECs, 6 cases")).toBeVisible();
+    expect(within(card).getByText("3 FECs, 2 scenes per FEC")).toBeVisible();
     expect(within(card).getByText("Replay on ArduPilot SITL")).toBeVisible();
     expect(within(card).getByText("Whole chain")).toBeVisible();
   });
@@ -202,7 +202,7 @@ describe("the preset bar", () => {
   it("saves the draft as a preset without its input", async () => {
     const draft = draftOf((next) => {
       next.name = "two-vessel nightly";
-      next.input.scenarios = [{ id: "s", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 1, uploadedAt: 0 }];
+      next.input.scenarios = [{ id: "s", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), size_bytes: 1, kind: "functional_scenario" }, uploadedAt: 0 }];
     });
     const { user } = setup(draft);
     await openSaving(user);

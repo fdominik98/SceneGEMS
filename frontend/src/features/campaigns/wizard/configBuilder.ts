@@ -103,7 +103,6 @@ function buildScope(draft: WizardDraft): ConfigObject[] {
     if (entry.patterns.length > 0) {
       item.patterns = [...entry.patterns];
     }
-    put(item, "quota", entry.quota);
     return item;
   });
 }
@@ -120,9 +119,7 @@ function buildRef(ref: ConfigArtifactRef): ConfigObject {
 }
 
 function buildScenario(scenario: ScenarioFileDraft): ConfigObject {
-  const result: ConfigObject = { name: scenario.name.trim(), ref: buildRef(scenario.ref) };
-  put(result, "quota", scenario.quota);
-  return result;
+  return { name: scenario.name.trim(), ref: buildRef(scenario.ref) };
 }
 
 function buildItem(item: InputItemDraft): ConfigObject {
@@ -130,9 +127,9 @@ function buildItem(item: InputItemDraft): ConfigObject {
 }
 
 /**
- * The design space exploration section: the specification inline, the scope, the search's limits
- * (`max_fecs` null for every FEC, the timeout of each try), what each explored FEC needs when later
- * steps run and the exploration's own failure budget.
+ * The design space exploration section: the specification inline, the scopes, the limits of each scope's
+ * exploration (`max_fecs` null for every FEC, the timeout of each try), the replicas of each scope and the
+ * exploration's own failure budget.
  */
 function buildExploration(draft: WizardDraft): ConfigObject {
   const exploration = draft.exploration;
@@ -141,10 +138,10 @@ function buildExploration(draft: WizardDraft): ConfigObject {
   if (exploration.specification.trim().length > 0) {
     section.specification = normalizeNewlines(exploration.specification);
   }
-  section.scope = exploration.scope.trim();
+  section.scopes = exploration.scopes.map((scope) => scope.trim());
   section.max_fecs = exploration.maxFecs;
   put(section, "timeout_s", exploration.timeoutS);
-  put(section, "quota", exploration.quota);
+  put(section, "replicas", exploration.replicas);
   put(section, "failure_budget", exploration.failureBudget);
   return section;
 }
@@ -181,13 +178,14 @@ function buildDomain(draft: WizardDraft): ConfigObject {
   return domain;
 }
 
-/** The scene generation section: the step's limits, and the monitor with its time limit while the scenes are monitored. */
+/** The scene generation section: the step's replicas and limits, and the monitor with its time limit while the scenes are monitored. */
 function buildScenes(draft: WizardDraft): ConfigObject {
   const scenes: ConfigObject = {};
   const monitored = monitorsScenes(draft);
   if (monitored) {
     scenes.monitor = "post_hoc";
   }
+  put(scenes, "replicas", draft.scenes.replicas);
   put(scenes, "timeout_s", draft.scenes.timeoutS);
   put(scenes, "failure_budget", draft.scenes.failureBudget);
   if (monitored) {
@@ -215,6 +213,7 @@ function buildTrajectories(draft: WizardDraft, catalog: BuilderCatalog): ConfigO
     trajectories.monitor = "post_hoc";
   }
   put(trajectories, "failure_budget", draft.trajectories.failureBudget);
+  put(trajectories, "replicas", draft.trajectories.replicas);
   if (monitored) {
     put(trajectories, "monitor_timeout_s", draft.trajectories.monitorTimeoutS);
   }
@@ -232,6 +231,7 @@ function buildExecution(draft: WizardDraft, catalog: BuilderCatalog): ConfigObje
   if (calibrates(draft)) {
     put(execution, "calibration_timeout_s", draft.execution.calibrationTimeoutS);
   }
+  put(execution, "replicas", draft.execution.replicas);
   return execution;
 }
 
@@ -284,7 +284,7 @@ export function effectiveQueueDepth(draft: WizardDraft, catalog: BuilderCatalog)
   return fullUsageQueueDepth(catalog.slots ?? {}, simulators.length > 0 ? simulators : [KINEMATIC_JOB]);
 }
 
-/** The queue stages the campaign's cases pass through (the others get no cap in the config). */
+/** The queue stages the campaign's tasks pass through (the others get no cap in the config). */
 export function stagesOf(draft: WizardDraft): string[] {
   const stages = activeStages(draft.steps, {
     scene: monitorsScenes(draft),
@@ -326,7 +326,7 @@ function buildPolicy(draft: WizardDraft): ConfigObject {
     seed: draft.policy.seed ?? 0,
   };
   const stop: ConfigObject = {};
-  put(stop, "max_cases", draft.policy.maxCases);
+  put(stop, "max_tasks", draft.policy.maxTasks);
   put(stop, "max_failed_verdicts", draft.policy.maxFailedVerdicts);
   put(stop, "max_duration_s", draft.policy.maxDurationS);
   if (Object.keys(stop).length > 0) {
@@ -336,11 +336,11 @@ function buildPolicy(draft: WizardDraft): ConfigObject {
 }
 
 /**
- * The config the draft describes (format 4: each step has its own timeout and failure budget, a scope entry lists its FECs under
- * `fecs` and takes a quota only). Sections of steps the campaign does not run are left out, the monitor's time limit goes in only
- * where the step is monitored post hoc and the calibration's only when a run has repeats. The scope only goes in when the campaign
- * starts with scene generation (one that starts with the design space exploration has neither scope nor input). A run with an
- * unknown stack gets the layer only; `checkDraft` reports it.
+ * The config the draft describes (format 4: each step has its own replicas, timeout and failure budget, a scope entry lists its
+ * FECs under `fecs`, and the exploration lists its `scopes`). Sections of steps the campaign does not run are left out, the
+ * monitor's time limit goes in only where the step is monitored post hoc and the calibration's only when a run has repeats. The
+ * scope only goes in when the campaign starts with scene generation (one that starts with the design space exploration has
+ * neither scope nor input). A run with an unknown stack gets the layer only; `checkDraft` reports it.
  */
 export function buildCampaignConfig(draft: WizardDraft, catalog: BuilderCatalog): ConfigObject {
   const steps = normalizeSteps(draft.steps);

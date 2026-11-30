@@ -11,7 +11,7 @@ const catalog: BuilderCatalog = { stacks: parsed.stacks, generators: parsed.traj
 function validDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "sweep";
-  draft.scope = [{ id: "s", classes: [], patterns: ["2vessel_*"], quota: 3 }];
+  draft.scope = [{ id: "s", classes: [], patterns: ["2vessel_*"] }];
   draft.runs = [emptyRun("kinematic.replay")];
   return draft;
 }
@@ -31,11 +31,21 @@ describe("checkDraft", () => {
     expect(messages(draft)).toEqual(["steps/-/name", "input/0/-"]);
   });
 
-  it("checks the quota of each entry", () => {
+  it("checks each step's replicas, a whole number from 1 to 100", () => {
     const draft = validDraft();
-    draft.scope[0].quota = 0;
-    draft.scope.push({ id: "t", classes: ["a/b"], patterns: [], quota: null });
-    expect(messages(draft)).toEqual(["input/0/quota", "input/1/quota"]);
+    draft.scenes.replicas = 0;
+    draft.trajectories.replicas = null;
+    draft.execution.replicas = 101;
+    expect(messages(draft)).toEqual(["scenes/-/replicas", "trajectories/-/replicas", "runs/-/replicas"]);
+    expect(checkDraft(draft, catalog)[0].message).toBe("Replicas are a whole number from 1 to 100.");
+    Object.assign(draft.scenes, { replicas: 1.5 });
+    draft.trajectories.replicas = 1;
+    draft.execution.replicas = 100;
+    expect(messages(draft)).toEqual(["scenes/-/replicas"]);
+    // The replicas of a step the campaign does not run are not looked at
+    draft.steps = ["simulation"];
+    draft.input.items = [{ id: "i", name: "plan", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "trajectories" }, source: { file: "p.json" }, uploadedAt: null }];
+    expect(messages(draft)).toEqual([]);
   });
 
   it("checks each step's timeout and failure budget", () => {
@@ -162,7 +172,6 @@ function scenario(overrides: Partial<ScenarioFileDraft> = {}): ScenarioFileDraft
     fileName: "a.problem",
     name: "a",
     ref: { sha256: "a".repeat(64), size_bytes: 10, kind: "functional_scenario" },
-    quota: 1,
     uploadedAt: NOW - 1000,
     ...overrides,
   };
@@ -206,22 +215,17 @@ describe("checkDraft for partial campaigns", () => {
   it("asks scene generation for classes or scenario files", () => {
     const draft = validDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "e", classes: [], patterns: [], quota: 1 }];
+    draft.scope = [{ id: "e", classes: [], patterns: [] }];
     expect(checks(draft)).toEqual(["input//0/-"]);
     draft.input.scenarios = [scenario()];
     expect(checks(draft)).toEqual([]);
   });
 
-  it("checks each scenario file's name and quota", () => {
+  it("checks each scenario file's name", () => {
     const draft = validDraft();
     draft.steps = ["scene_generation"];
-    draft.input.scenarios = [scenario({ name: " ", quota: 0 }), scenario({ id: "b", name: "a/b" }), scenario({ id: "c", name: "a" }), scenario({ id: "d", name: "a" })];
-    expect(checks(draft)).toEqual([
-      "input/scenario/0/name",
-      "input/scenario/0/quota",
-      "input/scenario/1/name",
-      "input/scenario/3/name",
-    ]);
+    draft.input.scenarios = [scenario({ name: " " }), scenario({ id: "b", name: "a/b" }), scenario({ id: "c", name: "a" }), scenario({ id: "d", name: "a" })];
+    expect(checks(draft)).toEqual(["input/scenario/0/name", "input/scenario/1/name", "input/scenario/3/name"]);
   });
 
   it("asks a later start for items of the right kind", () => {

@@ -1,16 +1,17 @@
 import { parseDocument } from "yaml";
-import { scopeProblem } from "../../../domain/designSpace/designSpaceScope";
+import { parseDesignSpaceScope, scopeProblem } from "../../../domain/designSpace/designSpaceScope";
 import { findGenerator, findStack, isEmptyScopeEntry, isSet, supportsEnvironment, type BuilderCatalog } from "./configBuilder";
 import type { EntryList, Reason } from "./reasons";
 import { firstStep, inputKindOf, itemKindsFor, normalizeSteps, runsStep } from "./stepPlan";
 import { calibrates, monitorsRuns, monitorsScenes, monitorsTrajectories } from "./stepTries";
-import { MAX_FAILURE_BUDGET, UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
+import { MAX_EXPLORATION_SCOPES, MAX_FAILURE_BUDGET, MAX_REPLICAS, UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
 
 /**
- * Problems of a draft the browser can see without the control node: a missing name, an empty scope entry, a
- * run without an available stack, a parameter the stack requires, domain text that is not YAML, a step's
- * timeout or failure budget out of range. They come in the shape of the server's reasons so the steps show
- * both the same way. The control node still validates everything (the catalog, the resolver, every range).
+ * Problems of a draft the browser can see without the control node: a missing name, an empty scope entry, two
+ * exploration scopes that are the same, a run without an available stack, a parameter the stack requires, domain
+ * text that is not YAML, a step's replicas, timeout or failure budget out of range. They come in the shape of the
+ * server's reasons so the steps show both the same way. The control node still validates everything (the catalog,
+ * the resolver, every range, the most tasks a FEC may plan).
  */
 
 function local(step: WizardStepId, entry: number | null, field: string | null, message: string, list?: EntryList): Reason {
@@ -52,25 +53,50 @@ function checkFailureBudget(step: WizardStepId, value: number | null, reasons: R
   }
 }
 
-/** The design space exploration's own fields: a specification, a valid scope, and limits in range. */
+/** A step's replicas: a whole number of tasks from 1 to the most the config takes. */
+function checkReplicas(step: WizardStepId, value: number | null, reasons: Reason[]): void {
+  if (value === null || !Number.isInteger(value) || value < 1 || value > MAX_REPLICAS) {
+    reasons.push(local(step, null, "replicas", `Replicas are a whole number from 1 to ${MAX_REPLICAS}.`));
+  }
+}
+
+/** What a scope says whatever order its entries are in, as the control node compares the scopes; null for one that is not valid. */
+function scopeKey(text: string): string | null {
+  const check = parseDesignSpaceScope(text);
+  return check.ok ? JSON.stringify(check.entries.map((entry) => `${entry.type}=${entry.min}..${entry.max}`).sort()) : null;
+}
+
+/** The exploration's scopes: 1 to the most the config takes, each valid and no two the same. A scope's field is `scopes.<index>`. */
+function checkScopes(scopes: readonly string[], reasons: Reason[]): void {
+  if (scopes.length === 0 || scopes.length > MAX_EXPLORATION_SCOPES) {
+    reasons.push(local("exploration", null, "scopes", `The exploration takes 1 to ${MAX_EXPLORATION_SCOPES} scopes.`));
+  }
+  const keys = scopes.map(scopeKey);
+  scopes.forEach((scope, index) => {
+    const field = `scopes.${index}`;
+    const problem = scopeProblem(scope);
+    const first = keys.indexOf(keys[index]);
+    if (problem !== null) {
+      reasons.push(local("exploration", null, field, problem));
+    } else if (first !== index) {
+      reasons.push(local("exploration", null, field, `Scope ${index + 1} is the same as scope ${first + 1}: the scopes have to differ.`));
+    }
+  });
+}
+
+/** The design space exploration's own fields: a specification, valid scopes, and limits in range. */
 function checkExploration(draft: WizardDraft, reasons: Reason[]): void {
   const exploration = draft.exploration;
   if (exploration.specification.trim().length === 0) {
     reasons.push(local("exploration", null, "specification", "Write or load the metamodel and the well-formedness constraints."));
   }
-  const scope = scopeProblem(exploration.scope);
-  if (scope !== null) {
-    reasons.push(local("exploration", null, "scope", scope));
-  }
+  checkScopes(exploration.scopes, reasons);
   if (exploration.maxFecs !== null && exploration.maxFecs < 1) {
     reasons.push(local("exploration", null, "max_fecs", "Max FECs is at least 1, or empty for every FEC."));
   }
+  checkReplicas("exploration", exploration.replicas, reasons);
   checkTimeout("exploration", "timeout_s", exploration.timeoutS, reasons);
   checkFailureBudget("exploration", exploration.failureBudget, reasons);
-  // The quota matters only for the cases of later steps
-  if (draft.steps.length > 1 && (exploration.quota === null || exploration.quota < 1)) {
-    reasons.push(local("exploration", null, "quota", "Each explored FEC needs at least 1 case."));
-  }
 }
 
 function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
@@ -91,23 +117,14 @@ function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
       } else if (names.indexOf(name) !== index) {
         reasons.push(local("input", index, "name", "Another functional scenario has this name.", "scenario"));
       }
-      if (scenario.quota === null || scenario.quota < 1) {
-        reasons.push(local("input", index, "quota", "The quota is at least 1.", "scenario"));
-      }
       if (uploadExpired(scenario.uploadedAt, now)) {
         reasons.push(local("input", index, "ref", EXPIRED_UPLOAD, "scenario"));
       }
     });
     // Entries nothing was picked into are ignored while functional scenarios give the campaign something to run
     draft.scope.forEach((entry, index) => {
-      if (isEmptyScopeEntry(entry)) {
-        if (scenarios.length === 0) {
-          reasons.push(local("input", index, null, "Choose FECs or a folder pattern, or add a functional scenario."));
-        }
-        return;
-      }
-      if (entry.quota === null || entry.quota < 1) {
-        reasons.push(local("input", index, "quota", "The quota is at least 1."));
+      if (isEmptyScopeEntry(entry) && scenarios.length === 0) {
+        reasons.push(local("input", index, null, "Choose FECs or a folder pattern, or add a functional scenario."));
       }
     });
     return;
@@ -155,6 +172,7 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
     }
   }
   if (runsStep(steps, "scene_generation")) {
+    checkReplicas("scenes", draft.scenes.replicas, reasons);
     checkTimeout("scenes", "timeout_s", draft.scenes.timeoutS, reasons);
     checkFailureBudget("scenes", draft.scenes.failureBudget, reasons);
     if (monitorsScenes(draft)) {
@@ -174,6 +192,7 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
     }
   }
   if (runsStep(steps, "trajectory_generation")) {
+    checkReplicas("trajectories", draft.trajectories.replicas, reasons);
     checkTimeout("trajectories", "timeout_s", draft.trajectories.timeoutS, reasons);
     checkFailureBudget("trajectories", draft.trajectories.failureBudget, reasons);
     if (monitorsTrajectories(draft)) {
@@ -221,6 +240,7 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
   }
   if (runsStep(steps, "simulation")) {
     const { execution } = draft;
+    checkReplicas("runs", execution.replicas, reasons);
     if (execution.timeoutS !== null && execution.timeoutS <= 0) {
       reasons.push(local("runs", null, "timeout_s", "The timeout is above 0 seconds, or empty for each stack's own default."));
     }

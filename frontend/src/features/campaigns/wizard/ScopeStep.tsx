@@ -2,13 +2,12 @@ import { useMemo, useState } from "react";
 import { CloseIcon } from "../../../components/icons";
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import { plural, splitClassId } from "../campaignFormat";
-import { Field, FieldIssues, NumberField } from "./fields";
+import { Field, FieldIssues } from "./fields";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { countsLabel, expandPattern, planScope, summarizeFolders, type ScopeEntryPlan } from "./scopePlan";
 import type { CatalogState, StepProps } from "./stepTypes";
 import { emptyScopeEntry, type ScopeEntryDraft } from "./wizardState";
 
-const ENTRY_FIELDS = ["quota"] as const;
 const CLASS_ROWS_SHOWN = 200;
 const NO_CLASSES: readonly never[] = [];
 
@@ -33,7 +32,6 @@ function EntryCard({
   onChange: (change: (entry: ScopeEntryDraft) => void) => void;
   onRemove: () => void;
 }) {
-  const { byField, rest } = splitByField(reasons, ENTRY_FIELDS);
   const empty = entry.classes.length === 0 && entry.patterns.length === 0;
   return (
     <section className={`wiz-card${active ? " wiz-card--active" : ""}${reasons.length > 0 ? " wiz-card--invalid" : ""}`} onClick={onActivate} aria-label={`Scope entry ${index + 1}`}>
@@ -69,20 +67,15 @@ function EntryCard({
           ))}
         </ul>
       )}
-      <div className="wiz-row">
-        <Field label="Quota" htmlFor={`quota-${entry.id}`} hint="Complete cases each FEC needs." tip="How many complete cases every FEC of this entry needs. Each case generates its own scene, with its own seed, and runs the later steps. A case whose last try of a step fails is not replaced." issues={byField.get("quota")}>
-          <NumberField id={`quota-${entry.id}`} integer min={1} value={entry.quota} invalid={byField.has("quota")} onChange={(value) => onChange((item) => void (item.quota = value))} />
-        </Field>
-      </div>
       {plan && !empty && (
         <p className="wiz-plan">
-          <strong>{plural(plan.classes.length, "FEC")}</strong> bring{plan.classes.length === 1 ? "s" : ""} <strong>{plural(plan.casesPlanned, "case")}</strong> to complete
+          <strong>{plural(plan.classes.length, "FEC")}</strong> from this entry.
           {plan.duplicates.length > 0 && <span className="wiz-plan-warning"> {plural(plan.duplicates.length, "FEC")} already in an earlier entry.</span>}
           {plan.unknownClasses.length > 0 && <span className="wiz-plan-warning"> Not in the catalog: {plan.unknownClasses.join(", ")}.</span>}
           {plan.emptyPatterns.length > 0 && <span className="wiz-plan-warning"> No FEC matches {plan.emptyPatterns.join(", ")}.</span>}
         </p>
       )}
-      <FieldIssues reasons={rest} showField />
+      <FieldIssues reasons={reasons} showField />
     </section>
   );
 }
@@ -192,7 +185,7 @@ function CatalogBrowser({ catalog, onPickPattern, onPickClasses, picked }: { cat
   );
 }
 
-/** Scope: the catalog classes a campaign that starts with scene generation covers (picked from the catalog or by pattern) with a quota per entry. */
+/** Scope: the catalog classes a campaign that starts with scene generation covers, picked from the catalog or by pattern. */
 export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { catalog: CatalogState }) {
   const [activeId, setActiveId] = useState(draft.scope[0]?.id ?? "");
   const active = draft.scope.find((entry) => entry.id === activeId) ?? draft.scope[draft.scope.length - 1];
@@ -244,8 +237,8 @@ export function ScopeStep({ draft, update, reasons, catalog }: StepProps & { cat
           </div>
           {plan && (
             <p className="wiz-total" role="status">
-              <strong>{plural(plan.classes, "FEC")}</strong> selected, <strong>{plural(plan.casesPlanned, "case")}</strong> planned to complete (the quotas added up).
-              <span className="wiz-hint wiz-explain"> A case whose last try fails is not replaced, so a FEC can end with fewer.</span>
+              <strong>{plural(plan.classes, "FEC")}</strong> selected.
+              <span className="wiz-hint wiz-explain"> Each gets as many scenes as the replicas on the Scene generation page.</span>
             </p>
           )}
         </div>

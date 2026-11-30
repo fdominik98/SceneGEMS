@@ -23,7 +23,7 @@ function exploring(steps: WizardDraft["steps"] = ["design_space_exploration", "s
   const draft = emptyDraft();
   draft.name = "explore";
   draft.steps = steps;
-  draft.exploration = { specification: SPECIFICATION, specificationLabel: "the control node's default", scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: 4 };
+  draft.exploration = { specification: SPECIFICATION, specificationLabel: "the control node's default", scopes: ["TS = 2, StaticObstacle = 0"], maxFecs: 50, timeoutS: 300, replicas: 2, failureBudget: 4 };
   draft.runs = [{ ...emptyRun("kinematic.replay"), id: "r1" }];
   return draft;
 }
@@ -41,10 +41,10 @@ description: >-
 steps: [design_space_exploration, scene_generation, trajectory_generation, simulation]
 design_space_exploration:
   # The specification is left out: the control node's default (backend/assets/design_space/) is explored.
-  scope: "TS = 2, StaticObstacle = 0"
+  scopes: ["TS = 2, StaticObstacle = 0"]
   max_fecs: 1000
   timeout_s: 600
-  quota: 1
+  replicas: 1
   failure_budget: 2
 domain:
   enforce_low_tcpa: false
@@ -91,33 +91,56 @@ describe("the steps of a campaign that explores", () => {
   });
 
   it("sends the control node's reasons about the section to the exploration page", () => {
-    expect(parseReason("design_space_exploration.scope: entry 1 is not Type = n").step).toBe("exploration");
+    expect(parseReason("design_space_exploration.scopes: Value error, scope 1: 'TS' is not a scope entry")).toMatchObject({ step: "exploration", field: "scopes" });
   });
 });
 
 describe("the config of a campaign that explores", () => {
   it("writes the section and leaves out the scope entries and the input", () => {
     const draft = exploring();
-    draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), kind: "functional_scenario" }, quota: 1, uploadedAt: 0 }];
+    draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "a".repeat(64), kind: "functional_scenario" }, uploadedAt: 0 }];
     const config = buildCampaignConfig(draft, catalog);
     expect(config.steps).toEqual(["design_space_exploration", "scene_generation"]);
-    expect(config.design_space_exploration).toEqual({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", max_fecs: 50, timeout_s: 300, quota: 2, failure_budget: 4 });
+    expect(config.design_space_exploration).toEqual({ specification: SPECIFICATION, scopes: ["TS = 2, StaticObstacle = 0"], max_fecs: 50, timeout_s: 300, replicas: 2, failure_budget: 4 });
+    expect(config.scene_generation).toMatchObject({ replicas: 1 });
     expect(config.scope).toBeUndefined();
     expect(config.input).toBeUndefined();
+  });
+
+  it("writes every scope, trimmed, in the order given", () => {
+    const draft = exploring();
+    draft.exploration.scopes = [" TS = 2, StaticObstacle = 0 ", "TS = 3, StaticObstacle = 0..1"];
+    expect(buildCampaignConfig(draft, catalog).design_space_exploration).toMatchObject({ scopes: ["TS = 2, StaticObstacle = 0", "TS = 3, StaticObstacle = 0..1"] });
   });
 
   it("writes null for every FEC and leaves out an empty specification for the control node's default", () => {
     const draft = exploring(["design_space_exploration"]);
     draft.exploration.maxFecs = null;
     draft.exploration.specification = "";
-    expect(buildCampaignConfig(draft, catalog).design_space_exploration).toEqual({ scope: "TS = 2, StaticObstacle = 0", max_fecs: null, timeout_s: 300, quota: 2, failure_budget: 4 });
+    expect(buildCampaignConfig(draft, catalog).design_space_exploration).toEqual({ scopes: ["TS = 2, StaticObstacle = 0"], max_fecs: null, timeout_s: 300, replicas: 2, failure_budget: 4 });
   });
 
-  it("gives the exploration of a config before format 4 the default failure budget: its budget was every explored FEC's", () => {
+  it("gives the exploration of a config before format 4 its one scope and the default failure budget: its budget was every explored FEC's", () => {
     const section = { scope: "TS = 2", max_fecs: 100, timeout_s: 120, quota: 3, failure_budget: "unlimited" };
     const draft = draftFromConfig({ format: 3, name: "older", steps: ["design_space_exploration"], design_space_exploration: section }, catalog);
-    expect(draft.exploration).toMatchObject({ maxFecs: 100, timeoutS: 120, quota: 3, failureBudget: 2 });
-    expect(draftFromConfig({ format: 4, name: "newer", steps: ["design_space_exploration"], design_space_exploration: { ...section, failure_budget: 0 } }, catalog).exploration.failureBudget).toBe(0);
+    expect(draft.exploration).toMatchObject({ scopes: ["TS = 2"], maxFecs: 100, timeoutS: 120, replicas: 1, failureBudget: 2 });
+    // The exploration alone ran no cases, so its quota says nothing now
+    expect([draft.scenes.replicas, draft.mergedQuotas]).toEqual([1, null]);
+    const newer = { scopes: ["TS = 2", "TS = 3"], replicas: 4, failure_budget: 0 };
+    expect(draftFromConfig({ format: 4, name: "newer", steps: ["design_space_exploration"], design_space_exploration: newer }, catalog).exploration).toMatchObject({
+      scopes: ["TS = 2", "TS = 3"],
+      replicas: 4,
+      failureBudget: 0,
+    });
+  });
+
+  it("turns the quota of every explored FEC of a config before format 4 into the scenes of each", () => {
+    const section = { scope: "TS = 2", max_fecs: 100, timeout_s: 120, quota: 3, failure_budget: 0 };
+    const draft = draftFromConfig({ format: 3, name: "older", steps: ["design_space_exploration", "scene_generation"], design_space_exploration: section }, catalog);
+    expect([draft.exploration.replicas, draft.scenes.replicas, draft.mergedQuotas]).toEqual([1, 3, null]);
+    const built = buildCampaignConfig(draft, catalog);
+    expect(built.scene_generation).toMatchObject({ replicas: 3 });
+    expect(built.design_space_exploration).toMatchObject({ scopes: ["TS = 2"], replicas: 1 });
   });
 
   it("has no section when the campaign does not explore", () => {
@@ -127,7 +150,7 @@ describe("the config of a campaign that explores", () => {
   it("reads the section back as the draft that builds the same config", () => {
     const config = buildCampaignConfig(exploring(), catalog);
     const draft = draftFromConfig(config, catalog);
-    expect(draft.exploration).toMatchObject({ specification: SPECIFICATION, scope: "TS = 2, StaticObstacle = 0", maxFecs: 50, timeoutS: 300, quota: 2, failureBudget: 4 });
+    expect(draft.exploration).toMatchObject({ specification: SPECIFICATION, scopes: ["TS = 2, StaticObstacle = 0"], maxFecs: 50, timeoutS: 300, replicas: 2, failureBudget: 4 });
     expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual(JSON.parse(JSON.stringify(config)));
     expect(presetConfigOf(exploring(), catalog).design_space_exploration).toEqual(config.design_space_exploration);
   });
@@ -135,8 +158,17 @@ describe("the config of a campaign that explores", () => {
   it("reads a preset that leaves the specification to the control node, and builds it again without one", () => {
     const draft = draftFromConfig(PRESET_13, catalog);
     expect(draft.steps).toEqual(["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"]);
-    expect(draft.exploration).toMatchObject({ specification: "", scope: "TS = 2, StaticObstacle = 0", maxFecs: 1000, timeoutS: 600, quota: 1, failureBudget: 2 });
-    expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual({ ...PRESET_13, resources: { priority: 0 }, policy: { retention: "all", keep_frames: false, seed: 20261110 } });
+    expect(draft.exploration).toMatchObject({ specification: "", scopes: ["TS = 2, StaticObstacle = 0"], maxFecs: 1000, timeoutS: 600, replicas: 1, failureBudget: 2 });
+    const stated = (name: string) => ({ ...(PRESET_13[name] as Record<string, unknown>), replicas: 1 });
+    // The builder states every step's replicas, which the preset leaves to their default after the first step
+    expect(JSON.parse(JSON.stringify(buildCampaignConfig(draft, catalog)))).toEqual({
+      ...PRESET_13,
+      scene_generation: stated("scene_generation"),
+      trajectories: stated("trajectories"),
+      execution: stated("execution"),
+      resources: { priority: 0 },
+      policy: { retention: "all", keep_frames: false, seed: 20261110 },
+    });
   });
 
   it("starts such a preset from the control node's default, which the wizard then shows and sends", () => {
@@ -160,25 +192,40 @@ describe("the checks of a campaign that explores", () => {
       .filter((reason) => reason.step === "exploration" || reason.step === "input")
       .map((reason) => [reason.step, reason.field, reason.message]);
 
-  it("asks for a specification and a valid scope, and no input", () => {
+  it("asks for a specification, a valid scope and the replicas, and no input", () => {
     expect(problems(exploring())).toEqual([]);
     const draft = exploring();
     draft.exploration.specification = " ";
-    draft.exploration.scope = "TS = 2,";
+    draft.exploration.scopes = ["TS = 2,"];
     draft.exploration.timeoutS = null;
-    draft.exploration.quota = 0;
+    draft.exploration.replicas = 0;
     expect(problems(draft)).toEqual([
       ["exploration", "specification", "Write or load the metamodel and the well-formedness constraints."],
-      ["exploration", "scope", "The entry 2 is empty. Write Type = n or Type = a..b, separated by commas."],
+      ["exploration", "scopes.0", "The entry 2 is empty. Write Type = n or Type = a..b, separated by commas."],
+      ["exploration", "replicas", "Replicas are a whole number from 1 to 100."],
       ["exploration", "timeout_s", "The timeout is above 0 seconds."],
-      ["exploration", "quota", "Each explored FEC needs at least 1 case."],
     ]);
   });
 
-  it("does not ask for cases per FEC when the exploration runs alone", () => {
-    const draft = exploring(["design_space_exploration"]);
-    draft.exploration.quota = null;
+  it("asks for scopes that differ, whatever order their entries are in", () => {
+    const draft = exploring();
+    draft.exploration.scopes = ["TS = 2, StaticObstacle = 0", "TS = 3", "StaticObstacle = 0..0, TS = 2..2", ""];
+    expect(problems(draft)).toEqual([
+      ["exploration", "scopes.2", "Scope 3 is the same as scope 1: the scopes have to differ."],
+      ["exploration", "scopes.3", "Enter a scope, for example TS = 2, StaticObstacle = 0."],
+    ]);
+    draft.exploration.scopes = ["TS = 2", "TS = 2..3"];
     expect(problems(draft)).toEqual([]);
+  });
+
+  it("takes 1 to 20 scopes", () => {
+    const draft = exploring();
+    draft.exploration.scopes = Array.from({ length: 21 }, (_unused, index) => `TS = ${index + 1}`);
+    expect(problems(draft)).toEqual([["exploration", "scopes", "The exploration takes 1 to 20 scopes."]]);
+    draft.exploration.scopes = draft.exploration.scopes.slice(0, 20);
+    expect(problems(draft)).toEqual([]);
+    draft.exploration.scopes = [];
+    expect(problems(draft)).toEqual([["exploration", "scopes", "The exploration takes 1 to 20 scopes."]]);
   });
 
   it("asks for the exploration's own failure budget, also when it runs alone", () => {
@@ -217,6 +264,8 @@ describe("a preset that explores", () => {
     expect(facts.explores).toBe(true);
     expect(facts.fromInput).toBe(false);
     expect(scopeTags(facts)).toEqual(["Explores the design space, scope TS = 2, StaticObstacle = 0"]);
+    const several = { ...preset, config: { ...preset.config, design_space_exploration: { scopes: ["TS = 2", "TS = 3"] } } };
+    expect(scopeTags(presetFacts(several, catalog, []))).toEqual(["Explores the design space, 2 scopes"]);
     expect(describeSteps(preset.steps)).toBe("Design space exploration and the whole chain");
     expect(describeSteps(["scene_generation", "trajectory_generation", "simulation"])).toBe("Whole chain");
     expect(describeSteps(["design_space_exploration"])).toBe("Design space exploration");

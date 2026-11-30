@@ -93,6 +93,8 @@ describe("items from outputs", () => {
       expect(sameOutput(made, "c2", "scene_generation", SCENE)).toBe(false);
       expect(sameOutput(made, "c1", "scene_generation", { ...SCENE, case_id: SCENE.case_id + 1 })).toBe(false);
       expect(sameOutput({ ...made, source: { file: "f.json" } }, "c1", "scene_generation", SCENE)).toBe(false);
+      // An item that names a task is not told apart by the case of an output
+      expect(sameOutput({ ...made, source: { campaign_id: "c1", task_id: SCENE.case_id, step: "scene_generation" } }, "c1", "scene_generation", SCENE)).toBe(false);
     }
   });
 });
@@ -105,10 +107,11 @@ describe("items from uploads", () => {
     expect(made).toMatchObject({ name: "head_on", source: { file: "head_on.json" }, uploadedAt: NOW, ref: { kind: "scene" } });
   });
 
-  it("makes a scenario with quota 1, a name without a slash and a name of its own", () => {
+  it("makes a scenario with a name without a slash and a name of its own, and no quota", () => {
     const functional = artifactRefSchema.parse(sampleArtifactRef({ kind: "functional_scenario", media_type: "text/plain" }));
     const made = scenarioFromUpload("my_head_on.problem", functional, ["my_head_on"], NOW);
-    expect(made).toMatchObject({ name: "my_head_on 2", fileName: "my_head_on.problem", quota: 1, uploadedAt: NOW });
+    expect(made).toMatchObject({ name: "my_head_on 2", fileName: "my_head_on.problem", uploadedAt: NOW });
+    expect(made).not.toHaveProperty("quota");
     expect(scenarioFromUpload("a/b.problem", functional, [], NOW).name).toBe("b");
   });
 });
@@ -153,16 +156,16 @@ describe("functional scenarios from the FECs an exploration found", () => {
     expect(exploredFecLabel("2vessel/head_on")).toBe("2vessel/head_on");
   });
 
-  it("makes a scenario with the entry's name, quota 1 and its source", () => {
+  it("makes a scenario with the entry's name and its source", () => {
     const scenario = scenarioFromOutput("Two vessels", "x1", FEC, []);
     expect(scenario).toMatchObject({
       name: "Two vessels FEC 12",
       fileName: "FEC 12 of Two vessels",
       source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00012" },
       ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 },
-      quota: 1,
       uploadedAt: null,
     });
+    expect(scenario).not.toHaveProperty("quota");
     expect(scenario?.ref).not.toHaveProperty("pointer");
   });
 
