@@ -15,11 +15,14 @@ import {
   workerNodeRemovedSchema,
   workerNodeViewSchema,
   runRecordSchema,
+  taskDetailSchema,
+  taskViewSchema,
   verdictSchema,
   type CampaignActualState,
   type CaseState,
   type JobState,
   type PipelineStage,
+  type TaskState,
   type VerdictState,
   type VerdictStep,
 } from "./schemas";
@@ -100,6 +103,15 @@ export interface CaseFilters {
   fec_id?: string;
   state?: CaseState;
   stage?: PipelineStage;
+  limit?: number;
+  offset?: number;
+}
+
+/** Without a step: every task of the campaign. `parent_id` 0 names the root tasks. */
+export interface TaskFilters {
+  fec_id?: string;
+  state?: TaskState;
+  parent_id?: number;
   limit?: number;
   offset?: number;
 }
@@ -384,6 +396,16 @@ export class OperatorClient {
 
   getCase(campaignId: string, caseId: number, signal?: AbortSignal) {
     return this.get(`${this.campaignPath(campaignId)}/cases/${caseId}`, caseDetailSchema, undefined, signal);
+  }
+
+  /** The campaign's tasks by FEC, step and path (a control node with campaign tasks; one before them answers 404). */
+  listTasks(campaignId: string, filters: TaskFilters = {}, signal?: AbortSignal) {
+    return this.list(`${this.campaignPath(campaignId)}/tasks`, taskViewSchema, { ...filters }, signal);
+  }
+
+  /** A task with its parents, jobs (every stage and try), run records, verdict and children. */
+  getTask(campaignId: string, taskId: number, signal?: AbortSignal) {
+    return this.get(`${this.campaignPath(campaignId)}/tasks/${taskId}`, taskDetailSchema, undefined, signal);
   }
 
   listVerdicts(campaignId: string, filters: VerdictFilters = {}, signal?: AbortSignal) {

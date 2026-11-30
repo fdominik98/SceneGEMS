@@ -1,94 +1,103 @@
 import { describe, expect, it } from "vitest";
 import { OperatorApiError } from "../../../domain/cluster/operatorApi";
-import { caseDetailSchema, type CaseView } from "../../../domain/cluster/schemas";
-import { sampleCampaignSummary, sampleCase } from "../../../test/fixtures/clusterViews";
-import { caseEndMessage, createCaseWaiter, EntryEndedError, isGone, stageJob, waitForCase, waitForStageJob, type EntryClient } from "./entryFollower";
+import { taskDetailSchema, taskViewSchema, type TaskView } from "../../../domain/cluster/schemas";
+import { sampleCampaignSummary, sampleTask, sampleTaskDetail, sampleTaskJob } from "../../../test/fixtures/clusterViews";
+import { createTaskWaiter, EntryEndedError, isGone, stageJob, taskEndMessage, waitForStageJob, waitForTask, type EntryClient } from "./entryFollower";
 
 const noSleep = async () => undefined;
+const SCENE = { fecId: null, step: "scene_generation" } as const;
 
-function view(overrides: Partial<CaseView>): CaseView {
-  return { ...(sampleCase as unknown as CaseView), campaign_id: "wb1", ...overrides };
+function view(overrides: Record<string, unknown>): TaskView {
+  return taskViewSchema.parse(sampleTask({ campaign_id: "wb1", ...overrides }));
 }
 
-function caseJob(stage: string, jobId: string | null) {
-  return {
-    stage,
-    run_index: null,
-    repeat_index: null,
-    idempotency_key: `${stage}-${jobId}`,
-    job_id: jobId,
-    intent: true,
-    created_at: "2026-10-28T09:00:00+00:00",
-    submitted_at: null,
-    job: null,
-  };
+function taskJob(stage: string, jobId: string | null, tryIndex = 0) {
+  return sampleTaskJob({ stage, job_id: jobId, try_index: tryIndex, idempotency_key: `${stage}-${jobId}-${tryIndex}`, intent: jobId === null, job: null, outcome: null });
 }
 
-function client(pages: CaseView[][], options: { finalAfter?: number; details?: Record<string, unknown>[]; gone?: boolean } = {}): EntryClient {
+function client(pages: TaskView[][], options: { finalAfter?: number; details?: Record<string, unknown>[]; gone?: boolean } = {}): EntryClient {
   let listed = 0;
   let detailed = 0;
   return {
-    listCases: async () => {
+    listTasks: async () => {
       if (options.gone) {
-        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb1/cases", 404);
+        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb1/tasks", 404);
       }
       const items = pages[Math.min(listed, pages.length - 1)];
       listed += 1;
       return { items, total: items.length };
     },
     getCampaign: async () => ({ ...sampleCampaignSummary, actual_state: options.finalAfter !== undefined && listed > options.finalAfter ? "completed" : "running" }),
-    getCase: async () => {
+    getTask: async () => {
       const detail = (options.details ?? [])[Math.min(detailed, (options.details ?? []).length - 1)];
       detailed += 1;
-      return caseDetailSchema.parse({ ...sampleCase, campaign_id: "wb1", progress: {}, jobs: [], run_records: [], verdicts: [], ...detail });
+      return taskDetailSchema.parse(sampleTaskDetail({ campaign_id: "wb1", ...detail }));
     },
   } as unknown as EntryClient;
 }
 
 describe("following an entry", () => {
-  it("waits for the entry's first case of a class", async () => {
-    const found = await waitForCase(client([[], [view({ case_id: 4, fec_id: "item/0" }), view({ case_id: 2, fec_id: "item/0" })]]), "wb1", "item/0", { sleep: noSleep });
-    expect(found.case_id).toBe(2);
+  it("waits for the entry's first task of a step in a FEC", async () => {
+    const tasks = [view({ task_id: 4, fec_id: "item/0" }), view({ task_id: 2, fec_id: "item/0" }), view({ task_id: 1, fec_id: "item/1" })];
+    const found = await waitForTask(client([[], tasks]), "wb1", { fecId: "item/0", step: "scene_generation" }, { sleep: noSleep });
+    expect(found.task_id).toBe(2);
   });
 
-  it("rejects when the entry ends without a case, and as gone when it was deleted", async () => {
-    const ended = await waitForCase(client([[]], { finalAfter: 0 }), "wb1", null, { sleep: noSleep }).catch((error: unknown) => error);
+  it("takes the task of the page's step, not one of another step of the same FEC", async () => {
+    const scene = view({ task_id: 1, fec_id: "class-a" });
+    const trajectories = view({ task_id: 2, fec_id: "class-a", step: "trajectory_generation", parent_id: 1, path: "2/0", replica_index: 0 });
+    expect((await waitForTask(client([[scene, trajectories]]), "wb1", { fecId: null, step: "trajectory_generation" }, { sleep: noSleep })).task_id).toBe(2);
+    expect((await waitForTask(client([[scene, trajectories]]), "wb1", SCENE, { sleep: noSleep })).task_id).toBe(1);
+  });
+
+  it("rejects when the entry ends without the task, and as gone when it was deleted", async () => {
+    const ended = await waitForTask(client([[]], { finalAfter: 0 }), "wb1", SCENE, { sleep: noSleep }).catch((error: unknown) => error);
     expect(ended).toBeInstanceOf(EntryEndedError);
     expect(isGone(ended)).toBe(false);
-    expect(isGone(await waitForCase(client([[]], { gone: true }), "wb1", null, { sleep: noSleep }).catch((error: unknown) => error))).toBe(true);
+    expect(isGone(await waitForTask(client([[]], { gone: true }), "wb1", SCENE, { sleep: noSleep }).catch((error: unknown) => error))).toBe(true);
   });
 
   it("stops at once when aborted", async () => {
     const controller = new AbortController();
     controller.abort();
-    const failure = await waitForCase(client([[]]), "wb1", null, { signal: controller.signal, sleep: noSleep }).catch((error: unknown) => error);
+    const failure = await waitForTask(client([[]]), "wb1", SCENE, { signal: controller.signal, sleep: noSleep }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(DOMException);
   });
 
-  it("waits for the cases of a batch with one list per poll", async () => {
-    const waiter = createCaseWaiter(client([[view({ case_id: 1, fec_id: "scenario/a" })], [view({ case_id: 1, fec_id: "scenario/a" }), view({ case_id: 2, fec_id: "scenario/b" })]]), "wb1", { sleep: noSleep });
+  it("waits for the tasks of a batch with one list per poll", async () => {
+    const first = [view({ task_id: 1, fec_id: "scenario/a" })];
+    const waiter = createTaskWaiter(client([first, [...first, view({ task_id: 2, fec_id: "scenario/b" })]]), "wb1", "scene_generation", { sleep: noSleep });
     const [a, b] = await Promise.all([waiter.waitFor("scenario/a"), waiter.waitFor("scenario/b")]);
-    expect([a.case_id, b.case_id]).toEqual([1, 2]);
+    expect([a.task_id, b.task_id]).toEqual([1, 2]);
   });
 
-  it("rejects the batch rows whose cases never came", async () => {
-    const waiter = createCaseWaiter(client([[view({ case_id: 1, fec_id: "scenario/a" })]], { finalAfter: 1 }), "wb1", { sleep: noSleep });
+  it("rejects the batch rows whose tasks never came", async () => {
+    const waiter = createTaskWaiter(client([[view({ task_id: 1, fec_id: "scenario/a" })]], { finalAfter: 1 }), "wb1", "scene_generation", { sleep: noSleep });
     const [a, b] = await Promise.allSettled([waiter.waitFor("scenario/a"), waiter.waitFor("scenario/b")]);
     expect(a.status).toBe("fulfilled");
     expect(b.status).toBe("rejected");
   });
 
-  it("waits for a stage's job, or the case's end without it", async () => {
-    const withJob = client([], { details: [{ jobs: [], state: "active" }, { jobs: [caseJob("generate_scene", "j1")], state: "active" }] });
+  it("waits for a stage's job, or the task's end without it", async () => {
+    const withJob = client([], { details: [{ jobs: [], state: "active" }, { jobs: [taskJob("generate_scene", "j1")], state: "active" }] });
     expect((await waitForStageJob(withJob, "wb1", 5, "generate_scene", { sleep: noSleep })).jobId).toBe("j1");
     const dropped = client([], { details: [{ state: "dropped", reason: "no valid scene", jobs: [] }] });
     const result = await waitForStageJob(dropped, "wb1", 5, "generate_scene", { sleep: noSleep });
     expect(result.jobId).toBeNull();
-    expect(caseEndMessage(result.detail)).toBe("The entry's case ended dropped: no valid scene");
+    expect(taskEndMessage(result.detail)).toBe("The entry's task ended dropped: no valid scene");
   });
 
-  it("takes the newest submitted job of a stage", () => {
-    expect(stageJob({ jobs: [caseJob("monitor", "a"), caseJob("monitor", "b"), caseJob("monitor", null)] } as never, "monitor")?.job_id).toBe("b");
+  it("waits for the job of the next try after one that was followed", async () => {
+    const first = { jobs: [taskJob("generate_scene", "j1")], state: "active" };
+    const second = { jobs: [taskJob("generate_scene", "j1"), taskJob("generate_scene", "j2", 1)], state: "active" };
+    expect((await waitForStageJob(client([], { details: [first, first, second] }), "wb1", 5, "generate_scene", { sleep: noSleep, after: "j1" })).jobId).toBe("j2");
+    const ended = client([], { details: [first, { ...first, state: "dropped", reason: "no valid scene" }] });
+    expect((await waitForStageJob(ended, "wb1", 5, "generate_scene", { sleep: noSleep, after: "j1" })).jobId).toBeNull();
+  });
+
+  it("takes the job of the newest try of a stage that was submitted", () => {
+    const jobs = [taskJob("monitor", "a"), taskJob("monitor", "b", 1), taskJob("monitor", null, 2), taskJob("simulate", "s")];
+    expect(stageJob({ jobs } as never, "monitor")?.job_id).toBe("b");
     expect(stageJob({ jobs: [] } as never, "monitor")).toBeNull();
   });
 });

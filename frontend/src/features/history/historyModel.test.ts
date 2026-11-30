@@ -212,8 +212,8 @@ describe("the live list", () => {
 
 describe("outputs of a step", () => {
   it("targets the workbench page of the step, with the run record of a simulated run", () => {
-    expect(outputTarget("c1", "scene_generation", output(sampleSceneOutput()))).toEqual({ page: "sceneGeneration", campaignId: "c1", caseId: 5, step: "scene_generation" });
-    expect(outputTarget("wb2", "simulation", output(sampleSimulationOutput()))).toEqual({ page: "simulation", campaignId: "wb2", caseId: 7, step: "simulation", runRecordId: 11 });
+    expect(outputTarget("c1", "scene_generation", output(sampleSceneOutput()))).toEqual({ page: "sceneGeneration", campaignId: "c1", taskId: 5, step: "scene_generation" });
+    expect(outputTarget("wb2", "simulation", output(sampleSimulationOutput()))).toEqual({ page: "simulation", campaignId: "wb2", taskId: 7, step: "simulation", runRecordId: 11 });
     expect(outputTarget("c1", "trajectory_generation", output(sampleTrajectoryOutput()), true)).toMatchObject({ page: "trajectoryGeneration", live: true });
   });
 

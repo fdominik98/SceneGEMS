@@ -24,18 +24,18 @@ describe("target consumption", () => {
   });
 
   it("opens a queued target once, on its page only", () => {
-    openInWorkbench({ page: "trajectoryGeneration", campaignId: "c1", caseId: 4, step: "trajectory_generation" });
+    openInWorkbench({ page: "trajectoryGeneration", campaignId: "c1", taskId: 4, step: "trajectory_generation" });
     const open = vi.fn();
     expect(consumeTarget("simulation", open)).toBeUndefined();
-    expect(consumeTarget("trajectoryGeneration", open)?.caseId).toBe(4);
+    expect(consumeTarget("trajectoryGeneration", open)?.taskId).toBe(4);
     expect(consumeTarget("trajectoryGeneration", open)).toBeUndefined();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ campaignId: "c1", caseId: 4 }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ campaignId: "c1", taskId: 4 }));
   });
 
   it("opens only the newest of two targets queued for a page", () => {
-    openInWorkbench({ page: "simulation", campaignId: "c1", caseId: 1, step: "simulation", runRecordId: 3 });
-    openInWorkbench({ page: "simulation", campaignId: "c2", caseId: 2, step: "simulation", live: true });
+    openInWorkbench({ page: "simulation", campaignId: "c1", taskId: 1, step: "simulation", runRecordId: 3 });
+    openInWorkbench({ page: "simulation", campaignId: "c2", taskId: 2, step: "simulation", live: true });
     const open = vi.fn();
     consumeTarget("simulation", open);
     expect(open).toHaveBeenCalledTimes(1);
@@ -43,8 +43,8 @@ describe("target consumption", () => {
   });
 
   it("lists the pages' loaded entries to fetch again", () => {
-    PAGE_STORES.sceneGeneration.setState({ loaded: { page: "sceneGeneration", campaignId: "a", caseId: 1, step: "scene_generation" } });
-    PAGE_STORES.simulation.setState({ loaded: { page: "simulation", campaignId: "b", caseId: 2, step: "simulation", runRecordId: 7 } });
+    PAGE_STORES.sceneGeneration.setState({ loaded: { page: "sceneGeneration", campaignId: "a", taskId: 1, step: "scene_generation" } });
+    PAGE_STORES.simulation.setState({ loaded: { page: "simulation", campaignId: "b", taskId: 2, step: "simulation", runRecordId: 7 } });
     expect(loadedTargets().map((target) => target.campaignId)).toEqual(["a", "b"]);
   });
 });

@@ -9,10 +9,16 @@ import { defaultReferenceGeofence, type ReferenceGeofence } from "../connection/
 import type { WorkbenchPage } from "./workbenchTarget";
 
 /**
- * The config of a workbench entry (design doc 6.3): format 3 with one step, the page's input as
+ * The config of a workbench entry (design doc 6.3): format 4 with one step, the page's input as
  * a functional scenario or an item, the step's monitor post-hoc so the page gets the monitor's
- * frames, the frames kept, and a fresh campaign seed so two runs of the same input differ.
+ * frames, the frames kept, and a fresh campaign seed so two runs of the same input differ. The step
+ * runs one replica and no new try (`ENTRY_FAILURE_BUDGET`): the page follows one task and its one
+ * job, and says so at once when that job fails. An item that is an output of another entry names the
+ * task that made it.
  */
+
+/** A workbench entry's step starts no new try: the page shows the one job it follows, and the operator runs it again. */
+export const ENTRY_FAILURE_BUDGET = 0;
 
 export const WORKBENCH_ORIGIN: Record<WorkbenchPage, CampaignOrigin> = {
   designSpaceExploration: "design_space_exploration",
@@ -95,14 +101,16 @@ export interface DesignSpaceEntryInput {
  * the specification inline. The exploration's FECs are closed at once and the entry completes.
  */
 export function designSpaceEntryConfig(input: DesignSpaceEntryInput): CampaignConfigFormat2 {
-  const section: DesignSpaceSection = {
+  const section: Omit<DesignSpaceSection, "scope"> = {
     specification: input.specification,
-    scope: input.scope.trim(),
+    scopes: [input.scope.trim()],
+    replicas: 1,
     max_fecs: input.maxFecs === null ? null : Math.max(1, Math.round(input.maxFecs)),
     timeout_s: Math.max(1, Math.round(input.timeoutSeconds)),
+    failure_budget: ENTRY_FAILURE_BUDGET,
   };
   return {
-    format: 3,
+    format: 4,
     name: input.name,
     steps: ["design_space_exploration"],
     design_space_exploration: section,
@@ -117,27 +125,31 @@ export interface SceneEntryInput {
   timeoutSeconds: number;
   enforceLowTcpa: boolean;
   seed: number;
-  /** Post-hoc gives the page the monitored scene; none when no worker node monitors, so the case does not wait for it. */
+  /** Post-hoc gives the page the monitored scene; none when no worker node monitors, so the task does not wait for it. */
   monitor?: StepMonitor;
 }
 
-/** Scene generation: one case per functional scenario (a batch is one entry with a scenario per row). */
+/** Scene generation: one task per functional scenario (a batch is one entry with a scenario per row). */
 export function sceneEntryConfig(input: SceneEntryInput): CampaignConfigFormat2 {
   return {
-    format: 3,
+    format: 4,
     name: input.name,
     steps: ["scene_generation"],
     input: {
-      functional_scenarios: input.scenarios.map((scenario) => ({ name: scenario.name, ref: scenario.ref, quota: 1, failure_budget: 0 })),
+      functional_scenarios: input.scenarios.map((scenario) => ({ name: scenario.name, ref: scenario.ref })),
     },
     domain: {
       colregs_constants: input.domain.colregsConstraintsContent,
       vessel_types: input.domain.vesselTypesContent,
       obstacle_types: input.domain.obstacleTypesContent,
-      scene_generation_timeout_s: Math.max(1, Math.round(input.timeoutSeconds)),
       enforce_low_tcpa: input.enforceLowTcpa,
     },
-    scene_generation: { monitor: input.monitor ?? "post_hoc" },
+    scene_generation: {
+      monitor: input.monitor ?? "post_hoc",
+      replicas: 1,
+      timeout_s: Math.max(1, Math.round(input.timeoutSeconds)),
+      failure_budget: ENTRY_FAILURE_BUDGET,
+    },
     policy: entryPolicy(input.seed),
   };
 }
@@ -146,6 +158,15 @@ export interface EntryItem {
   name: string;
   ref: ConfigArtifactRef;
   source: InputItemSource;
+}
+
+/**
+ * An item as a format 4 config takes it. An output is named by the task that made it; a source that still names a
+ * case (a page input kept from before the control node ran tasks) cannot be said in format 4, and its case id names
+ * no task, so the item goes in by its name as a file would.
+ */
+export function entryItem(item: EntryItem): EntryItem {
+  return "case_id" in item.source ? { ...item, source: { file: item.name.slice(0, 512) } } : item;
 }
 
 export interface TrajectoryEntryInput {
@@ -182,12 +203,12 @@ export function trajectoriesSection(params: TrajectoryGenerationParamsWire, moni
 /** Trajectory generation over one scene item. */
 export function trajectoryEntryConfig(input: TrajectoryEntryInput): CampaignConfigFormat2 {
   return {
-    format: 3,
+    format: 4,
     name: input.name,
     steps: ["trajectory_generation"],
-    input: { items: [input.scene] },
+    input: { items: [entryItem(input.scene)] },
     domain: { colregs_constants: input.colregsConstraintsContent },
-    trajectories: trajectoriesSection(input.params, input.monitor),
+    trajectories: { ...trajectoriesSection(input.params, input.monitor), replicas: 1, failure_budget: ENTRY_FAILURE_BUDGET },
     policy: entryPolicy(input.seed),
   };
 }
@@ -238,13 +259,15 @@ export function simulationEnvironment(plan: ClusterRunPlan): Record<string, unkn
 /** A run over one trajectory item on the kinematic layer, on ArduPilot SITL or Gazebo, or on the custom controller with Gazebo, judged live by the COLREGS monitor as the workbench watches it. */
 export function simulationEntryConfig(input: SimulationEntryInput): CampaignConfigFormat2 {
   return {
-    format: 3,
+    format: 4,
     name: input.name,
     steps: ["simulation"],
-    input: { items: [input.trajectories] },
+    input: { items: [entryItem(input.trajectories)] },
     domain: { colregs_constants: input.colregsConstraintsContent },
     execution: {
       runs: [runOf(input)],
+      replicas: 1,
+      failure_budget: ENTRY_FAILURE_BUDGET,
     },
     policy: entryPolicy(input.seed),
   };

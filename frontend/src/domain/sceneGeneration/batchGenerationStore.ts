@@ -13,15 +13,15 @@ export interface BatchRunResult {
   evaluationData?: EvaluationData;
   evaluationTimeBaseline?: number;
   scene?: SimulationFrame;
-  /** The case of the batch entry that generated the scene, to load it on the scene page. */
+  /** The task of the batch entry that generated the scene, to load it on the scene page. */
   target?: BatchRowTarget;
 }
 
-/** A batch row's case in its entry (a `WorkbenchTarget` of the scene generation page). */
+/** A batch row's task in its entry (a `WorkbenchTarget` of the scene generation page). */
 export interface BatchRowTarget {
   page: "sceneGeneration";
   campaignId: string;
-  caseId: number;
+  taskId: number;
   step: "scene_generation";
 }
 
@@ -36,7 +36,7 @@ interface BatchGenerationState {
   results: BatchRunResult[];
   /**
    * The FECs of the control node's catalog the scene page generates: none (the editor's text), one (a single
-   * scene of it) or several (a batch, a case each). Kept per browser.
+   * scene of it) or several (a batch, a task each). Kept per browser.
    */
   selectedClassIds: string[];
   running: boolean;

@@ -18,7 +18,7 @@ interface SceneGenerationControlsProps {
   busy: boolean;
   /**
    * The catalog FECs selected in the right pane: none (the run generates the editor's text), one (a
-   * single scene of it) or several (a batch, a case each).
+   * single scene of it) or several (a batch, a task each).
    */
   selectedFecs: readonly string[];
   /** What the editor's scenario is: the preset or file it came from, or null. */

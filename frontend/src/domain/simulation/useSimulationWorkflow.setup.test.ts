@@ -11,7 +11,7 @@ function run(setup: Partial<LoadedRun["setup"]>): LoadedRun {
     monitored: true,
     setup: { simulationLayer: "kinematic", controlLayer: null, mode: "replay", speedup: null, windVector: [0, 0, 0], waves: null, ...setup },
     input: null,
-    caseIndex: 0,
+    taskPath: "0.0",
   };
 }
 

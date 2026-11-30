@@ -229,7 +229,7 @@ export function SceneGenerationSidebar({
     detail = (
       <section className="scene-pane-detail" aria-label="Selected FECs">
         <p className="meta">
-          {selectedClassIds.length} FECs selected: the run generates a scene of each, as one entry with a case per FEC. Only valid scenes are kept. Open a row
+          {selectedClassIds.length} FECs selected: the run generates a scene of each, as one entry with a task per FEC. Only valid scenes are kept. Open a row
           to see its FEC.
         </p>
       </section>

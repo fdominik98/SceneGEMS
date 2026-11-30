@@ -16,14 +16,15 @@ export const WORKBENCH_STEP_PAGES: readonly WorkbenchPage[] = ["designSpaceExplo
 export interface WorkbenchTarget {
   page: WorkbenchPage;
   campaignId: string;
-  caseId: number;
+  /** The task of `step` whose output the page shows or follows. */
+  taskId: number;
   step: "design_space_exploration" | "scene_generation" | "trajectory_generation" | "simulation";
   /** Simulation outputs. */
   runRecordId?: number;
-  /** The explored FEC to select on the design space exploration page (`explored/00003`); the case is the exploration's. */
+  /** The explored FEC to select on the design space exploration page (`explored/00003`); the task is the exploration's. */
   fecId?: string;
-  /** The case's index in its class (0-based), for labels; `caseId` is the control node's database id. Absent on targets stored before it. */
-  caseIndex?: number;
+  /** The task's path in its FEC (`2/1/0.3`), for labels; `taskId` is the control node's database id. */
+  taskPath?: string;
   /** Follow the running job instead of loading the finished output. */
   live?: boolean;
 }

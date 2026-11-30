@@ -187,7 +187,7 @@ export interface ClassRow {
 /** FECs with the most failures first, then by name (numbers inside names in order). */
 export function rankClasses(classes: Findings["fecs"]): ClassRow[] {
   return classes
-    .map((view) => ({ classId: view.fec_id, cases: view.cases, passed: view.passed, failed: view.failed }))
+    .map((view) => ({ classId: view.fec_id, cases: view.cases ?? view.tasks ?? 0, passed: view.passed, failed: view.failed }))
     .sort((a, b) => b.failed - a.failed || a.classId.localeCompare(b.classId, undefined, { numeric: true }));
 }
 
@@ -224,8 +224,8 @@ export function describeFindings(findings: Findings): FindingsView {
     statement: monitored
       ? `A monitor judged the ${STEP_OUTPUT[findings.step]} of this step: ${findings.verdicts.passed} passed and ${findings.verdicts.failed} failed.`
       : `No monitor judged this step. These are partial findings: statistics about the ${STEP_OUTPUT[findings.step]} of ${label.toLowerCase()}, without monitor result summaries.`,
-    cases: caseStateCounts(findings.cases),
-    totalCases: totalCases(findings.cases),
+    cases: caseStateCounts(findings.cases ?? findings.tasks ?? {}),
+    totalCases: totalCases(findings.cases ?? findings.tasks ?? {}),
     outputs: findings.outputs,
     showComplete: findings.step !== "scene_generation",
     verdicts: monitored ? { ...findings.verdicts, judged } : null,

@@ -64,7 +64,7 @@ describe("listHistory", () => {
     expect(workbench.input).toEqual({ first_step: "trajectory_generation", item_count: 1 });
     expect(campaign.steps).toEqual(["scene_generation", "trajectory_generation"]);
     expect(campaign.totals?.verdicts.trajectories).toEqual({ passed: 3, failed: 2 });
-    expect(campaign.totals?.cases.complete).toBe(5);
+    expect(campaign.totals?.cases?.complete).toBe(5);
   });
 
   it("still parses the rows of a control node without Phase 6", async () => {

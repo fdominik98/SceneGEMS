@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { OperatorApiError } from "../../../domain/cluster/operatorApi";
-import { caseDetailSchema, jobDetailSchema, type CaseDetail } from "../../../domain/cluster/schemas";
-import { sampleCase, sampleRunRecord } from "../../../test/fixtures/clusterViews";
+import { jobDetailSchema, taskDetailSchema, type TaskDetail } from "../../../domain/cluster/schemas";
+import { sampleTaskDetail, sampleTaskJob, sampleTaskRunRecord } from "../../../test/fixtures/clusterViews";
 import { sampleFrames } from "../../../test/fixtures/sampleFrames";
 import twoVesselCrossing from "../../encounter/fixtures/twoVesselCrossing.json";
 import { EntryEndedError, isGone } from "./entryFollower";
@@ -28,23 +28,23 @@ const scenario = { scenario_name: "head_on", best_scene: sceneOf(0) };
 /** Monitored frames as `serialize_monitored_frame` writes them. */
 const recorded = (twoVesselCrossing as { frames: Record<string, unknown>[] }).frames;
 
-function job(stage: string, jobId: string, state = "succeeded") {
-  return {
+function job(stage: string, jobId: string, state = "succeeded", tryIndex = 0) {
+  return sampleTaskJob({
     stage,
-    run_index: null,
-    repeat_index: null,
-    idempotency_key: `${stage}-1`,
     job_id: jobId,
-    intent: true,
-    created_at: "2026-10-28T09:00:00+00:00",
-    submitted_at: "2026-10-28T09:00:00+00:00",
+    try_index: tryIndex,
+    idempotency_key: `${stage}-${tryIndex}`,
     job: { job_type: "x", state, priority: 0, attempt: 1, failed_attempts: 0, max_attempts: 1, lease_owner: null, available_at: null, started_at: null, finished_at: null, error: null },
-  };
+  });
 }
 
-function caseDetail(overrides: Record<string, unknown>): CaseDetail {
-  return caseDetailSchema.parse({ ...sampleCase, campaign_id: "wb1", case_id: 1, progress: {}, jobs: [], run_records: [], verdicts: [], ...overrides });
+/** A task of a step: a scene task (path 2) unless the overrides say otherwise. */
+function taskDetail(overrides: Record<string, unknown>): TaskDetail {
+  return taskDetailSchema.parse(sampleTaskDetail({ campaign_id: "wb1", task_id: 1, output_artifact: null, ...overrides }));
 }
+
+const TRAJECTORY_TASK = { step: "trajectory_generation", parent_id: 9, path: "2/0", replica_index: 0 };
+const SIMULATION_TASK = { step: "simulation", parent_id: 9, path: "2/0/0.0", replica_index: 0, run_index: 0 };
 
 function jobDetail(result: Record<string, unknown>) {
   return jobDetailSchema.parse({
@@ -72,11 +72,11 @@ function jobDetail(result: Record<string, unknown>) {
   });
 }
 
-function fakeClient(detail: CaseDetail | "gone", artifacts: Record<string, unknown>, jobResults: Record<string, Record<string, unknown>> = {}) {
+function fakeClient(detail: TaskDetail | "gone", artifacts: Record<string, unknown>, jobResults: Record<string, Record<string, unknown>> = {}) {
   const client: LoaderClient = {
-    getCase: async () => {
+    getTask: async () => {
       if (detail === "gone") {
-        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb1/cases/1", 404);
+        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb1/tasks/1", 404);
       }
       return detail;
     },
@@ -96,11 +96,11 @@ function fakeClient(detail: CaseDetail | "gone", artifacts: Record<string, unkno
   return { client, fetch: fetchImpl };
 }
 
-const sceneTarget: WorkbenchTarget = { page: "sceneGeneration", campaignId: "wb1", caseId: 1, step: "scene_generation" };
+const sceneTarget: WorkbenchTarget = { page: "sceneGeneration", campaignId: "wb1", taskId: 1, step: "scene_generation" };
 
 describe("entry loader", () => {
   it("loads a scene with its monitor frame and the scene as the next page's input", async () => {
-    const detail = caseDetail({ stage: "verdict", scene_artifact: SCENE, jobs: [job("generate_scene", "g1"), job("monitor_scene", "m1")] });
+    const detail = taskDetail({ stage: "verdict", output_artifact: SCENE, jobs: [job("generate_scene", "g1"), job("monitor_scene", "m1")] });
     const { client, fetch } = fakeClient(detail, { [SCENE]: scenario, [FRAMES]: recorded.slice(0, 1) }, { m1: { frames: { sha256: FRAMES, size_bytes: 10 } } });
     const loaded = await loadEntryOutput(client, sceneTarget, { fetch });
     expect(loaded.step).toBe("scene_generation");
@@ -110,23 +110,40 @@ describe("entry loader", () => {
     expect(loaded.monitorFrame?.timestamp).toBe(0);
     expect(loaded.output).toMatchObject({
       ref: { sha256: SCENE, size_bytes: new TextEncoder().encode(JSON.stringify(scenario)).length, kind: "scene", pointer: null },
-      source: { campaign_id: "wb1", case_id: 1, step: "scene_generation" },
+      source: { campaign_id: "wb1", task_id: 1, step: "scene_generation" },
     });
-    // People count cases from 1 by their index in the class; the database id is not shown.
-    expect(loaded.caseIndex).toBe(detail.case_index);
-    expect(loaded.output.label).toBe(`Scene of case ${detail.case_index + 1} of entry wb1`);
+    // People count a task by its replicas from 1 along its path; the database id is not shown.
+    expect(loaded.taskPath).toBe("2");
+    expect(loaded.output.label).toBe("Scene of task 3 of entry wb1");
   });
 
   it("loads an unmonitored scene without a monitor frame", async () => {
-    const detail = caseDetail({ stage: "verdict", scene_artifact: SCENE, jobs: [job("generate_scene", "g1")] });
+    const detail = taskDetail({ stage: "verdict", output_artifact: SCENE, jobs: [job("generate_scene", "g1")] });
     const { client, fetch } = fakeClient(detail, { [SCENE]: scenario });
     const loaded = await loadEntryOutput(client, sceneTarget, { fetch });
     expect(loaded.step === "scene_generation" && loaded.monitorFrame).toBeNull();
   });
 
-  it("loads trajectories with the monitor's frames, flagged as the case is", async () => {
+  it("takes the monitor frames of the newest try of the monitor job", async () => {
+    const jobs = [job("monitor_scene", "m1", "failed"), job("monitor_scene", "m2", "succeeded", 1)];
+    const detail = taskDetail({ stage: "verdict", output_artifact: SCENE, jobs });
+    const { client, fetch } = fakeClient(detail, { [SCENE]: scenario, [FRAMES]: recorded.slice(0, 1) }, { m2: { frames: { sha256: FRAMES, size_bytes: 10 } } });
+    const loaded = await loadEntryOutput(client, sceneTarget, { fetch });
+    expect(loaded.step === "scene_generation" && loaded.monitorFrame?.timestamp).toBe(0);
+  });
+
+  it("refuses a task of another step than the page's", async () => {
+    const detail = taskDetail({ ...TRAJECTORY_TASK, stage: "verdict", output_artifact: TRAJECTORIES });
+    const { client, fetch } = fakeClient(detail, {});
+    const failure = await loadEntryOutput(client, sceneTarget, { fetch }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(EntryEndedError);
+    expect((failure as Error).message).toBe("Task 1 is a trajectory generation task, not one of this page.");
+    expect(isGone(failure)).toBe(false);
+  });
+
+  it("loads trajectories with the monitor's frames, flagged as the task is", async () => {
     const trajectoryData = { trajectories: { scene_list: [sceneOf(0), sceneOf(10)], time_step: 10 } };
-    const detail = caseDetail({ stage: "verdict", trajectories_artifact: TRAJECTORIES, trajectories_complete: false, jobs: [job("monitor_trajectories", "m2")] });
+    const detail = taskDetail({ ...TRAJECTORY_TASK, stage: "verdict", output_artifact: TRAJECTORIES, output_complete: false, jobs: [job("monitor_trajectories", "m2")] });
     const { client, fetch } = fakeClient(detail, { [TRAJECTORIES]: trajectoryData, [FRAMES]: recorded.slice(0, 2) }, { m2: { frames: { sha256: FRAMES, size_bytes: 10 } } });
     const loaded = await loadEntryOutput(client, { ...sceneTarget, page: "trajectoryGeneration", step: "trajectory_generation" }, { fetch });
     if (loaded.step !== "trajectory_generation") throw new Error("wrong step");
@@ -134,14 +151,16 @@ describe("entry loader", () => {
     expect(loaded.frames[0]?.ruleResults).toBeDefined();
     expect(loaded.complete).toBe(false);
     expect(loaded.output.ref).toMatchObject({ sha256: TRAJECTORIES, kind: "trajectories", pointer: "/trajectories" });
+    expect(loaded.output.label).toBe("Trajectories of task 3 / 1 of entry wb1");
+    expect(loaded.output.source).toEqual({ campaign_id: "wb1", task_id: 1, step: "trajectory_generation" });
   });
 
   it("loads a run's frames, its input trajectories and its setup", async () => {
-    const record = { ...sampleRunRecord, run_record_id: 11, stack: { config: { simulation_layer: "kinematic", mode: "usv_navigation" } }, environment: { wind_vector: [1, 2, 0] }, artifacts: { trajectories: INPUT, state_log: "e".repeat(64) } };
-    const detail = caseDetail({ stage: "verdict", run_records: [record] });
+    const record = sampleTaskRunRecord({ run_record_id: 11, stack: { config: { simulation_layer: "kinematic", mode: "usv_navigation" } }, environment: { wind_vector: [1, 2, 0] }, artifacts: { trajectories: INPUT, state_log: "e".repeat(64) } });
+    const detail = taskDetail({ ...SIMULATION_TASK, stage: "verdict", run_records: [record] });
     const inputDoc = { scene_list: [sceneOf(0)], time_step: 1 };
     const { client, fetch } = fakeClient(detail, { [INPUT]: inputDoc });
-    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", caseId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames: async () => sampleFrames.slice(0, 3) });
+    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", taskId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames: async () => sampleFrames.slice(0, 3) });
     if (loaded.step !== "simulation") throw new Error("wrong step");
     // The state log is not on the control node, so the run comes from the monitor's frames alone.
     expect(loaded.frames).toHaveLength(3);
@@ -149,18 +168,19 @@ describe("entry loader", () => {
     expect(loaded.scenario).toEqual({ trajectories: inputDoc });
     expect(loaded.setup).toEqual({ simulationLayer: "kinematic", controlLayer: null, mode: "usv_navigation", speedup: null, windVector: [1, 2, 0], waves: null });
     expect(loaded.input?.ref).toMatchObject({ sha256: INPUT, kind: "trajectories", pointer: null });
+    expect(loaded.input?.label).toBe("Trajectories of the run in task 3 / 1 / run 1 of entry wb1");
   });
 
   it("shows a run from its state log at once, without waiting for the monitor", async () => {
     const STATE_LOG = "e".repeat(64);
-    const record = { ...sampleRunRecord, run_record_id: 11, artifacts: { trajectories: INPUT, state_log: STATE_LOG } };
-    const detail = caseDetail({ stage: "verdict", run_records: [record] });
+    const record = sampleTaskRunRecord({ run_record_id: 11, artifacts: { trajectories: INPUT, state_log: STATE_LOG } });
+    const detail = taskDetail({ ...SIMULATION_TASK, stage: "verdict", run_records: [record] });
     const stateLog = { scene_list: [sceneOf(0), sceneOf(5), sceneOf(10)], time_step: 2 };
     const { client, fetch } = fakeClient(detail, { [INPUT]: { scene_list: [sceneOf(0)], time_step: 1 }, [STATE_LOG]: stateLog });
     const runFrames = async () => {
       throw new Error("the monitor's frames are not asked for while the state log shows the run");
     };
-    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", caseId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames });
+    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", taskId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames });
     if (loaded.step !== "simulation") throw new Error("wrong step");
     expect(loaded.monitored).toBe(false);
     expect(loaded.frames.map((frame) => frame.timestamp)).toEqual([0, 2, 4]);
@@ -169,10 +189,10 @@ describe("entry loader", () => {
 
   it("falls back to the monitor's frames when the state log holds no scenes", async () => {
     const STATE_LOG = "e".repeat(64);
-    const record = { ...sampleRunRecord, run_record_id: 11, artifacts: { state_log: STATE_LOG } };
-    const detail = caseDetail({ stage: "verdict", run_records: [record] });
+    const record = sampleTaskRunRecord({ run_record_id: 11, artifacts: { state_log: STATE_LOG } });
+    const detail = taskDetail({ ...SIMULATION_TASK, stage: "verdict", run_records: [record] });
     const { client, fetch } = fakeClient(detail, { [STATE_LOG]: { note: "no scenes" } });
-    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", caseId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames: async () => sampleFrames.slice(0, 2) });
+    const loaded = await loadEntryOutput(client, { page: "simulation", campaignId: "wb1", taskId: 1, step: "simulation", runRecordId: 11 }, { fetch, runFrames: async () => sampleFrames.slice(0, 2) });
     expect(loaded.step === "simulation" && loaded.monitored).toBe(true);
     expect(loaded.step === "simulation" && loaded.frames).toHaveLength(2);
   });
@@ -185,13 +205,13 @@ describe("entry loader", () => {
   });
 
   it("rejects as gone when the output's artifact was freed", async () => {
-    const detail = caseDetail({ stage: "verdict", scene_artifact: SCENE });
+    const detail = taskDetail({ stage: "verdict", output_artifact: SCENE });
     const { client, fetch } = fakeClient(detail, {});
     expect(isGone(await loadEntryOutput(client, sceneTarget, { fetch }).catch((error: unknown) => error))).toBe(true);
   });
 
-  it("does not call a case without its output gone", async () => {
-    const detail = caseDetail({ stage: "generate_scene", state: "active", scene_artifact: null });
+  it("does not call a task without its output gone", async () => {
+    const detail = taskDetail({ stage: "generate_scene", state: "active", output_artifact: null });
     const { client, fetch } = fakeClient(detail, {});
     const failure = await loadEntryOutput(client, sceneTarget, { fetch }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(EntryEndedError);

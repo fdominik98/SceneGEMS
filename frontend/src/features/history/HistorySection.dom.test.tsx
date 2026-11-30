@@ -244,7 +244,7 @@ describe("Campaign History in the DOM", () => {
     expect(within(output).getByText("failed")).toBeInTheDocument();
     expect(within(output).getByText("rule_15")).toBeInTheDocument();
     await user.click(within(output).getByRole("button", { name: "Open in workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.trajectoryGeneration).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", caseId: 6, step: "trajectory_generation" });
+    expect(useWorkbenchTargetStore.getState().pending.trajectoryGeneration).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", taskId: 6, step: "trajectory_generation" });
     expect(useUiStore.getState().section).toBe("workbench");
   });
 
@@ -351,7 +351,7 @@ describe("Campaign History in the DOM", () => {
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(screen.getByText(/1 to 3 of 3 runs, identical repeats on one line/)).toBeInTheDocument();
     await user.click(within(line).getByRole("button", { name: "Open repeat 3 in the workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ campaignId: "wb2", caseId: 7, runRecordId: 32 });
+    expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ campaignId: "wb2", taskId: 7, runRecordId: 32 });
     act(() => useUiStore.getState().setSection("history"));
     await user.click(within((await screen.findByText("run 1, 3 identical repeats")).closest("tr") as HTMLElement).getByRole("button", { name: "Open in workbench" }));
     expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ runRecordId: 30 });

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { OperatorApiError, type OperatorClient } from "../../../domain/cluster/operatorApi";
-import { caseDetailSchema, jobDetailSchema } from "../../../domain/cluster/schemas";
+import { jobDetailSchema, taskDetailSchema } from "../../../domain/cluster/schemas";
 import { usePlaybackStore, useScenePlaybackStore, useTrajectoryPlaybackStore } from "../../../domain/playback/playbackStore";
 import type { ParsedServerMessage } from "../../../domain/simulation/protocol";
 import { useTrajectoryGenerationStore } from "../../../domain/trajectoryGeneration/trajectoryGenerationStore";
-import { sampleCampaignDetail, sampleCampaignSummary, sampleCase, sampleRunRecord } from "../../../test/fixtures/clusterViews";
+import { sampleCampaignDetail, sampleCampaignSummary, sampleTask, sampleTaskDetail, sampleTaskJob, sampleTaskRunRecord } from "../../../test/fixtures/clusterViews";
 import { sampleFrames } from "../../../test/fixtures/sampleFrames";
 import { useScenePageStore, useSimulationPageStore, useTrajectoryPageStore } from "../pages/pageStore";
 import { useClusterRunStore } from "./clusterRunStore";
@@ -53,21 +53,20 @@ function jobView(jobId: string, state: string, result: Record<string, unknown> |
   });
 }
 
-function caseJob(stage: string, jobId: string, state: string) {
-  return {
+function taskJob(stage: string, jobId: string, state: string) {
+  return sampleTaskJob({
     stage,
-    run_index: null,
-    repeat_index: null,
     idempotency_key: `${stage}-1`,
     job_id: jobId,
-    intent: true,
-    created_at: "2026-10-28T09:00:00+00:00",
-    submitted_at: "2026-10-28T09:00:00+00:00",
     job: { job_type: "x", state, priority: 0, attempt: 1, failed_attempts: 0, max_attempts: 1, lease_owner: null, available_at: null, started_at: null, finished_at: null, error: null },
-  };
+  });
 }
 
-/** A control node that runs a trajectory generation entry: one case, its job succeeds at once, the case completes. */
+/** The root task of a one-step workbench entry over an item: a trajectory or a simulation task. */
+const TRAJECTORY_ROOT = { task_id: 1, fec_id: "item/0", step: "trajectory_generation", path: "0", replica_index: 0, output_artifact: null };
+const SIMULATION_ROOT = { task_id: 1, fec_id: "item/0", step: "simulation", path: "0.0", replica_index: 0, run_index: 0, output_artifact: null };
+
+/** A control node that runs a trajectory generation entry: one task, its job succeeds at once, the task completes. */
 function fakeControlNode() {
   const created: { body: Record<string, unknown> }[] = [];
   const uploads: { kind: unknown }[] = [];
@@ -84,26 +83,22 @@ function fakeControlNode() {
       }
       throw new Error(`unexpected ${method} ${path}`);
     },
-    listCases: async () => ({ items: [{ ...sampleCase, campaign_id: "wb1", case_id: 1, fec_id: "item/0", state: "active", stage: "generate_trajectories" }], total: 1 }),
+    listTasks: async () => ({ items: [sampleTask({ ...TRAJECTORY_ROOT, campaign_id: "wb1", state: "active", stage: "generate_trajectories" })], total: 1 }),
     getCampaign: async () => ({ ...sampleCampaignSummary, campaign_id: "wb1" }),
-    getCase: async () => {
+    getTask: async () => {
       caseGets += 1;
       const done = caseGets > 2;
-      return caseDetailSchema.parse({
-        ...sampleCase,
-        campaign_id: "wb1",
-        case_id: 1,
-        fec_id: "item/0",
-        stage: done ? "verdict" : "generate_trajectories",
-        state: done ? "complete" : "active",
-        scene_artifact: null,
-        trajectories_artifact: done ? TRAJECTORY_SHA : null,
-        trajectories_complete: true,
-        progress: {},
-        jobs: [caseJob("generate_trajectories", "t1", "succeeded")],
-        run_records: [],
-        verdicts: [],
-      });
+      return taskDetailSchema.parse(
+        sampleTaskDetail({
+          ...TRAJECTORY_ROOT,
+          campaign_id: "wb1",
+          stage: done ? "verdict" : "generate_trajectories",
+          state: done ? "complete" : "active",
+          output_artifact: done ? TRAJECTORY_SHA : null,
+          output_complete: true,
+          jobs: [taskJob("generate_trajectories", "t1", "succeeded")],
+        })
+      );
     },
     getJob: async (jobId: string) => jobView(jobId, "succeeded", { trajectory_data: trajectoryData, valid: true, complete: true }),
     cancelJob: async () => ({}),
@@ -157,17 +152,17 @@ describe("workbench job driver", () => {
     expect(body).toMatchObject({ kind: "workbench", origin: "trajectory_generation", start: true });
     const config = parse(body.config as string);
     expect(config).toMatchObject({
-      format: 3,
+      format: 4,
       steps: ["trajectory_generation"],
       input: { items: [{ name: "head_on.json", ref: { sha256: UPLOAD_SHA, kind: "scene" }, source: { file: "head_on.json" } }] },
-      trajectories: { generator: "straight", timespan_s: 600 },
+      trajectories: { generator: "straight", timespan_s: 600, replicas: 1, failure_budget: 0 },
       policy: { keep_frames: true },
     });
     expect(Number.isInteger(config.policy.seed)).toBe(true);
 
     // The job's result reached the page, then the entry's output was loaded as the page's latest.
     expect(messages.some((message) => message.kind === "trajectory_generation_result")).toBe(true);
-    expect(useTrajectoryPageStore.getState().loaded).toMatchObject({ page: "trajectoryGeneration", campaignId: "wb1", caseId: 1, step: "trajectory_generation" });
+    expect(useTrajectoryPageStore.getState().loaded).toMatchObject({ page: "trajectoryGeneration", campaignId: "wb1", taskId: 1, step: "trajectory_generation" });
     expect(useTrajectoryPageStore.getState().output?.ref).toMatchObject({ sha256: TRAJECTORY_SHA, kind: "trajectories", pointer: "/trajectories" });
     expect(useTrajectoryPlaybackStore.getState().frames).toHaveLength(2);
     expect(useTrajectoryGenerationStore.getState().resultValid).toBe(true);
@@ -179,7 +174,7 @@ describe("workbench job driver", () => {
     driver.pollMs = 1;
     driver.jobPollMs = 1;
     const request = {
-      input: { label: "scene", origin: "history" as const, ref: { sha256: SCENE_SHA, size_bytes: 5, kind: "scene", media_type: "application/json", pointer: null }, source: { campaign_id: "c1", case_id: 5, step: "scene_generation" as const } },
+      input: { label: "scene", origin: "history" as const, ref: { sha256: SCENE_SHA, size_bytes: 5, kind: "scene", media_type: "application/json", pointer: null }, source: { campaign_id: "c1", task_id: 5, step: "scene_generation" as const } },
       scenarioContent: null,
       colregsConstraintsContent: "",
       params: { generator: "straight" as const, timespan: 60 },
@@ -202,21 +197,18 @@ describe("workbench job driver", () => {
         }
         throw new Error(`unexpected ${method} ${path}`);
       },
-      listCases: async () => ({ items: [{ ...sampleCase, campaign_id: "wb2", case_id: 1, fec_id: "item/0", state: "active", stage: "simulate" }], total: 1 }),
+      listTasks: async () => ({ items: [sampleTask({ ...SIMULATION_ROOT, campaign_id: "wb2", state: "active", stage: "simulate" })], total: 1 }),
       getCampaign: async () => ({ ...sampleCampaignSummary, campaign_id: "wb2" }),
-      getCase: async () =>
-        caseDetailSchema.parse({
-          ...sampleCase,
-          campaign_id: "wb2",
-          case_id: 1,
-          fec_id: "item/0",
-          stage: "verdict",
-          state: "complete",
-          progress: {},
-          jobs: [{ ...caseJob("simulate", "s1", "succeeded"), run_index: 0, repeat_index: 0 }],
-          run_records: [],
-          verdicts: [],
-        }),
+      getTask: async () =>
+        taskDetailSchema.parse(
+          sampleTaskDetail({
+            ...SIMULATION_ROOT,
+            campaign_id: "wb2",
+            stage: "verdict",
+            state: "complete",
+            jobs: [{ ...taskJob("simulate", "s1", "succeeded"), run_index: 0, repeat_index: 0 }],
+          })
+        ),
       getJob: async (jobId: string) => jobView(jobId, "succeeded", { trajectories: { scene_list: [] } }),
       cancelJob: async () => ({}),
       controlCampaign: async () => ({}),
@@ -236,7 +228,7 @@ describe("workbench job driver", () => {
     await driver.runSimulationEntry(
       { where: "cluster", jobType: "simulation", runner: "ardupilot", simulationLayer: "gazebo", mode: "replay", ownShipId: null, speedup: 3, components: ["asv_system/replay", "control_layer/ardupilot", "simulation_layer/gazebo"], summary: "" },
       {
-        input: { label: "planned", origin: "history", ref, source: { campaign_id: "c1", case_id: 5, step: "trajectory_generation" } },
+        input: { label: "planned", origin: "history", ref, source: { campaign_id: "c1", task_id: 5, step: "trajectory_generation" } },
         scenarioContent: null,
         colregsConstraintsContent: "colregs: 1\n",
         geofence: { latitude: 58.1, longitude: 15.2, radius_meters: 35 },
@@ -247,9 +239,9 @@ describe("workbench job driver", () => {
     const [body] = created;
     expect(body).toMatchObject({ kind: "workbench", origin: "simulation", start: true });
     expect(parse(body.config as string)).toMatchObject({
-      format: 3,
+      format: 4,
       steps: ["simulation"],
-      input: { items: [{ name: "planned", ref: { sha256: TRAJECTORY_SHA }, source: { campaign_id: "c1", case_id: 5, step: "trajectory_generation" } }] },
+      input: { items: [{ name: "planned", ref: { sha256: TRAJECTORY_SHA }, source: { campaign_id: "c1", task_id: 5, step: "trajectory_generation" } }] },
       execution: { runs: [{ stack: { simulation_layer: "gazebo", mode: "replay", speedup: 3, geofence: { latitude: 58.1, longitude: 15.2, radius_meters: 35 } }, monitor: "live" }] },
       policy: { keep_frames: true },
     });
@@ -261,10 +253,9 @@ describe("workbench job driver", () => {
     const following = (kind: string) =>
       ({
         getCampaign: async () => ({ ...sampleCampaignSummary, kind }),
-        listCases: async () => ({ items: [], total: 0 }),
-        // The case waits for its job until the follow is stopped.
-        getCase: async () =>
-          caseDetailSchema.parse({ ...sampleCase, campaign_id: "wb7", case_id: 1, state: "active", stage: "simulate", progress: {}, jobs: [], run_records: [], verdicts: [] }),
+        listTasks: async () => ({ items: [], total: 0 }),
+        // The task waits for its job until the follow is stopped.
+        getTask: async () => taskDetailSchema.parse(sampleTaskDetail({ ...SIMULATION_ROOT, campaign_id: "wb7", state: "active", stage: "simulate" })),
         controlCampaign: async (id: string) => {
           stopped.push(`${kind}:${id}`);
           return {};
@@ -274,7 +265,7 @@ describe("workbench job driver", () => {
     for (const kind of ["workbench", "campaign"]) {
       const driver = new WorkbenchJobDriver(() => access(following(kind)));
       driver.pollMs = 1;
-      const follow = driver.openTarget({ page: "simulation", campaignId: "wb7", caseId: 1, step: "simulation", live: true });
+      const follow = driver.openTarget({ page: "simulation", campaignId: "wb7", taskId: 1, step: "simulation", live: true });
       await new Promise((resolve) => setTimeout(resolve, 20));
       driver.stopSimulation(true);
       await follow;
@@ -284,15 +275,15 @@ describe("workbench job driver", () => {
 
   it("clears a page whose loaded entry was deleted", async () => {
     const client = {
-      getCase: async () => {
-        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb9/cases/1", 404);
+      getTask: async () => {
+        throw new OperatorApiError("http", "HTTP 404", "/cluster/campaigns/wb9/tasks/1", 404);
       },
       artifactUrl: (sha256: string) => sha256,
     } as unknown as OperatorClient;
     useScenePlaybackStore.getState().setVisualizedScenario({ scene: { timestamp: 0, actors: [] } as never, valid: true });
-    useScenePageStore.getState().setLoaded({ page: "sceneGeneration", campaignId: "wb9", caseId: 1, step: "scene_generation" }, null);
+    useScenePageStore.getState().setLoaded({ page: "sceneGeneration", campaignId: "wb9", taskId: 1, step: "scene_generation" }, null);
     const driver = new WorkbenchJobDriver(() => access(client));
-    await driver.loadTarget({ page: "sceneGeneration", campaignId: "wb9", caseId: 1, step: "scene_generation" }, { quiet: true });
+    await driver.loadTarget({ page: "sceneGeneration", campaignId: "wb9", taskId: 1, step: "scene_generation" }, { quiet: true });
     expect(useScenePageStore.getState().loaded).toBeNull();
     expect(useScenePageStore.getState().message).toMatch(/deleted/);
     expect(useScenePlaybackStore.getState().latestGeneratedScene).toBeNull();
@@ -300,12 +291,12 @@ describe("workbench job driver", () => {
 
   it("keeps the page as it is when a quiet refresh fails for another reason", async () => {
     const client = {
-      getCase: async () => {
+      getTask: async () => {
         throw new OperatorApiError("network", "cannot reach the control node", "/x");
       },
       artifactUrl: (sha256: string) => sha256,
     } as unknown as OperatorClient;
-    const target = { page: "sceneGeneration" as const, campaignId: "wb9", caseId: 1, step: "scene_generation" as const };
+    const target = { page: "sceneGeneration" as const, campaignId: "wb9", taskId: 1, step: "scene_generation" as const };
     useScenePageStore.getState().setLoaded(target, null);
     await new WorkbenchJobDriver(() => access(client)).loadTarget(target, { quiet: true });
     expect(useScenePageStore.getState().loaded).toMatchObject({ campaignId: "wb9" });
@@ -314,13 +305,15 @@ describe("workbench job driver", () => {
 
 describe("a recorded run opened on the simulation page", () => {
   const STATE_LOG = "e".repeat(64);
-  const target = { page: "simulation" as const, campaignId: "c1", caseId: 5, step: "simulation" as const, runRecordId: 11 };
+  const target = { page: "simulation" as const, campaignId: "c1", taskId: 5, step: "simulation" as const, runRecordId: 11 };
   const stateLog = { scene_list: [sceneOf(0), sceneOf(10), sceneOf(20)], time_step: 1 };
 
   function runClient() {
     return {
-      getCase: async () =>
-        caseDetailSchema.parse({ ...sampleCase, stage: "verdict", state: "complete", progress: {}, jobs: [], verdicts: [], run_records: [{ ...sampleRunRecord, artifacts: { state_log: STATE_LOG } }] }),
+      getTask: async () =>
+        taskDetailSchema.parse(
+          sampleTaskDetail({ ...SIMULATION_ROOT, task_id: 5, stage: "verdict", state: "complete", run_records: [sampleTaskRunRecord({ artifacts: { state_log: STATE_LOG } })] })
+        ),
       artifactUrl: (sha256: string) => `http://control-node/cluster/artifacts/${sha256}`,
     } as unknown as OperatorClient;
   }

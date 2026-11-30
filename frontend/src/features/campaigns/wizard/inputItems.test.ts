@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { outputRowSchema } from "../../../domain/cluster/historyApi";
-import { artifactRefSchema } from "../../../domain/cluster/schemas";
-import { sampleArtifactRef, sampleDroppedOutput, sampleExploredOutput, sampleSceneOutput, sampleSimulationOutput, sampleTrajectoryOutput } from "../../../test/fixtures/historyViews";
+import { taskRowSchema } from "../../../domain/cluster/historyApi";
+import { artifactRefSchema, classViewSchema } from "../../../domain/cluster/schemas";
+import { sampleClass } from "../../../test/fixtures/clusterViews";
+import { sampleArtifactRef, sampleTaskRow, STATE_LOG_SHA, TRAJECTORY_DATA_SHA } from "../../../test/fixtures/historyViews";
+import { pickableOfFec, pickableOfTask } from "./historyOutputs";
 import {
   baseName,
   configRefOf,
@@ -23,10 +25,32 @@ import {
 import { fileProblem } from "./useArtifactUpload";
 import { UPLOAD_LIFETIME_MS } from "./wizardState";
 
-const SCENE = outputRowSchema.parse(sampleSceneOutput());
-const TRAJECTORY = outputRowSchema.parse(sampleTrajectoryOutput());
-const RUN = outputRowSchema.parse(sampleSimulationOutput());
-const DROPPED = outputRowSchema.parse(sampleDroppedOutput());
+const pickable = (row: Record<string, unknown>) => pickableOfTask(taskRowSchema.parse(row));
+/** Scene replica 0 of class-a (task 11), its trajectory task, the simulation task of its run 0, and scene replica 1, dropped. */
+const SCENE = pickable(sampleTaskRow());
+const TRAJECTORY = pickable(
+  sampleTaskRow({
+    task_id: 12,
+    step: "trajectory_generation",
+    parent_id: 11,
+    path: "0/0",
+    artifact: sampleArtifactRef({ sha256: TRAJECTORY_DATA_SHA, kind: "trajectory_data", pointer: "/trajectories" }),
+    complete: true,
+  })
+);
+const RUN = pickable(
+  sampleTaskRow({
+    task_id: 13,
+    step: "simulation",
+    parent_id: 12,
+    path: "0/0/0.0",
+    run_index: 0,
+    artifact: sampleArtifactRef({ sha256: STATE_LOG_SHA, kind: "trajectories" }),
+    run_record_id: 31,
+    repeats: 1,
+  })
+);
+const DROPPED = pickable(sampleTaskRow({ task_id: 14, path: "1", replica_index: 1, state: "dropped", reason: "scene is not valid", artifact: null, valid: false }));
 const NOW = 1_800_000_000_000;
 
 describe("names", () => {
@@ -53,26 +77,29 @@ describe("artifact references", () => {
 });
 
 describe("items from outputs", () => {
-  it("makes an item of a usable output with its source and a name from the entry and the case", () => {
+  it("makes an item of a usable output with the task that made it as its source and a name from the entry and the task", () => {
     const made = itemFromOutput("Head-on", "c1", "scene_generation", SCENE, ["scene"], []);
     expect(made).toMatchObject({
-      name: `Head-on case ${SCENE.case_index}`,
-      source: { campaign_id: "c1", case_id: SCENE.case_id, step: "scene_generation" },
+      name: "Head-on task 1",
+      source: { campaign_id: "c1", task_id: 11, step: "scene_generation" },
       ref: { kind: "scene" },
       uploadedAt: null,
     });
+    expect(made?.ref).not.toHaveProperty("pointer");
   });
 
-  it("keeps the pointer of trajectory data and numbers the run of a simulation output", () => {
+  it("keeps the pointer of trajectory data and names the run of a simulation task", () => {
     const planned = itemFromOutput("Plan", "c1", "trajectory_generation", TRAJECTORY, ["trajectory_data", "trajectories"], []);
     expect(planned?.ref).toMatchObject({ kind: "trajectory_data", pointer: "/trajectories" });
     const run = itemFromOutput("Sim", "c2", "simulation", RUN, ["trajectory_data", "trajectories"], []);
-    expect(run?.name).toBe(`Sim case ${RUN.case_index} run 1`);
+    expect(planned?.name).toBe("Plan task 1 / 1");
+    expect(run?.name).toBe("Sim task 1 / 1 / run 1");
+    expect(run?.source).toEqual({ campaign_id: "c2", task_id: 13, step: "simulation" });
     expect(run?.ref.kind).toBe("trajectories");
   });
 
   it("gives a second item of the same name a number", () => {
-    expect(itemFromOutput("Head-on", "c1", "scene_generation", SCENE, ["scene"], [`Head-on case ${SCENE.case_index}`])?.name).toBe(`Head-on case ${SCENE.case_index} 2`);
+    expect(itemFromOutput("Head-on", "c1", "scene_generation", SCENE, ["scene"], ["Head-on task 1"])?.name).toBe("Head-on task 1 2");
   });
 
   it("refuses outputs that are dropped, invalid or of another kind, and says why", () => {
@@ -91,10 +118,11 @@ describe("items from outputs", () => {
     if (made) {
       expect(sameOutput(made, "c1", "scene_generation", SCENE)).toBe(true);
       expect(sameOutput(made, "c2", "scene_generation", SCENE)).toBe(false);
-      expect(sameOutput(made, "c1", "scene_generation", { ...SCENE, case_id: SCENE.case_id + 1 })).toBe(false);
+      expect(sameOutput(made, "c1", "scene_generation", { ...SCENE, task_id: 12 })).toBe(false);
+      expect(sameOutput(made, "c1", "trajectory_generation", SCENE)).toBe(false);
       expect(sameOutput({ ...made, source: { file: "f.json" } }, "c1", "scene_generation", SCENE)).toBe(false);
-      // An item that names a task is not told apart by the case of an output
-      expect(sameOutput({ ...made, source: { campaign_id: "c1", task_id: SCENE.case_id, step: "scene_generation" } }, "c1", "scene_generation", SCENE)).toBe(false);
+      // An item kept from before tasks names a case: its number is no task's, so it stands for no output
+      expect(sameOutput({ ...made, source: { campaign_id: "c1", case_id: 11, step: "scene_generation" } }, "c1", "scene_generation", SCENE)).toBe(false);
     }
   });
 });
@@ -147,8 +175,8 @@ describe("fileProblem", () => {
 });
 
 describe("functional scenarios from the FECs an exploration found", () => {
-  const FEC_REF = sampleArtifactRef({ sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 });
-  const FEC = outputRowSchema.parse(sampleExploredOutput({ fec_id: "explored/00012", artifact: FEC_REF }));
+  const fec = (overrides: Record<string, unknown> = {}) => pickableOfFec(classViewSchema.parse(sampleClass({ fec_id: "explored/00012", content_hash: "a".repeat(64), state: "complete", ...overrides })));
+  const FEC = fec();
 
   it("reads an explored FEC's id as a number", () => {
     expect(exploredFecLabel("explored/00012")).toBe("FEC 12");
@@ -162,9 +190,10 @@ describe("functional scenarios from the FECs an exploration found", () => {
       name: "Two vessels FEC 12",
       fileName: "FEC 12 of Two vessels",
       source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00012" },
-      ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain", size_bytes: 900 },
       uploadedAt: null,
     });
+    // The entry's FECs name a FEC's text by its hash alone; the control node fills in the size and the media type
+    expect(scenario?.ref).toEqual({ sha256: "a".repeat(64), kind: "functional_scenario" });
     expect(scenario).not.toHaveProperty("quota");
     expect(scenario?.ref).not.toHaveProperty("pointer");
   });
@@ -179,7 +208,9 @@ describe("functional scenarios from the FECs an exploration found", () => {
 
   it("takes only a functional scenario that exists", () => {
     expect(scenarioFromOutput("X", "x1", SCENE, [])).toBeNull();
-    expect(scenarioFromOutput("X", "x1", outputRowSchema.parse(sampleExploredOutput({ artifact: null })), [])).toBeNull();
+    expect(scenarioFromOutput("X", "x1", { ...FEC, artifact: null }, [])).toBeNull();
+    // An explored FEC is a functional scenario, never an item
+    expect(itemFromOutput("X", "x1", "design_space_exploration", FEC, ["functional_scenario"], [])).toBeNull();
   });
 
   it("adds each FEC once: not again for the same entry and FEC, nor for the same content", () => {
@@ -197,7 +228,7 @@ describe("functional scenarios from the FECs an exploration found", () => {
 describe("items from the outputs of an entry", () => {
   it("adds each usable output once and names them apart", () => {
     const made = itemsFromOutputs([], "Scenes", "c1", "scene_generation", [SCENE, SCENE, DROPPED], ["scene"]);
-    expect(made.map((item) => item.name)).toEqual(["Scenes case 2"]);
+    expect(made.map((item) => item.name)).toEqual(["Scenes task 1"]);
     expect(itemsFromOutputs(made, "Scenes", "c1", "scene_generation", [SCENE], ["scene"])).toEqual([]);
   });
 });

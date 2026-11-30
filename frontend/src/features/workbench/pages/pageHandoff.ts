@@ -1,5 +1,5 @@
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
-import type { OutputRow } from "../../../domain/cluster/historyApi";
+import { pathLabel, type TaskRow } from "../../../domain/cluster/historyApi";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { CampaignRow, CampaignStep } from "../../../domain/cluster/schemas";
 import { useScenePlaybackStore } from "../../../domain/playback/playbackStore";
@@ -79,16 +79,16 @@ export function entryRanStep(row: Pick<CampaignRow, "steps">, step: CampaignStep
   return row.steps === undefined || row.steps === null ? step !== "design_space_exploration" : row.steps.includes(step);
 }
 
-/** A history output as a page's input: its artifact and where it came from. */
-export function inputOfHistoryOutput(entry: Pick<CampaignRow, "campaign_id" | "name">, row: OutputRow, step: CampaignStep): PageInput | null {
+/** A history output as a page's input: its artifact and the task that made it. */
+export function inputOfHistoryOutput(entry: Pick<CampaignRow, "campaign_id" | "name">, row: Pick<TaskRow, "artifact" | "task_id" | "path" | "step">, step: CampaignStep): PageInput | null {
   if (row.artifact === null) {
     return null;
   }
   return {
-    label: `${entry.name}, case ${row.case_index + 1}${row.run_index !== null ? `, run ${row.run_index + 1}` : ""}`,
+    label: `${entry.name}, task ${pathLabel(row.path, row.step)}`,
     origin: "history",
     ref: configRef(row.artifact),
-    source: { campaign_id: entry.campaign_id, case_id: row.case_id, step },
+    source: { campaign_id: entry.campaign_id, task_id: row.task_id, step },
   };
 }
 

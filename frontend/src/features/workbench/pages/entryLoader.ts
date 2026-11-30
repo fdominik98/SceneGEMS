@@ -1,26 +1,25 @@
 import { readResultField } from "../../../domain/cluster/clusterJobs";
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { createFramesApi, parseFrames, runFramesFlow, type FramesPhase } from "../../../domain/cluster/framesApi";
-import { listOutputs, type OutputRow } from "../../../domain/cluster/historyApi";
 import { exploredFecsOfResult, parseExplorationResult, type ExplorationResult, type ExploredFec } from "../../../domain/designSpace/explorationResult";
 import { OperatorApiError, type OperatorClient } from "../../../domain/cluster/operatorApi";
-import type { CaseDetail, PipelineStage, RunRecord } from "../../../domain/cluster/schemas";
+import { classViewSchema, type ClassView, type PipelineStage, type TaskDetail, type TaskRunRecord } from "../../../domain/cluster/schemas";
 import { buildFramesFromTrajectoryData, parseScenarioFile } from "../../../domain/sceneGeneration/parseEvaluationDataFile";
 import type { EvaluationData, SimulationFrame } from "../../../domain/simulation/types";
 import { EntryEndedError, stageJob } from "./entryFollower";
-import { caseLabel } from "./entryLabels";
+import { taskLabel } from "./entryLabels";
 import type { PageOutput } from "./pageStore";
 import type { WorkbenchTarget } from "./workbenchTarget";
 
 /**
  * Loads the output of an entry for its workbench page: the scene, the planned trajectories or the
- * simulated run of one case, with the monitor's frames, fetched from the control node (artifacts through
+ * simulated run of one task, with the monitor's frames, fetched from the control node (artifacts through
  * `/cluster/artifacts/<sha>`, a run's frames through the frames route). A 404 means the entry (or
  * its output) was deleted: the loader rejects with an `EntryEndedError` that is `gone`, and the
  * page clears itself.
  */
 
-export type LoaderClient = Pick<OperatorClient, "getCase" | "getJob" | "artifactUrl" | "request">;
+export type LoaderClient = Pick<OperatorClient, "getTask" | "getJob" | "artifactUrl" | "request">;
 
 export interface LoaderOptions {
   signal?: AbortSignal;
@@ -42,8 +41,8 @@ export interface LoadedScene {
   /** The scene monitor's judgment of the scene, null when the step ran unmonitored. */
   monitorFrame: SimulationFrame | null;
   output: PageOutput;
-  /** The case's index in its class (0-based). */
-  caseIndex: number;
+  /** The task's path in its FEC (`2/1/0.3`), for labels. */
+  taskPath: string;
 }
 
 export interface LoadedTrajectories {
@@ -55,7 +54,7 @@ export interface LoadedTrajectories {
   valid: boolean;
   complete: boolean | null;
   output: PageOutput;
-  caseIndex: number;
+  taskPath: string;
 }
 
 /** What the simulation page fills its setup from, so the run can run again. */
@@ -72,7 +71,7 @@ export interface LoadedRunSetup {
 
 export interface LoadedRun {
   step: "simulation";
-  runRecord: RunRecord;
+  runRecord: TaskRunRecord;
   /** The run's input as a full trajectory scenario (`{trajectories: ...}`), null when it is not kept. */
   scenario: Record<string, unknown> | null;
   /**
@@ -85,7 +84,7 @@ export interface LoadedRun {
   setup: LoadedRunSetup;
   /** The run's input trajectories, as the page's input to run it again. */
   input: PageOutput | null;
-  caseIndex: number;
+  taskPath: string;
 }
 
 export interface LoadedExploration {
@@ -94,7 +93,7 @@ export interface LoadedExploration {
   result: ExplorationResult | null;
   /** The explored FECs in index order. */
   fecs: ExploredFec[];
-  caseIndex: number;
+  taskPath: string;
 }
 
 export type LoadedOutput = LoadedExploration | LoadedScene | LoadedTrajectories | LoadedRun;
@@ -138,8 +137,16 @@ export async function fetchArtifact(client: Pick<OperatorClient, "artifactUrl">,
   }
 }
 
+/** The output as an input of another entry names it: by the task that made it. */
 function sourceOf(target: WorkbenchTarget) {
-  return { campaign_id: target.campaignId, case_id: target.caseId, step: target.step };
+  return { campaign_id: target.campaignId, task_id: target.taskId, step: target.step };
+}
+
+/** Rejects a target that names a task of another step than its page's. */
+function requireStep(detail: TaskDetail, target: WorkbenchTarget): void {
+  if (detail.step !== target.step) {
+    throw new EntryEndedError(`Task ${detail.task_id} is a ${detail.step.replace(/_/g, " ")} task, not one of this page.`, false);
+  }
 }
 
 function ref(sha256: string, sizeBytes: number, kind: string, pointer: string | null = null): ConfigArtifactRef {
@@ -147,7 +154,7 @@ function ref(sha256: string, sizeBytes: number, kind: string, pointer: string | 
 }
 
 /** The monitor frames of a stage's post-hoc job (kept with `policy.keep_frames`), empty when it has none. */
-export async function stageMonitorFrames(client: LoaderClient, detail: CaseDetail, stage: PipelineStage, options: LoaderOptions = {}): Promise<SimulationFrame[]> {
+export async function stageMonitorFrames(client: LoaderClient, detail: TaskDetail, stage: PipelineStage, options: LoaderOptions = {}): Promise<SimulationFrame[]> {
   const job = stageJob(detail, stage);
   if (job === null || job.job_id === null || job.job?.state !== "succeeded") {
     return [];
@@ -214,7 +221,7 @@ function numberTriple(value: unknown): [number, number, number] {
   return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number") ? (value as [number, number, number]) : [0, 0, 0];
 }
 
-export function runSetupOf(record: Pick<RunRecord, "stack" | "environment">): LoadedRunSetup {
+export function runSetupOf(record: Pick<TaskRunRecord, "stack" | "environment">): LoadedRunSetup {
   const config = isRecord(record.stack.config) ? record.stack.config : record.stack;
   const waves = isRecord(record.environment.waves) ? record.environment.waves : null;
   return {
@@ -235,11 +242,12 @@ export function runSetupOf(record: Pick<RunRecord, "stack" | "environment">): Lo
   };
 }
 
-async function loadScene(client: LoaderClient, target: WorkbenchTarget, detail: CaseDetail, options: LoaderOptions): Promise<LoadedScene> {
-  if (detail.scene_artifact === null) {
-    throw new EntryEndedError(detail.state === "active" ? "The scene is not generated yet." : "The case has no scene.", false);
+async function loadScene(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedScene> {
+  const sha256 = detail.output_artifact;
+  if (sha256 === null) {
+    throw new EntryEndedError(detail.state === "active" ? "The scene is not generated yet." : "The task has no scene.", false);
   }
-  const { document, sizeBytes } = await gone(() => fetchArtifact(client, detail.scene_artifact as string, options), "The scene");
+  const { document, sizeBytes } = await gone(() => fetchArtifact(client, sha256, options), "The scene");
   if (!isRecord(document)) {
     throw new Error("The scene artifact is not a scenario.");
   }
@@ -252,16 +260,17 @@ async function loadScene(client: LoaderClient, target: WorkbenchTarget, detail: 
     scenario: document,
     valid: !(detail.state === "dropped" && detail.stage === "generate_scene"),
     monitorFrame: frames[0] ?? null,
-    output: { label: `Scene of ${caseLabel(detail.case_index, target.campaignId)}`, ref: ref(detail.scene_artifact, sizeBytes, "scene"), source: sourceOf(target) },
-    caseIndex: detail.case_index,
+    output: { label: `Scene of ${taskLabel(detail.path, detail.step, target.campaignId)}`, ref: ref(sha256, sizeBytes, "scene"), source: sourceOf(target) },
+    taskPath: detail.path,
   };
 }
 
-async function loadTrajectories(client: LoaderClient, target: WorkbenchTarget, detail: CaseDetail, options: LoaderOptions): Promise<LoadedTrajectories> {
-  if (detail.trajectories_artifact === null) {
-    throw new EntryEndedError(detail.state === "active" ? "The trajectories are not planned yet." : "The case has no trajectories.", false);
+async function loadTrajectories(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedTrajectories> {
+  const sha256 = detail.output_artifact;
+  if (sha256 === null) {
+    throw new EntryEndedError(detail.state === "active" ? "The trajectories are not planned yet." : "The task has no trajectories.", false);
   }
-  const { document, sizeBytes } = await gone(() => fetchArtifact(client, detail.trajectories_artifact as string, options), "The trajectories");
+  const { document, sizeBytes } = await gone(() => fetchArtifact(client, sha256, options), "The trajectories");
   const scenario = trajectoryScenarioOf(document);
   if (scenario === null) {
     throw new Error("The trajectory artifact holds no trajectories.");
@@ -273,18 +282,18 @@ async function loadTrajectories(client: LoaderClient, target: WorkbenchTarget, d
     trajectoryData: scenario,
     frames: monitored.length > 0 ? monitored : planned,
     valid: planned.length > 0,
-    complete: detail.trajectories_complete,
+    complete: detail.output_complete,
     output: {
-      label: `Trajectories of ${caseLabel(detail.case_index, target.campaignId)}`,
-      ref: ref(detail.trajectories_artifact, sizeBytes, "trajectories", scenario === document ? "/trajectories" : null),
+      label: `Trajectories of ${taskLabel(detail.path, detail.step, target.campaignId)}`,
+      ref: ref(sha256, sizeBytes, "trajectories", scenario === document ? "/trajectories" : null),
       source: sourceOf(target),
     },
-    caseIndex: detail.case_index,
+    taskPath: detail.path,
   };
 }
 
 /** The frames of a run's state log, without the monitor's judgment; none when the state log is not kept or holds no scenes. */
-async function recordedFrames(client: LoaderClient, runRecord: RunRecord, options: LoaderOptions): Promise<SimulationFrame[]> {
+async function recordedFrames(client: LoaderClient, runRecord: TaskRunRecord, options: LoaderOptions): Promise<SimulationFrame[]> {
   const sha256 = runRecord.artifacts.state_log ?? null;
   if (!sha256) {
     return [];
@@ -302,10 +311,10 @@ async function recordedFrames(client: LoaderClient, runRecord: RunRecord, option
   }
 }
 
-async function loadRun(client: LoaderClient, target: WorkbenchTarget, detail: CaseDetail, options: LoaderOptions): Promise<LoadedRun> {
+async function loadRun(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedRun> {
   const runRecord = (target.runRecordId === undefined ? detail.run_records[0] : detail.run_records.find((record) => record.run_record_id === target.runRecordId)) ?? null;
   if (runRecord === null) {
-    throw new EntryEndedError(detail.state === "active" ? "The run has not ended yet." : "The case has no recorded run.", target.runRecordId !== undefined && detail.state !== "active");
+    throw new EntryEndedError(detail.state === "active" ? "The run has not ended yet." : "The task has no recorded run.", target.runRecordId !== undefined && detail.state !== "active");
   }
   // The state log shows the run at once; the monitor's judgment of it is a job that takes a while,
   // which the page asks for once the run is on the canvas.
@@ -324,7 +333,7 @@ async function loadRun(client: LoaderClient, target: WorkbenchTarget, detail: Ca
       scenario = trajectoryScenarioOf(document);
       if (scenario !== null) {
         input = {
-          label: `Trajectories of the run in ${caseLabel(detail.case_index, target.campaignId)}`,
+          label: `Trajectories of the run in ${taskLabel(detail.path, detail.step, target.campaignId)}`,
           ref: ref(inputSha, sizeBytes, "trajectories", scenario === document ? "/trajectories" : null),
           source: sourceOf(target),
         };
@@ -336,29 +345,30 @@ async function loadRun(client: LoaderClient, target: WorkbenchTarget, detail: Ca
       }
     }
   }
-  return { step: "simulation", runRecord, scenario, frames, monitored, setup: runSetupOf(runRecord), input, caseIndex: detail.case_index };
+  return { step: "simulation", runRecord, scenario, frames, monitored, setup: runSetupOf(runRecord), input, taskPath: detail.path };
 }
 
-const OUTPUT_PAGE = 500;
+/** The campaign's FECs (the exploration's own class and the explored ones). */
+export async function campaignFecs(client: Pick<OperatorClient, "request">, campaignId: string, signal?: AbortSignal): Promise<ClassView[]> {
+  return (await client.request("GET", `/cluster/campaigns/${encodeURIComponent(campaignId)}/fecs`, classViewSchema.array(), { signal })).data;
+}
 
-/** Every output row of a step, page by page. */
-export async function allOutputs(client: Pick<OperatorClient, "request">, campaignId: string, step: "design_space_exploration", signal?: AbortSignal): Promise<OutputRow[]> {
-  const rows: OutputRow[] = [];
-  for (;;) {
-    const page = await listOutputs(client, campaignId, { step, limit: OUTPUT_PAGE, offset: rows.length }, signal);
-    rows.push(...page.items);
-    if (page.items.length < OUTPUT_PAGE || (page.total !== null && rows.length >= page.total)) {
-      return rows;
+/**
+ * The FECs an exploration task found, from the campaign's FECs (each names its finders): in the order the task found
+ * them, without their artifacts (the FEC list names only their hashes). For a task whose job result is gone.
+ */
+export function exploredFecsOfTask(fecs: readonly ClassView[], taskId: number): ExploredFec[] {
+  const found: ExploredFec[] = [];
+  for (const fec of fecs) {
+    const finder = (fec.found_by ?? []).find((entry) => entry.task_id === taskId);
+    if (finder) {
+      found.push({ fecId: fec.fec_id, index: finder.index, vesselCount: fec.vessel_count, obstacleCount: fec.obstacle_count, artifact: null });
     }
   }
+  return found.sort((a, b) => a.index - b.index);
 }
 
-/** An output row of the exploration as a listed FEC. */
-export function exploredFecOfRow(row: OutputRow): ExploredFec {
-  return { fecId: row.fec_id, index: row.case_index, vesselCount: row.vessel_count ?? null, obstacleCount: row.obstacle_count ?? null, artifact: row.artifact };
-}
-
-async function loadExploration(client: LoaderClient, target: WorkbenchTarget, detail: CaseDetail, options: LoaderOptions): Promise<LoadedExploration> {
+async function loadExploration(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedExploration> {
   const job = stageJob(detail, "explore_design_space");
   let result: ExplorationResult | null = null;
   if (job !== null && job.job_id !== null) {
@@ -373,14 +383,15 @@ async function loadExploration(client: LoaderClient, target: WorkbenchTarget, de
   if (detail.state === "active" && result === null) {
     throw new EntryEndedError("The exploration has not ended yet.", false);
   }
-  const rows = await gone(() => allOutputs(client, target.campaignId, "design_space_exploration", options.signal), "The entry");
-  const fecs = rows.length > 0 ? rows.map(exploredFecOfRow).sort((a, b) => a.index - b.index) : result !== null ? exploredFecsOfResult(result) : [];
-  return { step: "design_space_exploration", result, fecs, caseIndex: detail.case_index };
+  // The task's result names what it found, with each FEC's artifact; without it (the job is gone) the campaign's FECs name their finders
+  const fecs = result !== null ? exploredFecsOfResult(result) : exploredFecsOfTask(await gone(() => campaignFecs(client, target.campaignId, options.signal), "The entry"), detail.task_id);
+  return { step: "design_space_exploration", result, fecs, taskPath: detail.path };
 }
 
 /** Fetches the output a target names. Rejects with `EntryEndedError` (`gone`) when the entry or output was deleted. */
 export async function loadEntryOutput(client: LoaderClient, target: WorkbenchTarget, options: LoaderOptions = {}): Promise<LoadedOutput> {
-  const detail = await gone(() => client.getCase(target.campaignId, target.caseId, options.signal), "The entry");
+  const detail = await gone(() => client.getTask(target.campaignId, target.taskId, options.signal), "The entry");
+  requireStep(detail, target);
   switch (target.step) {
     case "design_space_exploration":
       return loadExploration(client, target, detail, options);

@@ -115,7 +115,7 @@ export function legacyPageState(page: WorkbenchPage, storage: Pick<Storage, "get
 }
 
 function isTarget(value: unknown): value is WorkbenchTarget {
-  return isRecord(value) && typeof value.campaignId === "string" && typeof value.caseId === "number" && typeof value.page === "string" && typeof value.step === "string";
+  return isRecord(value) && typeof value.campaignId === "string" && typeof value.taskId === "number" && typeof value.page === "string" && typeof value.step === "string";
 }
 
 /** Older stored blobs to the current shape: unknown fields are dropped, a malformed field is reset. */

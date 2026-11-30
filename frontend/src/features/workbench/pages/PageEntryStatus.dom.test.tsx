@@ -16,12 +16,12 @@ describe("PageEntryStatus", () => {
     useUiStore.setState(initialUi, true);
   });
 
-  it("names the loaded case and links its entry, shortened, to Campaign History", async () => {
+  it("names the loaded task and links its entry, shortened, to Campaign History", async () => {
     const user = userEvent.setup();
-    // The control node's case id is 7; the case is the first of its class.
-    useTrajectoryPageStore.setState({ loaded: { page: "trajectoryGeneration", campaignId: ENTRY, caseId: 7, caseIndex: 0, step: "trajectory_generation" } });
+    // The control node's task id is 7; the task is the first trajectory replica of the first scene.
+    useTrajectoryPageStore.setState({ loaded: { page: "trajectoryGeneration", campaignId: ENTRY, taskId: 7, taskPath: "0/0", step: "trajectory_generation" } });
     render(<PageEntryStatus store={useTrajectoryPageStore} />);
-    expect(screen.getByText(/Case 1 of/)).toBeInTheDocument();
+    expect(screen.getByText(/Task 1 \/ 1 of/)).toBeInTheDocument();
     const link = screen.getByRole("button", { name: "entry 9fef90f7" });
     expect(link).toHaveAttribute("title", `Open entry ${ENTRY} in Campaign History`);
     await user.click(link);
@@ -30,9 +30,9 @@ describe("PageEntryStatus", () => {
   });
 
   it("says what is still on its way for the shown output", () => {
-    useTrajectoryPageStore.setState({ loaded: { page: "trajectoryGeneration", campaignId: ENTRY, caseId: 7, caseIndex: 0, step: "trajectory_generation" }, status: "shown", note: { tone: "busy", text: "The monitor is judging the run..." } });
+    useTrajectoryPageStore.setState({ loaded: { page: "trajectoryGeneration", campaignId: ENTRY, taskId: 7, taskPath: "0/0", step: "trajectory_generation" }, status: "shown", note: { tone: "busy", text: "The monitor is judging the run..." } });
     render(<PageEntryStatus store={useTrajectoryPageStore} />);
-    expect(screen.getByText(/Case 1 of/)).toBeInTheDocument();
+    expect(screen.getByText(/Task 1 \/ 1 of/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("The monitor is judging the run...");
   });
 
@@ -43,11 +43,11 @@ describe("PageEntryStatus", () => {
   });
 });
 
-describe("PageEntryStatus of a target stored before case indexes", () => {
-  it("does not show the control node's case id as a case number", () => {
-    useTrajectoryPageStore.setState({ status: "shown", message: null, loaded: { page: "trajectoryGeneration", campaignId: ENTRY, caseId: 7, step: "trajectory_generation" } });
+describe("PageEntryStatus of a target that names no path", () => {
+  it("does not show the control node's task id as a task number", () => {
+    useTrajectoryPageStore.setState({ status: "shown", message: null, loaded: { page: "trajectoryGeneration", campaignId: ENTRY, taskId: 7, step: "trajectory_generation" } });
     render(<PageEntryStatus store={useTrajectoryPageStore} />);
-    expect(screen.getByText(/A case of/)).toBeInTheDocument();
-    expect(screen.queryByText(/Case 7/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A task of/)).toBeInTheDocument();
+    expect(screen.queryByText(/Task 7/)).not.toBeInTheDocument();
   });
 });

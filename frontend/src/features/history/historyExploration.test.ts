@@ -48,9 +48,8 @@ describe("an entry that explored the design space", () => {
     expect(outputTarget("c1", "design_space_exploration", ROW)).toEqual({
       page: "designSpaceExploration",
       campaignId: "c1",
-      caseId: 4,
+      taskId: 4,
       step: "design_space_exploration",
-      caseIndex: 0,
       fecId: "explored/00003",
     });
     expect(ROW).toMatchObject({ vessel_count: 2, obstacle_count: 1 });

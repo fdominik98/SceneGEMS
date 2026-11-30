@@ -5,6 +5,7 @@ import {
   campaignRowSchema,
   campaignStepSchema,
   caseStateSchema,
+  taskViewSchema,
   verdictStateSchema,
   type ArtifactRef,
   type CampaignActualState,
@@ -12,6 +13,7 @@ import {
   type CampaignOrigin,
   type CampaignStep,
   type CaseState,
+  type TaskState,
 } from "./schemas";
 
 /**
@@ -54,6 +56,9 @@ export async function deleteCampaign(client: OperatorClient, campaignId: string)
 /** Where an output's input came from, as the control node reports it; both forms may be absent once the source entry was deleted. */
 export const inputSourceSchema = z.object({
   campaign_id: z.string().optional(),
+  /** The task that made the input (a control node with campaign tasks; config format 4). */
+  task_id: z.number().int().optional(),
+  /** The case that made it: configs before format 4. */
   case_id: z.number().int().optional(),
   step: z.string().optional(),
   file: z.string().optional(),
@@ -128,6 +133,99 @@ export async function listOutputs(client: Pick<OperatorClient, "request">, campa
   return { items: data, total } satisfies ListPage<OutputRow>;
 }
 
+// Tasks of a step (a control node with campaign tasks; they take the outputs' place)
+
+/** A task's verdict in a step's task list: the output verdict, and from a control node with tries and runtimes its monitor, sensitivity, early stop and margin. */
+export const taskRowVerdictSchema = outputVerdictSchema.extend({
+  monitor: z.string().nullable().optional(),
+  sensitive: z.boolean().nullable().optional(),
+  early_stop_time_s: z.number().nullable().optional(),
+  margin: z.number().nullable().optional(),
+});
+
+/**
+ * One task of a step with what it made: a scene or trajectory task's own output, a simulation task's first repeat (the
+ * run its verdict judges; `repeats` counts its run records). An exploration task has no output artifact: the FECs it
+ * found are among the campaign's FECs (`found_by`). The tries and runtimes are missing from a control node without them.
+ */
+export const taskRowSchema = taskViewSchema.extend({
+  input_source: inputSourceSchema.nullable(),
+  artifact: artifactRefSchema.nullable(),
+  valid: z.boolean().nullable(),
+  complete: z.boolean().nullable(),
+  run_record_id: z.number().int().nullable(),
+  repeats: z.number().int(),
+  verdict: taskRowVerdictSchema.nullable(),
+  /** The tries of the step's own job that exist (0 before its first job) and whether one came after the first. */
+  tries: z.number().int().optional(),
+  retried: z.boolean().optional(),
+  /** The seed of the newest try, and the time limit of each try (null for a run that takes its stack's). */
+  try_seed: z.number().int().nullable().optional(),
+  timeout_s: z.number().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+  /** `finished_at` of the task view is when the task ended; `runtime_s` runs from the first start to the last end of its own jobs. */
+  runtime_s: z.number().nullable().optional(),
+  /** What the worker nodes spent on every job of the task, in executions that ended. */
+  total_runtime_s: z.number().nullable().optional(),
+});
+
+export type TaskRow = z.infer<typeof taskRowSchema>;
+
+export const TASK_SORTS = ["path", "runtime", "tries", "first_failure", "monitor_result"] as const;
+export type TaskSort = (typeof TASK_SORTS)[number];
+/** A monitor result to narrow a step's tasks by; `none` names the tasks without one. */
+export type MonitorResultFilter = "passed" | "failed" | "unmonitored" | "none";
+
+export interface StepTaskFilters {
+  step: CampaignStep;
+  state?: TaskState | TaskState[];
+  fec_id?: string;
+  /** 0 names the root tasks. */
+  parent_id?: number;
+  monitor_result?: MonitorResultFilter | MonitorResultFilter[];
+  run_index?: number;
+  sensitive?: boolean;
+  retried?: boolean;
+  sort?: TaskSort;
+  order?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+/** The tasks of one step, a page at a time (`total` is `X-Total-Count`). A control node before campaign tasks answers 404. */
+export async function listStepTasks(client: Pick<OperatorClient, "request">, campaignId: string, filters: StepTaskFilters, signal?: AbortSignal) {
+  const { data, total } = await client.request("GET", `${campaignPath(campaignId)}/tasks`, taskRowSchema.array(), {
+    query: { ...filters },
+    signal,
+  });
+  return { items: data, total } satisfies ListPage<TaskRow>;
+}
+
+/** A task as people read it: its FEC and its path with each step's replica counted from 1 ("fec0, 3 / 1 / run 1"). */
+export function taskLabel(task: Pick<TaskRow, "fec_id" | "path" | "step">): string {
+  return `${task.fec_id}, ${pathLabel(task.path, task.step)}`;
+}
+
+/**
+ * A task's path with every number counted from 1: replicas as they are ("3 / 1"), an exploration task as its scope
+ * and replica ("scope 1, replica 2") and a simulation task's last part as its run and replica ("run 1", "run 1, replica 2").
+ */
+export function pathLabel(path: string, step: CampaignStep): string {
+  const segments = path.split("/");
+  const parts = segments.map((segment, position) => {
+    const numbers = segment.split(".").map((value) => Number(value) + 1);
+    if (numbers.length === 1) {
+      return String(numbers[0]);
+    }
+    const last = position === segments.length - 1;
+    if (last && step === "design_space_exploration") {
+      return `scope ${numbers[0]}, replica ${numbers[1]}`;
+    }
+    return numbers[1] === 1 ? `run ${numbers[0]}` : `run ${numbers[0]}, replica ${numbers[1]}`;
+  });
+  return parts.join(" / ");
+}
+
 // Findings of a step
 
 const durationSummarySchema = z.object({
@@ -139,8 +237,11 @@ export const findingsSchema = z.object({
   step: campaignStepSchema,
   /** False for a step without monitoring: `verdicts` and `failed_rules` are then empty and the rest is statistics. */
   monitored: z.boolean(),
-  /** Case state to count. */
-  cases: z.record(z.string(), z.number().int()),
+  /** Case state to count (a control node before campaign tasks), or task state to count (`tasks`, one with them). */
+  cases: z.record(z.string(), z.number().int()).optional(),
+  tasks: z.record(z.string(), z.number().int()).optional(),
+  /** The tries of the step's own job over its tasks and the tasks retried; missing from a control node without them. */
+  tries: z.object({ count: z.number().int(), tasks_retried: z.number().int() }).optional(),
   outputs: z.object({ count: z.number().int(), valid: z.number().int(), complete: z.number().int() }),
   verdicts: z.object({ passed: z.number().int(), failed: z.number().int(), unmonitored: z.number().int() }),
   failed_rules: z.array(
@@ -152,7 +253,7 @@ export const findingsSchema = z.object({
   ),
   /** Phase 7: vessel pairs by the first encounter type of each (COLREGSType name); missing from an older control node, empty for an unmonitored step. */
   encounter_types: z.record(z.string(), z.number().int()).optional(),
-  fecs: z.array(z.object({ fec_id: z.string(), cases: z.number().int(), passed: z.number().int(), failed: z.number().int() })),
+  fecs: z.array(z.object({ fec_id: z.string(), cases: z.number().int().optional(), tasks: z.number().int().optional(), passed: z.number().int(), failed: z.number().int() })),
   durations_s: durationSummarySchema,
 });
 

@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { OutputRow } from "../../../domain/cluster/historyApi";
+import type { PickableOutput } from "./historyOutputs";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { ArtifactRef, CampaignRow } from "../../../domain/cluster/schemas";
 import { shortHash } from "../../cluster/clusterFormat";
@@ -79,8 +79,8 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
       }),
     [update]
   );
-  const isAdded = (entry: CampaignRow, _step: unknown, output: OutputRow) => scenarios.some((scenario) => sameScenario(scenario, entry.campaign_id, output));
-  const onPick = (entry: CampaignRow, _step: unknown, outputs: readonly OutputRow[]) => {
+  const isAdded = (entry: CampaignRow, _step: unknown, output: PickableOutput) => scenarios.some((scenario) => sameScenario(scenario, entry.campaign_id, output));
+  const onPick = (entry: CampaignRow, _step: unknown, outputs: readonly PickableOutput[]) => {
     const made = scenariosFromOutputs(scenarios, entry.name, entry.campaign_id, outputs);
     if (made.length > 0) {
       update((next) => void next.input.scenarios.push(...made));

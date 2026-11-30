@@ -258,10 +258,33 @@ export const campaignSummarySchema = z.object({
   made_from: z.array(z.string()).optional(),
 });
 
-/** The `totals` of a list row (6.5): cases by state and verdicts by step and state. Not the detail's `campaignTotalsSchema`. */
+/**
+ * The `totals` of a list row (6.5): verdicts by step and state, and the tasks by step and state (a control node with
+ * campaign tasks) or the cases by state (one before them). Not the detail's `campaignTotalsSchema`.
+ */
 export const campaignRowTotalsSchema = z.object({
-  cases: z.record(z.string(), z.number().int()),
+  cases: z.record(z.string(), z.number().int()).optional(),
+  tasks: z.record(z.string(), z.record(z.string(), z.number().int())).optional(),
   verdicts: z.record(z.string(), z.record(z.string(), z.number().int())),
+});
+
+/** An exploration task that found a FEC, and where in its result. */
+export const fecFinderSchema = z.object({
+  task_id: z.number().int(),
+  path: z.string(),
+  scope_index: z.number().int(),
+  replica_index: z.number().int(),
+  index: z.number().int(),
+});
+
+/** Per step a FEC plans: its tasks planned, complete, lost (dropped or failed), in flight, cancelled and not reached. */
+export const stepCoverageSchema = z.object({
+  planned: z.number().int(),
+  complete: z.number().int(),
+  lost: z.number().int(),
+  in_flight: z.number().int(),
+  cancelled: z.number().int(),
+  not_reached: z.number().int(),
 });
 
 /** One row of `GET /cluster/campaigns`: the summary plus the row totals, so the list needs no detail call per row. */
@@ -279,7 +302,17 @@ export const classViewSchema = z.object({
   content_hash: z.string(),
   vessel_count: z.number().int(),
   obstacle_count: z.number().int(),
-  quota: z.number().int(),
+  /** The cases the FEC was to complete: a control node before campaign tasks. One with them sends `replicas` instead. */
+  quota: z.number().int().optional(),
+  /**
+   * A control node with campaign tasks: the root tasks the FEC starts (`replicas`), its tasks per step and state (`tasks`)
+   * and against the plan (`steps`), and for an explored FEC the exploration tasks that found it. `complete`, `dropped` and
+   * `in_flight` then count the tasks of every step.
+   */
+  replicas: z.number().int().optional(),
+  tasks: z.record(z.string(), z.record(z.string(), z.number().int())).optional(),
+  steps: z.record(z.string(), stepCoverageSchema).optional(),
+  found_by: z.array(fecFinderSchema).nullish(),
   /** Both null when the failure budget is unlimited: the class is never abandoned. Both absent from a control node with a
    * failure budget per step instead (config format 4): it replaces no case, so a FEC has no budget of cases. */
   failure_budget: z.number().int().nullish(),
@@ -300,7 +333,9 @@ export const campaignTotalsSchema = z.object({
   fecs_abandoned: z.number().int(),
   /** Absent from a control node without the partial state. */
   fecs_partial: z.number().int().optional(),
-  quota: z.number().int(),
+  /** The FECs' quotas added up (a control node before campaign tasks) or their replicas (one with them). */
+  quota: z.number().int().optional(),
+  replicas: z.number().int().optional(),
   complete: z.number().int(),
   dropped: z.number().int(),
   in_flight: z.number().int(),
@@ -425,6 +460,88 @@ export const caseDetailSchema = caseViewSchema.extend({
   verdicts: z.array(verdictSchema),
 });
 
+// Tasks (a control node with campaign tasks): a FEC runs a tree of tasks, one per step and replica. They replace the cases:
+// the case schemas above stay for Results until Campaign History reads tasks.
+
+export const taskStateSchema = caseStateSchema;
+
+/**
+ * A task: one replica of one step for one FEC. `path` names it within its FEC (`2/1/0.3`: scene replica 2, trajectories
+ * replica 1, run 0 replica 3); a root task (the first step's, or the exploration's per scope) has no parent. Its output is
+ * the scene or the trajectory data it made; a simulation task's are its run records.
+ */
+export const taskViewSchema = z.object({
+  task_id: z.number().int(),
+  campaign_id: z.string(),
+  fec_id: z.string(),
+  step: campaignStepSchema,
+  parent_id: z.number().int().nullable(),
+  path: z.string(),
+  replica_index: z.number().int(),
+  /** The scope an exploration task explores; null for every other step. */
+  scope_index: z.number().int().nullable(),
+  /** The run config a simulation task runs; null for every other step. */
+  run_index: z.number().int().nullable(),
+  seed: z.number().int(),
+  config_version: z.number().int(),
+  stage: pipelineStageSchema,
+  state: taskStateSchema,
+  output_artifact: z.string().nullable(),
+  output_complete: z.boolean().nullable(),
+  /** What a root task's step took (a functional scenario, a scene or trajectories); null for a catalog FEC and for later tasks. */
+  input_artifact: z.string().nullable(),
+  input_source: z.record(z.string(), z.unknown()).nullable(),
+  reason: z.string().nullable(),
+  created_at: isoTime,
+  updated_at: isoTime,
+  finished_at: nullableTime,
+});
+
+/** One execution of a job: an attempt a worker node worked on. Missing from a control node without tries and runtimes in its task API. */
+export const jobExecutionSchema = z.object({
+  attempt: z.number().int(),
+  worker_node_id: z.string().nullable(),
+  started_at: nullableTime,
+  ended_at: nullableTime,
+  runtime_s: z.number().nullable(),
+  outcome: z.string(),
+  error: z.string().nullable(),
+});
+
+/** One try of a job of a task: try 0 and every new try the engine started, with how the engine judged it. */
+export const taskJobSchema = caseJobSchema.extend({
+  try_index: z.number().int(),
+  outcome: z.string().nullable(),
+  outcome_reason: z.string().nullable(),
+  seed: z.number().int().nullable().optional(),
+  timeout_s: z.number().nullable().optional(),
+  executions: z.array(jobExecutionSchema).optional(),
+});
+
+/** A run record of a simulation task (one per repeat). */
+export const taskRunRecordSchema = runRecordSchema.omit({ case_id: true, case_index: true }).extend({
+  task_id: z.number().int(),
+  path: z.string().nullable(),
+  replica_index: z.number().int().nullable(),
+});
+
+/** The verdict of a task: a scene or trajectory task's monitor result, or a simulation task's run. */
+export const taskVerdictSchema = verdictSchema.omit({ case_id: true, case_index: true }).extend({
+  task_id: z.number().int(),
+  path: z.string().nullable(),
+  replica_index: z.number().int().nullable(),
+});
+
+/** A task with its progress, its chain of parents (root first), its jobs (every stage and try), run records, verdict and children. */
+export const taskDetailSchema = taskViewSchema.extend({
+  progress: jsonObject,
+  parents: z.array(taskViewSchema),
+  jobs: z.array(taskJobSchema),
+  run_records: z.array(taskRunRecordSchema),
+  verdict: taskVerdictSchema.nullable(),
+  children: z.array(taskViewSchema),
+});
+
 export const campaignEventSchema = z.object({
   event_id: z.number().int(),
   at: isoTime,
@@ -455,5 +572,14 @@ export type CaseJob = z.infer<typeof caseJobSchema>;
 export type RunRecord = z.infer<typeof runRecordSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;
 export type CaseDetail = z.infer<typeof caseDetailSchema>;
+export type TaskState = z.infer<typeof taskStateSchema>;
+export type TaskView = z.infer<typeof taskViewSchema>;
+export type TaskJob = z.infer<typeof taskJobSchema>;
+export type JobExecution = z.infer<typeof jobExecutionSchema>;
+export type TaskRunRecord = z.infer<typeof taskRunRecordSchema>;
+export type TaskVerdict = z.infer<typeof taskVerdictSchema>;
+export type TaskDetail = z.infer<typeof taskDetailSchema>;
+export type FecFinder = z.infer<typeof fecFinderSchema>;
+export type StepCoverage = z.infer<typeof stepCoverageSchema>;
 export type CampaignEvent = z.infer<typeof campaignEventSchema>;
 export type CampaignConfig = z.infer<typeof campaignConfigSchema>;

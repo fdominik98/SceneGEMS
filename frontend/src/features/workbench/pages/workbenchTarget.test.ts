@@ -25,7 +25,7 @@ beforeEach(() => {
 
 describe("openInWorkbench", () => {
   it("shows the workbench section on the page's view", () => {
-    target.openInWorkbench({ page: "trajectoryGeneration", campaignId: "c1", caseId: 5, step: "trajectory_generation" });
+    target.openInWorkbench({ page: "trajectoryGeneration", campaignId: "c1", taskId: 5, step: "trajectory_generation" });
     expect(ui.useUiStore.getState().section).toBe("workbench");
     expect(ui.useUiStore.getState().workbenchView).toBe("trajectoryGeneration");
   });
@@ -47,7 +47,7 @@ describe("openInWorkbench", () => {
   });
 
   it("queues the target for the page until it is taken, once", () => {
-    const queued = { page: "simulation", campaignId: "c1", caseId: 7, step: "simulation", runRecordId: 11 } as const;
+    const queued = { page: "simulation", campaignId: "c1", taskId: 7, step: "simulation", runRecordId: 11 } as const;
     target.openInWorkbench(queued);
     expect(target.useWorkbenchTargetStore.getState().pending.simulation).toEqual(queued);
     expect(target.takeTarget("simulation")).toEqual(queued);
@@ -56,8 +56,8 @@ describe("openInWorkbench", () => {
   });
 
   it("keeps a target per page, so one page's target does not wait behind another's", () => {
-    const scene = { page: "sceneGeneration", campaignId: "c1", caseId: 1, step: "scene_generation" } as const;
-    const run = { page: "simulation", campaignId: "wb2", caseId: 1, step: "simulation", live: true } as const;
+    const scene = { page: "sceneGeneration", campaignId: "c1", taskId: 1, step: "scene_generation" } as const;
+    const run = { page: "simulation", campaignId: "wb2", taskId: 1, step: "simulation", live: true } as const;
     target.openInWorkbench(scene);
     target.openInWorkbench(run);
     expect(ui.useUiStore.getState().workbenchView).toBe("simulation");
@@ -67,14 +67,14 @@ describe("openInWorkbench", () => {
   });
 
   it("replaces a target the page has not taken with the newer one", () => {
-    target.openInWorkbench({ page: "sceneGeneration", campaignId: "c1", caseId: 1, step: "scene_generation" });
-    const newer = { page: "sceneGeneration", campaignId: "c2", caseId: 9, step: "scene_generation" } as const;
+    target.openInWorkbench({ page: "sceneGeneration", campaignId: "c1", taskId: 1, step: "scene_generation" });
+    const newer = { page: "sceneGeneration", campaignId: "c2", taskId: 9, step: "scene_generation" } as const;
     target.openInWorkbench(newer);
     expect(target.takeTarget("sceneGeneration")).toEqual(newer);
   });
 
   it("selects the pending target of a page for a component to follow", () => {
-    const queued = { page: "trajectoryGeneration", campaignId: "c1", caseId: 3, step: "trajectory_generation" } as const;
+    const queued = { page: "trajectoryGeneration", campaignId: "c1", taskId: 3, step: "trajectory_generation" } as const;
     target.openInWorkbench(queued);
     const state = target.useWorkbenchTargetStore.getState();
     expect(target.selectPendingTarget(state, "trajectoryGeneration")).toEqual(queued);
@@ -82,7 +82,7 @@ describe("openInWorkbench", () => {
   });
 
   it("is not persisted with the ui state", () => {
-    target.openInWorkbench({ page: "sceneGeneration", campaignId: "c1", caseId: 1, step: "scene_generation" });
+    target.openInWorkbench({ page: "sceneGeneration", campaignId: "c1", taskId: 1, step: "scene_generation" });
     const partialize = ui.useUiStore.persist.getOptions().partialize;
     expect(JSON.stringify(partialize?.(ui.useUiStore.getState()))).not.toContain("c1");
   });

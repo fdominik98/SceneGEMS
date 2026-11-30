@@ -44,12 +44,12 @@ describe("a list row", () => {
     const page = row(sampleCampaignRow({ totals: { cases: { complete: 6, active: 22 }, verdicts: {} } }));
     const pushed = row(sampleCampaignRow({ totals: { cases: { complete: 12, active: 14 }, verdicts: {} } }));
     expect(pushed.updated_at).toBe(page.updated_at);
-    expect(pushedOrPage(page, pushed).totals?.cases.complete).toBe(12);
+    expect(pushedOrPage(page, pushed).totals?.cases?.complete).toBe(12);
     const live = campaignsReducer.update(campaignsReducer.snapshot({}), { campaign: pushed }, 1);
     expect(mergeLiveRows([page], live, INITIAL_LIST_VIEW)[0].totals?.cases).toEqual({ complete: 12, active: 14 });
     // A page read after the push is newer and stays
     const later = row(sampleCampaignRow({ updated_at: "2030-01-01T00:00:00+00:00", totals: { cases: { complete: 20 }, verdicts: {} } }));
-    expect(pushedOrPage(later, pushed).totals?.cases.complete).toBe(20);
+    expect(pushedOrPage(later, pushed).totals?.cases?.complete).toBe(20);
   });
 });
 

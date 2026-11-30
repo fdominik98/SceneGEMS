@@ -5,11 +5,11 @@ import { useEntrySeedStore } from "./entrySeedStore";
 import "./pages.css";
 
 /** What the seed does, the first part of its tooltip. */
-export const ENTRY_SEED_EXPLANATION = "The base seed of the next entry: every step of its case uses it, so a seed repeats a run with the same input.";
+export const ENTRY_SEED_EXPLANATION = "The base seed of the next entry: every task of it starts from it, so a seed repeats a run with the same input.";
 
 /**
  * The base seed of the page's next entry, as a setting on one line. Empty draws a fresh random
- * seed per run; a number repeats a run. Every step of the entry's case uses it. The seed of the
+ * seed per run; a number repeats a run. Every task of the entry starts from it. The seed of the
  * last run can be kept.
  */
 export function EntrySeedField({ disabled = false }: { disabled?: boolean }) {
