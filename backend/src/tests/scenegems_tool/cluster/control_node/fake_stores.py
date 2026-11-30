@@ -250,6 +250,9 @@ class InMemoryJobStore:
             job = self._jobs.get(job_id)
             return [] if job is None else list(job.events)
 
+    def events_of_jobs(self, job_ids: Collection[str], *, session=None) -> Dict[str, List[JobEventRecord]]:
+        return {job_id: self.events(job_id) for job_id in sorted(set(job_ids))}
+
     def recent_rejections(self, since: datetime) -> List[JobEventRecord]:
         with self._lock:
             found = [

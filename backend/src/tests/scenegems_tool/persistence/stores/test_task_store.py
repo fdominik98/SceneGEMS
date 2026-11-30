@@ -5,10 +5,11 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from scenegems_tool.persistence.database import transaction
-from scenegems_tool.persistence.schema import CampaignClassRow, CampaignClassState, PipelineStage, TaskState, TaskStep, VerdictState
+from scenegems_tool.persistence.schema import CampaignClassRow, CampaignClassState, PipelineStage, StepKind, TaskState, TaskStep, VerdictState
 from scenegems_tool.persistence.stores import ClassCounts, ClassStateConflict, TaskConflict, UnknownClass, UnknownTask
 from scenegems_tool.persistence.stores.campaign_records import path_key, task_path
-from tests.scenegems_tool.persistence.stores.builders import make_class_spec, sha256_of
+from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, TaskOutputFilter
+from tests.scenegems_tool.persistence.stores.builders import make_class_spec, make_submission, sha256_of
 from tests.scenegems_tool.persistence.stores.conftest import CLASS_A, CLASS_B, SCENE, SCENE_0, SIMULATION, STATE_LOG_0, TRAJECTORIES, TRAJECTORY_DATA_0, new_child, new_root
 
 pytestmark = pytest.mark.postgres
@@ -368,3 +369,67 @@ def test_the_exploration_tasks_are_the_outputs_of_their_own_step_alone(stores, c
     (row,) = stores.tasks.list_task_outputs(campaign.campaign_id, TaskStep.DESIGN_SPACE_EXPLORATION)
     assert (row.task.task_id, row.valid, row.artifact) == (exploration.task_id, False, None), "valid once complete"
     assert stores.tasks.list_task_outputs(campaign.campaign_id, SCENE) == []
+
+
+# Tries, filters and sorts of a step's tasks (the routes' tests run them with jobs that ran)
+
+
+def test_tasks_without_jobs_have_no_tries_and_no_runtime(stores, step_outputs):
+    outputs = stores.tasks.list_task_outputs(step_outputs.campaign_id, SCENE)
+    assert all((output.tries, output.last_try, output.retried, output.started_at, output.runtime_s) == (0, 0, False, None, None) for output in outputs)
+
+
+def test_a_step_is_narrowed_by_monitor_result_run_and_sensitivity(stores, step_outputs):
+    campaign_id = step_outputs.campaign_id
+
+    def paths(step, **narrowed):
+        listed = stores.tasks.list_task_outputs(campaign_id, step, narrowed=TaskOutputFilter(**narrowed))
+        assert stores.tasks.count_task_outputs(campaign_id, step, narrowed=TaskOutputFilter(**narrowed)) == len(listed)
+        return [(output.task.class_id, output.task.path) for output in listed]
+
+    assert paths(SCENE, verdicts=[VerdictState.PASSED]) == [(CLASS_A, "0")]
+    assert paths(SCENE, verdicts=[NO_VERDICT]) == [(CLASS_A, "1"), (CLASS_A, "2"), (CLASS_B, "0")]
+    assert paths(SCENE, verdicts=[]) == []
+    assert paths(SIMULATION, verdicts=[VerdictState.FAILED, VerdictState.PASSED]) == [(CLASS_A, "0/0/0.0"), (CLASS_A, "0/0/1.0")]
+    assert paths(SIMULATION, run_index=1) == [(CLASS_A, "0/0/1.0")]
+    assert paths(SIMULATION, sensitive=False) == [(CLASS_A, "0/0/0.0"), (CLASS_A, "0/0/1.0")] and paths(SIMULATION, sensitive=True) == []
+    assert paths(SCENE, retried=True) == [] and len(paths(SCENE, retried=False)) == 4
+
+
+def test_a_step_is_sorted_by_monitor_result_with_the_path_as_the_tie_break(stores, step_outputs):
+    campaign_id = step_outputs.campaign_id
+    paths = lambda step, **order: [output.task.path for output in stores.tasks.list_task_outputs(campaign_id, step, class_id=CLASS_A, **order)]  # noqa: E731
+    assert paths(SIMULATION, sort="monitor_result") == ["0/0/0.0", "0/0/1.0"] and paths(SIMULATION, sort="monitor_result", descending=True) == ["0/0/1.0", "0/0/0.0"]
+    assert paths(SCENE, sort="monitor_result", descending=True) == ["0", "1", "2"], "the tasks without a verdict come last, in path order"
+    assert paths(SCENE, sort="path", descending=True) == ["2", "1", "0"]
+    assert paths(SCENE, sort="tries") == ["0", "1", "2"] == paths(SCENE, sort="runtime", descending=True), "all alike: the path decides"
+
+
+def test_the_jobs_and_tries_of_tasks_are_read_from_their_pipeline_jobs(stores, step_outputs, job_store):
+    campaign_id, a0, run0 = step_outputs.campaign_id, step_outputs.a0, step_outputs.a0_run0
+    for key, task, stage, try_index in (("k-scene", a0, PipelineStage.GENERATE_SCENE, 0), ("k-scene:try:1", a0, PipelineStage.GENERATE_SCENE, 1), ("k-intent", run0, PipelineStage.SIMULATE, 0)):
+        stores.pipeline.add_intent(campaign_id, task.task_id, stage, key, task.run_index, None, {"job_type": "scene_generation"}, try_index)
+    first, second = (job_store.submit(make_submission(idempotency_key=key)).job.job_id for key in ("k-scene", "k-scene:try:1"))
+    stores.pipeline.link_job("k-scene", first)
+    stores.pipeline.link_job("k-scene:try:1", second)
+    assert stores.tasks.job_ids_of_tasks([a0.task_id, run0.task_id, step_outputs.a1.task_id]) == {a0.task_id: [first, second], run0.task_id: [], step_outputs.a1.task_id: []}
+    assert stores.tasks.job_ids_of_tasks([]) == {}
+    (scene,) = [output for output in stores.tasks.list_task_outputs(campaign_id, SCENE) if output.task.task_id == a0.task_id]
+    assert (scene.tries, scene.last_try, scene.retried, scene.runtime_s) == (2, 1, True, None), "no job of it started"
+    assert [output.task.path for output in stores.tasks.list_task_outputs(campaign_id, SCENE, narrowed=TaskOutputFilter(retried=True))] == ["0"]
+    findings = stores.results.findings(campaign_id, StepKind.SCENE)
+    assert (findings.tries, findings.tasks_retried) == (2, 1)
+    assert stores.results.findings(campaign_id, StepKind.TRAJECTORIES).tries == 0
+
+
+def test_the_tasks_of_a_campaign_are_named_and_their_tries_read_together(stores, step_outputs):
+    names = stores.tasks.task_names(step_outputs.campaign_id)
+    assert len(names) == 8
+    assert names[step_outputs.a0.task_id] == (CLASS_A, "0", SCENE) and names[step_outputs.a0_run1.task_id] == (CLASS_A, "0/0/1.0", SIMULATION)
+    assert stores.tasks.task_names("no-such") == {}
+    a0, run0 = step_outputs.a0, step_outputs.a0_run0
+    for key, task, stage, try_index in (("e-run", run0, PipelineStage.SIMULATE, 0), ("e-scene", a0, PipelineStage.GENERATE_SCENE, 0), ("e-scene:try:1", a0, PipelineStage.GENERATE_SCENE, 1)):
+        stores.pipeline.add_intent(step_outputs.campaign_id, task.task_id, stage, key, task.run_index, None, {"job_type": "x"}, try_index)
+    tries = stores.pipeline.tries_of_tasks([run0.task_id, a0.task_id, step_outputs.a1.task_id])
+    assert [(attempt.task_id, attempt.idempotency_key) for attempt in tries] == sorted([(a0.task_id, "e-scene"), (a0.task_id, "e-scene:try:1"), (run0.task_id, "e-run")])
+    assert stores.pipeline.tries_of_tasks([]) == []

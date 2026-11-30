@@ -6,6 +6,7 @@ from scenegems_tool.cluster.protocol.jobs import JobOutcome, JobRequirements, Jo
 from scenegems_tool.cluster.protocol.messages import JobResult
 from scenegems_tool.persistence.schema import HELD_UNTIL, JobEventKind, WorkerNodeStatus
 from scenegems_tool.persistence.stores import IdempotencyKeyMismatch, ResultStatus, UnknownJob, UnknownWorkerNode
+from scenegems_tool.persistence.stores.job_executions import ExecutionOutcome, executions_by_job
 from tests.scenegems_tool.persistence.stores.builders import START, make_hello, make_resources, make_submission
 
 pytestmark = pytest.mark.postgres
@@ -616,3 +617,64 @@ def test_a_worker_node_without_monitoring_slots_takes_no_judged_run(job_store, w
     plain = job_store.submit(make_submission(job_type=KINEMATIC, requirements=JobRequirements(components=STACK))).job
     assert job_store.claim_next("worker-node-a", LEASE_S).job.job_id == plain.job_id
     assert job_store.claim_next("worker-node-a", LEASE_S) is None
+
+
+# Events of several jobs
+
+
+def test_events_of_jobs_gives_each_job_its_events_in_order(job_store, worker_node_a, clock):
+    first = job_store.submit(make_submission()).job
+    second = job_store.submit(make_submission()).job
+    waiting = job_store.submit(make_submission(job_type=TRAJECTORY)).job
+    for _ in range(2):
+        lease = job_store.claim_next("worker-node-a", LEASE_S)
+        job_store.accept(lease.lease_id, LEASE_S)
+        job_store.report_result(_result(lease))
+    events = job_store.events_of_jobs([second.job_id, first.job_id, waiting.job_id, "missing"])
+    assert list(events) == sorted([first.job_id, second.job_id, waiting.job_id, "missing"])
+    for job in (first, second, waiting):
+        assert events[job.job_id] == job_store.events(job.job_id)
+    assert [event.kind for event in events[first.job_id]] == [JobEventKind.SUBMITTED, JobEventKind.LEASED, JobEventKind.ACCEPTED, JobEventKind.SUCCEEDED]
+    assert [event.kind for event in events[waiting.job_id]] == [JobEventKind.SUBMITTED]
+    assert events["missing"] == []
+
+
+def test_events_of_jobs_leaves_out_the_jobs_not_asked_for(job_store):
+    asked = job_store.submit(make_submission()).job
+    job_store.submit(make_submission())
+    assert list(job_store.events_of_jobs([asked.job_id, asked.job_id])) == [asked.job_id]
+    assert job_store.events_of_jobs([]) == {}
+
+
+def test_events_of_jobs_reads_in_the_callers_session(job_store, session_factory):
+    job = job_store.submit(make_submission()).job
+    with session_factory() as session:
+        assert job_store.events_of_jobs([job.job_id], session=session) == {job.job_id: job_store.events(job.job_id)}
+
+
+def test_the_stored_events_tell_the_executions_of_a_retried_job(job_store, worker_node_store, worker_node_a, clock):
+    worker_node_store.register(make_hello("worker-node-b", slots={SCENE: 1}))
+    job = job_store.submit(make_submission(max_attempts=3)).job
+    refused = job_store.claim_next("worker-node-b", LEASE_S)
+    job_store.reject(refused.lease_id, "busy", hold=True)
+    clock.advance(1)
+    first = job_store.claim_next("worker-node-a", LEASE_S)
+    job_store.accept(first.lease_id, LEASE_S)
+    clock.advance(10)
+    job_store.report_result(_result(first, JobOutcome.FAILED, error="simulator crashed", retryable=True))
+    clock.advance(job_store.retry_backoff_base_s)
+    second = job_store.claim_next("worker-node-a", LEASE_S)
+    job_store.accept(second.lease_id, LEASE_S)
+    clock.advance(LEASE_S)
+    job_store.expire_leases()
+    clock.advance(job_store.retry_backoff_base_s * 2)
+    third = job_store.claim_next("worker-node-a", LEASE_S)
+    job_store.accept(third.lease_id, LEASE_S)
+    clock.advance(4)
+    job_store.report_result(_result(third))
+    executions = executions_by_job(job_store.events_of_jobs([job.job_id]))[job.job_id]
+    assert [(execution.attempt, execution.worker_node_id, execution.outcome, execution.runtime_s, execution.error) for execution in executions] == [
+        (2, "worker-node-a", ExecutionOutcome.FAILED, 10.0, "simulator crashed"),
+        (3, "worker-node-a", ExecutionOutcome.EXPIRED, LEASE_S, "the lease expired"),
+        (4, "worker-node-a", ExecutionOutcome.SUCCEEDED, 4.0, None),
+    ]

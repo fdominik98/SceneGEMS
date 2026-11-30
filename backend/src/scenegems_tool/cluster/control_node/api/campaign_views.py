@@ -38,6 +38,7 @@ from scenegems_tool.persistence.stores import (
     TaskRecord,
     VerdictRecord,
 )
+from scenegems_tool.persistence.stores.job_executions import JobExecution
 
 EXPLORATION_STEP_NAME = "design_space_exploration"  # the first step: its outputs are the FECs it found, and no monitor judges it
 DEFAULT_STEP_NAMES = ("scene_generation", "trajectory_generation", "simulation")  # the steps of a config that names none
@@ -278,9 +279,27 @@ def task_view(task: TaskRecord) -> Dict[str, Any]:
     }
 
 
-def task_job_view(pipeline_job: PipelineJobRecord, job: Optional[JobRecord]) -> Dict[str, Any]:
-    """One try of a task's job: the pipeline link with its try and how the engine judged it, and the job's state without its payload and result (GET /cluster/jobs/<id> has those)."""
+def execution_view(execution: JobExecution) -> Dict[str, Any]:
+    """One execution of a job: the attempt a worker node worked on, from when to when, and how it ended."""
+    return {
+        "attempt": execution.attempt,
+        "worker_node_id": execution.worker_node_id,
+        "started_at": iso(execution.started_at),
+        "ended_at": iso(execution.ended_at),
+        "runtime_s": execution.runtime_s,
+        "outcome": execution.outcome.value,
+        "error": execution.error,
+    }
+
+
+def task_job_view(pipeline_job: PipelineJobRecord, job: Optional[JobRecord], executions: Sequence[JobExecution] = ()) -> Dict[str, Any]:
+    """One try of a task's job: the pipeline link with its try and how the engine judged it, the seed and time limit it ran with, its executions (one per attempt
+    a worker node worked on) and the job's state without its payload and result (GET /cluster/jobs/<id> has those)."""
+    payload = {} if job is None else job.payload
     view: Dict[str, Any] = {
+        "seed": payload.get("seed", payload.get("random_seed")),
+        "timeout_s": payload.get("timeout_s"),
+        "executions": [execution_view(execution) for execution in executions],
         "stage": pipeline_job.stage.value,
         "run_index": pipeline_job.run_index,
         "repeat_index": pipeline_job.repeat_index,
@@ -394,6 +413,10 @@ def output_verdict_view(output: TaskOutputRecord) -> Optional[Dict[str, Any]]:
         "first_failure_time_s": output.first_failure_time_s,
         "encounters": output.encounters,
         "encounter_roles": output.encounter_roles,
+        "monitor": None if output.verdict_monitor is None else output.verdict_monitor.value,
+        "sensitive": output.sensitive,
+        "early_stop_time_s": output.early_stop_time_s,
+        "margin": output.margin,
     }
 
 
@@ -409,10 +432,26 @@ def task_row_view(task: TaskRecord, source_exists: Callable[[str], bool] = lambd
     return {**task_view(task), "input_source": _source_view(task.input_source, source_exists)}
 
 
-def task_output_view(output: TaskOutputRecord, source_exists: Callable[[str], bool] = lambda campaign_id: True) -> Dict[str, Any]:
-    """A task of a step with its output and verdict. The artifact is None while the task has none or once its record is gone.
+def config_timeout_s(config: Mapping[str, Any], step: str) -> Optional[float]:
+    """The time limit of each try of a step's own job as the stored config has it; None where the config names none (a run without one takes its stack's default)."""
+    if step == "scene_generation" and int(config.get("format") or 1) < 4:
+        return (config.get("domain") or {}).get("scene_generation_timeout_s")
+    return (config.get(STEP_SECTIONS[step]) or {}).get("timeout_s")
+
+
+def task_output_view(
+    output: TaskOutputRecord,
+    source_exists: Callable[[str], bool] = lambda campaign_id: True,
+    try_seed: Optional[int] = None,
+    timeout_s: Optional[float] = None,
+    total_runtime_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    """A task of a step with its output, verdict, tries and runtimes. The artifact is None while the task has none or once its record is gone.
 
     A simulation task's output is the state log of its first repeat (run_record_id), the run its verdict judges; repeats counts its run records.
+    tries counts the tries of the step's own job, try_seed is the seed of the newest one and timeout_s the time limit of each (both given by the caller);
+    runtime_s is the time from the first start to the last end of those jobs once the task has ended, total_runtime_s what the worker nodes spent on
+    every job of the task in executions that ended (given by the caller from the job events).
     """
     artifact = output.artifact
     reference = None
@@ -427,6 +466,14 @@ def task_output_view(output: TaskOutputRecord, source_exists: Callable[[str], bo
         run_record_id=output.run_record_id,
         repeats=output.repeats,
         verdict=output_verdict_view(output),
+        tries=output.tries,
+        retried=output.retried,
+        try_seed=try_seed,
+        timeout_s=timeout_s,
+        started_at=iso(output.started_at),
+        finished_at=iso(output.finished_at),
+        runtime_s=output.runtime_s,
+        total_runtime_s=total_runtime_s,
     )
     return view
 
@@ -451,6 +498,7 @@ def findings_view(step: str, findings: StepFindings) -> Dict[str, Any]:
         "encounter_types": findings.encounter_types,
         "fecs": [{"fec_id": entry.class_id, "tasks": entry.tasks, "passed": entry.passed, "failed": entry.failed} for entry in findings.classes],
         "durations_s": {"median": findings.duration_median_s, "p90": findings.duration_p90_s},
+        "tries": {"count": findings.tries, "tasks_retried": findings.tasks_retried},
     }
 
 

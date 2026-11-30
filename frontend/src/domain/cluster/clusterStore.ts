@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { OPERATOR_PROXY_PATH } from "../../devServer/operatorProxy";
 
 /** A cluster the UI knows: a control node's operator API, reached directly or over an SSH tunnel. */
 export interface ClusterEntry {
@@ -18,10 +19,23 @@ export const DEFAULT_OPERATOR_URL = "http://127.0.0.1:5174";
 export const LIVE_CHANNEL_PATH = "/cluster/live";
 export const CLUSTERS_STORAGE_KEY = "scenegems:clusters";
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The default cluster's operator URL for a page at this location: 127.0.0.1:5174 when the page is
+ * opened on this PC, else the dev server's proxy to it (a phone on the tailnet cannot reach 127.0.0.1).
+ */
+export function defaultOperatorUrl(location?: Pick<Location, "hostname" | "origin">): string {
+  if (!location || LOOPBACK_HOSTNAMES.has(location.hostname)) {
+    return DEFAULT_OPERATOR_URL;
+  }
+  return `${location.origin}${OPERATOR_PROXY_PATH}`;
+}
+
 const DEFAULT_CLUSTER: ClusterEntry = {
   id: "local",
   name: "Local control node",
-  operatorUrl: DEFAULT_OPERATOR_URL,
+  operatorUrl: defaultOperatorUrl(typeof window === "undefined" ? undefined : window.location),
 };
 
 /** The operator URL as stored (http or https, no trailing slash, no query), or null when it is not one. */

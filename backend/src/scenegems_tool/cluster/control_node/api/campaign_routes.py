@@ -82,12 +82,13 @@ import inspect
 import io
 import json
 from functools import partial
-from typing import Any, Callable, Dict, Iterator, List, Literal, NamedTuple, Optional
+from typing import Any, Callable, Dict, Iterator, List, Literal, NamedTuple, Optional, Set
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
+from scenegems_tool.cluster.control_node.api.campaign_export import CampaignExport, zip_stream
 from scenegems_tool.cluster.control_node.api.campaign_views import (
     DEFAULT_STEP_NAMES,
     EXPLORATION_STEP_NAME,
@@ -98,6 +99,7 @@ from scenegems_tool.cluster.control_node.api.campaign_views import (
     campaign_view,
     classes_view,
     config_monitored,
+    config_timeout_s,
     config_version_view,
     event_view,
     findings_view,
@@ -124,7 +126,9 @@ from scenegems_tool.persistence.schema import (
     VerdictState,
 )
 from scenegems_tool.persistence.stores import UNSET, AssuranceStores, CampaignRecord, CampaignStateConflict, UnknownCampaign
+from scenegems_tool.persistence.stores.job_executions import executions_by_job, total_runtime_s
 from scenegems_tool.persistence.stores.result_store import VerdictSort
+from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, TaskOutputFilter, TaskSort
 
 MAX_LISTED = 1000
 NEWEST_EVENTS_MAX = 1000
@@ -307,6 +311,7 @@ def campaign_router(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
     router.include_router(_task_routes(stores, plane))
     router.include_router(_output_routes(stores))
     router.include_router(_result_routes(stores))
+    router.include_router(_export_routes(stores, plane))
     router.include_router(_control_routes(stores))
     return router
 
@@ -429,6 +434,43 @@ def _step_of_campaign(stores: AssuranceStores, campaign_id: str, step: str) -> d
     return config
 
 
+GENERATION_STEPS = (TaskStep.DESIGN_SPACE_EXPLORATION, TaskStep.SCENE_GENERATION, TaskStep.TRAJECTORY_GENERATION)  # their new tries take a new seed
+
+
+def _newest_try_seed(output: Any) -> int:
+    """The seed the newest try of the task's own job ran with: a generation's try seed, the task's seed for a simulation."""
+    from scenegems_tool.assurance.campaign.campaign_config import try_seed
+
+    task = output.task
+    return try_seed(task.seed, output.last_try) if task.step in GENERATION_STEPS else task.seed
+
+
+def _existing_sources(stores: AssuranceStores, tasks: List[Any], session: Any) -> Set[str]:
+    """The campaigns the tasks' input sources name that still exist."""
+    sources = source_campaigns(tasks)
+    return set(stores.campaigns.current_configs(sorted(sources), session=session)) if sources else set()
+
+
+def _step_task_views(stores: AssuranceStores, plane: ControlPlane, campaign_id: str, step: str, config: dict, listing: dict) -> tuple:
+    """The views of a step's tasks (a page of them, narrowed and sorted as listing says) and the total without the page.
+
+    The time the worker nodes spent on each task comes from the events of its jobs, read in one query for the page.
+    """
+    with stores.transaction() as session:
+        outputs = stores.tasks.list_task_outputs(campaign_id, TaskStep(step), session=session, **listing)
+        counted = {key: value for key, value in listing.items() if key not in ("limit", "offset", "sort", "descending")}
+        total = stores.tasks.count_task_outputs(campaign_id, TaskStep(step), session=session, **counted)
+        existing = _existing_sources(stores, [output.task for output in outputs], session)
+        job_ids = stores.tasks.job_ids_of_tasks([output.task.task_id for output in outputs], session=session)
+    executions = executions_by_job(plane.jobs.events_of_jobs([job_id for ids in job_ids.values() for job_id in ids]))
+    timeout_s = config_timeout_s(config, step)
+    views = []
+    for output in outputs:
+        ran = [execution for job_id in job_ids[output.task.task_id] for execution in executions.get(job_id, [])]
+        views.append(task_output_view(output, existing.__contains__, _newest_try_seed(output), timeout_s, total_runtime_s(ran) if ran else None))  # executions that ended
+    return views, total
+
+
 def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
     router = APIRouter()
 
@@ -440,32 +482,36 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
         fec_id: Optional[str] = None,
         state: Optional[List[TaskState]] = Query(None),
         parent_id: Optional[int] = Query(None, ge=0),
+        monitor_result: Optional[List[Literal["passed", "failed", "unmonitored", "none"]]] = Query(None),
+        run_index: Optional[int] = Query(None, ge=0),
+        sensitive: Optional[bool] = None,
+        retried: Optional[bool] = None,
+        sort: TaskSort = "path",
+        order: Literal["asc", "desc"] = "asc",
         limit: int = 100,
         offset: int = 0,
     ) -> list:
         await _campaign_or_404(stores, campaign_id)
         parent: Any = UNSET if parent_id is None else (None if parent_id == 0 else parent_id)  # 0: the roots
+        verdicts = None if monitor_result is None else [value if value == NO_VERDICT else VerdictState(value) for value in monitor_result]
+        narrowed = TaskOutputFilter(verdicts=verdicts, run_index=run_index, sensitive=sensitive, retried=retried)
         if step is not None:
-            await _run(_step_of_campaign, stores, campaign_id, step)
+            config = await _run(_step_of_campaign, stores, campaign_id, step)
+            listing = dict(states=state, class_id=fec_id, limit=_page(limit), offset=max(0, offset), parent_id=parent, narrowed=narrowed, sort=sort, descending=order == "desc")
+            views, total = await _run(_step_task_views, stores, plane, campaign_id, step, config, listing)
+            _with_total(response, total)
+            return views
+        if not narrowed.is_empty or sort != "path" or order != "asc":
+            raise HTTPException(status_code=422, detail="monitor_result, run_index, sensitive, retried, sort and order narrow and sort the tasks of one step: name the step")
 
         def read() -> tuple:
             with stores.transaction() as session:
-                if step is None:
-                    tasks = stores.tasks.list_tasks(campaign_id, fec_id, state, None, _page(limit), max(0, offset), parent_id=parent, session=session)
-                    total = stores.tasks.count_tasks(campaign_id, state, class_id=fec_id, parent_id=parent, session=session)
-                    outputs = None
-                else:
-                    outputs = stores.tasks.list_task_outputs(campaign_id, TaskStep(step), state, fec_id, _page(limit), max(0, offset), parent_id=parent, session=session)
-                    total = stores.tasks.count_task_outputs(campaign_id, TaskStep(step), state, fec_id, parent_id=parent, session=session)
-                    tasks = [output.task for output in outputs]
-                sources = source_campaigns(tasks)
-                existing = set(stores.campaigns.current_configs(sorted(sources), session=session)) if sources else set()
-            return tasks, outputs, total, existing
+                tasks = stores.tasks.list_tasks(campaign_id, fec_id, state, None, _page(limit), max(0, offset), parent_id=parent, session=session)
+                total = stores.tasks.count_tasks(campaign_id, state, class_id=fec_id, parent_id=parent, session=session)
+                return tasks, total, _existing_sources(stores, tasks, session)
 
-        tasks, outputs, total, existing = await _run(read)
+        tasks, total, existing = await _run(read)
         _with_total(response, total)
-        if outputs is not None:
-            return [task_output_view(output, existing.__contains__) for output in outputs]
         return [task_row_view(task, existing.__contains__) for task in tasks]
 
     @router.get(CAMPAIGNS_PATH + "/{campaign_id}/tasks/{task_id}")
@@ -481,11 +527,12 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
                 children = stores.tasks.children_of(task_id, session=session)
                 records = stores.results.list_run_records(campaign_id, task_id=task_id, limit=None, session=session)
                 verdict = stores.results.verdict_of_task(task_id, session=session)
+            executions = executions_by_job(plane.jobs.events_of_jobs([link.job_id for link in links if link.job_id is not None]))  # one query for every try
             return {
                 **task_view(task),
                 "progress": task.progress,
                 "parents": [task_view(parent) for parent in parents],
-                "jobs": [task_job_view(link, None if link.job_id is None else plane.jobs.get(link.job_id)) for link in links],
+                "jobs": [task_job_view(link, None if link.job_id is None else plane.jobs.get(link.job_id), executions.get(link.job_id, [])) for link in links],
                 "run_records": [run_record_view(record) for record in records],
                 "verdict": None if verdict is None else verdict_view(verdict),
                 "children": [task_view(child) for child in children],
@@ -570,6 +617,30 @@ def _result_routes(stores: AssuranceStores) -> APIRouter:
         records = await _run(stores.results.list_run_records, campaign_id, fec_id, task_id, run_index, _page(limit), max(0, offset))
         _with_total(response, await _run(stores.results.count_run_records, campaign_id, fec_id, task_id, run_index))
         return [run_record_view(record) for record in records]
+
+    return router
+
+
+def _export_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
+    """The export of a whole campaign (campaign_export): the archive, and how large its outputs would make it."""
+    router = APIRouter()
+
+    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/export/size")
+    async def export_size(request: Request, campaign_id: str) -> dict:
+        await _campaign_or_404(stores, campaign_id)
+        size = await _run(CampaignExport(stores, plane.jobs, _artifact_store(request)).size, campaign_id)
+        return {**size, "outputs_available": _artifact_store(request) is not None}
+
+    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/export")
+    async def export_campaign(request: Request, campaign_id: str, outputs: bool = False) -> StreamingResponse:
+        campaign = await _campaign_or_404(stores, campaign_id)
+        artifacts = _artifact_store(request)
+        if outputs and artifacts is None:
+            raise HTTPException(status_code=409, detail="this control node has no artifact store, so an export cannot carry the outputs")
+        export = CampaignExport(stores, plane.jobs, artifacts)
+        headers = {"Content-Disposition": f'attachment; filename="{export.file_name(campaign)}"'}
+        # A sync generator: Starlette reads it in a worker thread, so the store reads do not block the event loop
+        return StreamingResponse(zip_stream(export.members(campaign, outputs), campaign.updated_at), media_type="application/zip", headers=headers)
 
     return router
 

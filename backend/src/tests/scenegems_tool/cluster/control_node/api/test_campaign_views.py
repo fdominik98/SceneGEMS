@@ -1,10 +1,11 @@
 """The views of a campaign as the operator API answers them: what the detail's totals count, the tasks a FEC plans per step and its coverage of them."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from scenegems_tool.cluster.control_node.api.campaign_views import campaign_detail_view, class_view, coverage_of_steps, planned_tasks
+from scenegems_tool.cluster.control_node.api.campaign_views import campaign_detail_view, class_view, config_timeout_s, coverage_of_steps, execution_view, planned_tasks
 from scenegems_tool.persistence.schema import CampaignActualState, CampaignClassState, CampaignDesiredState, TaskState, TaskStep
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, EXPLORED_CLASS_PREFIX, CampaignRecord, ClassCoverage, ClassRecord
+from scenegems_tool.persistence.stores.job_executions import ExecutionOutcome, JobExecution
 
 AT = datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc)
 CAMPAIGN = CampaignRecord("c1", "moos planner", CampaignDesiredState.RUNNING, CampaignActualState.COMPLETED, None, 1, {}, AT, AT, AT, AT)
@@ -125,3 +126,26 @@ def test_a_fec_view_has_its_replicas_tasks_steps_and_finders():
     assert (bare["tasks"], bare["steps"], bare["verdicts"]) == ({}, {}, {})
     catalog = class_view(ClassRecord("c1", "2vessel_0obstacle_scenarios/fec0", "cd" * 32, 2, 0, 1, 0, 0, 0, CampaignClassState.OPEN, None, AT, AT, None))
     assert catalog["found_by"] is None
+
+
+def test_the_time_limit_of_a_step_is_read_from_the_stored_config():
+    old = {"domain": {"scene_generation_timeout_s": 60}, "trajectories": {"timeout_s": 1800}, "execution": {"runs": [{}]}}
+    assert (config_timeout_s(old, "scene_generation"), config_timeout_s(old, "trajectory_generation"), config_timeout_s(old, "simulation")) == (60, 1800, None)
+    new = {"format": 4, "scene_generation": {"timeout_s": 45}, "design_space_exploration": {"timeout_s": 600.0}, "execution": {"timeout_s": 300}}
+    assert (config_timeout_s(new, "scene_generation"), config_timeout_s(new, "design_space_exploration"), config_timeout_s(new, "simulation")) == (45, 600.0, 300)
+    assert config_timeout_s({}, "scene_generation") is None and config_timeout_s({"format": 4}, "trajectory_generation") is None
+
+
+def test_an_execution_view_has_the_attempt_its_worker_node_times_and_outcome():
+    execution = JobExecution("job-1", 2, "worker-node-a", AT, AT + timedelta(seconds=4), ExecutionOutcome.FAILED, "crashed")
+    assert execution_view(execution) == {
+        "attempt": 2,
+        "worker_node_id": "worker-node-a",
+        "started_at": AT.isoformat(),
+        "ended_at": (AT + timedelta(seconds=4)).isoformat(),
+        "runtime_s": 4.0,
+        "outcome": "failed",
+        "error": "crashed",
+    }
+    running = execution_view(JobExecution("job-1", 1, "worker-node-a", AT, None, ExecutionOutcome.RUNNING, None))
+    assert (running["ended_at"], running["runtime_s"], running["outcome"]) == (None, None, "running")

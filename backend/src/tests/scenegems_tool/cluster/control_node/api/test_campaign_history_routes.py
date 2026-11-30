@@ -11,6 +11,8 @@ from scenegems_tool.cluster.control_node.api.control_node_apps import create_ope
 from scenegems_tool.cluster.control_node.control_node_artifacts import ControlNodeArtifacts
 from scenegems_tool.cluster.control_node.control_plane import ControlPlane
 from scenegems_tool.cluster.control_node.scheduling.fingerprint_policy import ExpectedFingerprints
+from scenegems_tool.cluster.protocol.jobs import JobOutcome, JobType
+from scenegems_tool.cluster.protocol.messages import JobResult
 from scenegems_tool.cluster.protocol.routes import ARTIFACTS_PATH, CAMPAIGNS_PATH
 from scenegems_tool.persistence.artifacts.file_artifact_store import FileArtifactStore
 from scenegems_tool.persistence.artifacts.recorded_artifacts import RecordedArtifacts
@@ -19,7 +21,8 @@ from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewRunR
 from tests.scenegems_tool.cluster.control_node.api.test_campaign_routes import CLASS_A, CLASS_B, JSON, YAML, small_config
 from tests.scenegems_tool.cluster.control_node.conftest import EXPECTED
 from tests.scenegems_tool.cluster.control_node.live.live_browser import LiveBrowser
-from tests.scenegems_tool.persistence.stores.builders import ManualClock
+from tests.scenegems_tool.cluster.payloads import valid_payload
+from tests.scenegems_tool.persistence.stores.builders import ManualClock, make_hello, make_submission
 
 pytestmark = pytest.mark.postgres
 
@@ -79,6 +82,7 @@ def upload(client, document: dict, kind: str = "scene") -> dict:
     return response.json()
 
 
+VERDICT_EXTRAS = {"monitor": "post_hoc", "sensitive": False, "early_stop_time_s": None, "margin": None}  # what a row's verdict says beyond its rules and encounters
 OVERTAKING_ROLES = {"OS_0 - TS_1": {"OVERTAKING_TO_PORT": {"give_way": ["TS_1"], "stand_on": ["OS_0"]}}}
 
 
@@ -367,6 +371,7 @@ def test_the_tasks_of_a_step_carry_the_verdict_and_the_artifact(client, stores):
         "first_failure_time_s": None,
         "encounters": {"OS_0 - TS_1": ["HEAD_ON", "OTHER"], "OS_0 - TS_2": ["OTHER"]},
         "encounter_roles": None,
+        **VERDICT_EXTRAS,
     }
     assert (first["run_index"], first["repeats"], first["run_record_id"], first["input_source"]) == (None, 0, None, None)
     assert dropped["task_id"] == a1.task_id and dropped["valid"] is False and dropped["reason"] == "the scene generation found no valid scene"
@@ -376,7 +381,9 @@ def test_the_tasks_of_a_step_carry_the_verdict_and_the_artifact(client, stores):
     (trajectories,) = client.get(path, params={"step": "trajectory_generation"}).json()[:1]
     assert trajectories["artifact"]["kind"] == "trajectory_data" and trajectories["artifact"]["pointer"] == "/trajectories"
     assert trajectories["complete"] is True
-    assert trajectories["verdict"] == {"state": "failed", "failed_rules": ["OS_0 - TS_1: rule_13"], "first_failure_time_s": 12.0, "encounters": None, "encounter_roles": None}
+    assert trajectories["verdict"] == {"state": "failed", "failed_rules": ["OS_0 - TS_1: rule_13"], "first_failure_time_s": 12.0, "encounters": None, "encounter_roles": None, **VERDICT_EXTRAS}
+    assert (first["tries"], first["retried"], first["try_seed"], first["timeout_s"]) == (0, False, 100, 60), "no job of it was recorded; format 1 names the scene time limit in its domain"
+    assert (first["started_at"], first["finished_at"], first["runtime_s"], first["total_runtime_s"]) == (None, None, None, None)
 
 
 def test_simulation_tasks_are_one_row_per_run_with_its_record_and_verdict(client, stores):
@@ -396,8 +403,125 @@ def test_simulation_tasks_are_one_row_per_run_with_its_record_and_verdict(client
         "first_failure_time_s": 4.0,
         "encounters": {"OS_0 - TS_1": ["OVERTAKING_TO_PORT"]},
         "encounter_roles": OVERTAKING_ROLES,
+        **VERDICT_EXTRAS,
     }
-    assert second["verdict"] == {"state": "passed", "failed_rules": [], "first_failure_time_s": None, "encounters": None, "encounter_roles": None}
+    assert second["verdict"] == {"state": "passed", "failed_rules": [], "first_failure_time_s": None, "encounters": None, "encounter_roles": None, **VERDICT_EXTRAS}
+
+
+# Tries, runtimes, filters and sorts of a step's tasks
+
+
+def _ran(job_store, clock, task, stores, campaign_id, key, stage, try_index=0, seconds=5, outcome=JobOutcome.SUCCEEDED, **payload):
+    """A job of the task's try that a worker node accepted and ended after the given seconds; returns the job id."""
+    job_type = {PipelineStage.GENERATE_SCENE: JobType.SCENE_GENERATION, PipelineStage.SIMULATE: JobType.SIMULATION}[stage]
+    job = job_store.submit(make_submission(job_type, idempotency_key=key, max_attempts=1, payload=valid_payload(job_type, **payload))).job
+    stores.pipeline.add_intent(campaign_id, task.task_id, stage, key, task.run_index, None if task.run_index is None else 0, {"job_type": job_type.value}, try_index)
+    stores.pipeline.link_job(key, job.job_id)
+    lease = job_store.claim_next("worker-node-a", 600)
+    assert lease.job.job_id == job.job_id
+    job_store.accept(lease.lease_id, 600)
+    clock.advance(seconds)
+    error = None if outcome == JobOutcome.SUCCEEDED else "no valid scene"
+    job_store.report_result(JobResult(lease_id=lease.lease_id, job_id=job.job_id, idempotency_key=key, outcome=outcome, result={}, error=error, retryable=False))
+    return job.job_id
+
+
+@pytest.fixture
+def worked(client, stores, plane, session_factory, clock):
+    """seed_outputs with jobs: scene task a0 ran two tries (3 s failed, then 5 s), the dropped a1 one try of 2 s, the simulation of run 0 one of 7 s."""
+    campaign_id = create(client).json()["campaign_id"]
+    a0, a1, b0, _runs, _trajectories, simulations = seed_outputs(stores, campaign_id)
+    WorkerNodeStore(session_factory, clock).register(make_hello("worker-node-a", slots={JobType.SCENE_GENERATION: 1, JobType.SIMULATION: 1}))
+    jobs = plane.jobs
+    first = _ran(jobs, clock, a0, stores, campaign_id, "a0-scene", PipelineStage.GENERATE_SCENE, seconds=3, outcome=JobOutcome.FAILED, seed=100, timeout_s=60)
+    clock.advance(10)
+    second = _ran(jobs, clock, a0, stores, campaign_id, "a0-scene:try:1", PipelineStage.GENERATE_SCENE, try_index=1, seconds=5, seed=1048676, timeout_s=60)
+    _ran(jobs, clock, a1, stores, campaign_id, "a1-scene", PipelineStage.GENERATE_SCENE, seconds=2, seed=101)
+    _ran(jobs, clock, simulations[0], stores, campaign_id, "a0-run0", PipelineStage.SIMULATE, seconds=7, seed=100)
+    return campaign_id, a0, a1, b0, simulations, (first, second)
+
+
+def test_the_tasks_of_a_step_carry_their_tries_and_runtimes(client, worked):
+    campaign_id, a0, a1, b0, _simulations, _jobs = worked
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    retried, once, waiting = client.get(path, params={"step": "scene_generation"}).json()
+    assert (retried["task_id"], retried["tries"], retried["retried"], retried["try_seed"], retried["timeout_s"]) == (a0.task_id, 2, True, 100 + 2**20, 60)
+    assert (retried["runtime_s"], retried["total_runtime_s"]) == (18.0, 8.0), "from the first start to the last end, and what the worker node spent on both tries"
+    assert retried["started_at"] is not None and retried["finished_at"] > retried["started_at"]
+    assert (once["task_id"], once["tries"], once["retried"], once["try_seed"], once["runtime_s"], once["total_runtime_s"]) == (a1.task_id, 1, False, 101, 2.0, 2.0)
+    assert (waiting["task_id"], waiting["tries"], waiting["runtime_s"], waiting["total_runtime_s"]) == (b0.task_id, 0, None, None)
+    run0, run1 = client.get(path, params={"step": "simulation"}).json()
+    assert (run0["tries"], run0["try_seed"], run0["runtime_s"], run0["timeout_s"]) == (1, 100, 7.0, None), "a run without a time limit of its own takes its stack's"
+    assert (run1["tries"], run1["runtime_s"]) == (0, None)
+
+
+def test_the_tasks_of_a_step_are_narrowed_by_retries_monitor_result_run_and_sensitivity(client, worked):
+    campaign_id, a0, a1, b0, simulations, _jobs = worked
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+
+    def ids(step, **params):
+        response = client.get(path, params={"step": step, **params})
+        assert response.status_code == 200, response.text
+        found = [row["task_id"] for row in response.json()]
+        assert int(response.headers["x-total-count"]) == len(found)
+        return found
+
+    assert ids("scene_generation", retried="true") == [a0.task_id]
+    assert ids("scene_generation", retried="false") == [a1.task_id, b0.task_id]
+    assert ids("scene_generation", monitor_result="passed") == [a0.task_id]
+    assert ids("scene_generation", monitor_result="none") == [a1.task_id, b0.task_id]
+    assert ids("scene_generation", monitor_result=["passed", "none"], state="dropped") == [a1.task_id]
+    assert ids("simulation", monitor_result="failed") == [simulations[0].task_id]
+    assert ids("simulation", run_index=1) == [simulations[1].task_id]
+    assert ids("simulation", sensitive="false") == [task.task_id for task in simulations] and ids("simulation", sensitive="true") == []
+    assert ids("scene_generation", sensitive="false") == [a0.task_id], "a task without a verdict is neither"
+    limited = client.get(path, params={"step": "scene_generation", "retried": "false", "limit": 1})
+    assert len(limited.json()) == 1 and limited.headers["x-total-count"] == "2"
+    assert client.get(path, params={"step": "scene_generation", "monitor_result": "bogus"}).status_code == 422
+
+
+def test_the_tasks_of_a_step_are_sorted_with_the_tasks_without_the_value_last(client, worked):
+    campaign_id, a0, a1, b0, simulations, _jobs = worked
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    ids = lambda step, **params: [row["task_id"] for row in client.get(path, params={"step": step, **params}).json()]  # noqa: E731
+    assert ids("scene_generation", sort="runtime") == [a1.task_id, a0.task_id, b0.task_id]
+    assert ids("scene_generation", sort="runtime", order="desc") == [a0.task_id, a1.task_id, b0.task_id], "the task that has not ended is last either way"
+    assert ids("scene_generation", sort="tries", order="desc") == [a0.task_id, a1.task_id, b0.task_id]
+    assert ids("scene_generation", sort="tries") == [b0.task_id, a1.task_id, a0.task_id]
+    assert ids("scene_generation", sort="path", order="desc") == [b0.task_id, a1.task_id, a0.task_id]
+    assert ids("simulation", sort="monitor_result") == [simulations[0].task_id, simulations[1].task_id], "failed first"
+    assert ids("simulation", sort="monitor_result", order="desc") == [simulations[1].task_id, simulations[0].task_id]
+    assert ids("simulation", sort="first_failure", order="desc") == [simulations[0].task_id, simulations[1].task_id], "the passed run has no failure time: last"
+    assert client.get(path, params={"step": "simulation", "sort": "seed"}).status_code == 422
+    assert client.get(path, params={"step": "simulation", "order": "sideways"}).status_code == 422
+
+
+def test_filters_and_sorts_need_a_step(client, worked):
+    campaign_id = worked[0]
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    for params in ({"retried": "true"}, {"monitor_result": "failed"}, {"run_index": 0}, {"sensitive": "true"}, {"sort": "runtime"}, {"order": "desc"}):
+        refused = client.get(path, params=params)
+        assert refused.status_code == 422 and "name the step" in refused.json()["detail"], params
+    assert client.get(path).status_code == 200
+
+
+def test_a_task_shows_each_try_with_its_seed_time_limit_and_executions(client, worked):
+    campaign_id, a0, _a1, _b0, _simulations, (first_job, second_job) = worked
+    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{a0.task_id}").json()
+    first, second = detail["jobs"]
+    assert [(job["try_index"], job["job_id"], job["seed"], job["timeout_s"]) for job in (first, second)] == [(0, first_job, 100, 60), (1, second_job, 1048676, 60)]
+    (failed,), (succeeded,) = first["executions"], second["executions"]
+    assert (failed["attempt"], failed["worker_node_id"], failed["runtime_s"], failed["outcome"], failed["error"]) == (1, "worker-node-a", 3.0, "failed", "no valid scene")
+    assert (succeeded["attempt"], succeeded["runtime_s"], succeeded["outcome"], succeeded["error"]) == (1, 5.0, "succeeded", None)
+    assert failed["started_at"] < failed["ended_at"] < succeeded["started_at"]
+
+
+def test_findings_count_the_tries_and_the_retried_tasks_of_a_step(client, worked):
+    campaign_id = worked[0]
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/findings"
+    assert client.get(path, params={"step": "scene_generation"}).json()["tries"] == {"count": 3, "tasks_retried": 1}
+    assert client.get(path, params={"step": "simulation"}).json()["tries"] == {"count": 1, "tasks_retried": 0}
+    assert client.get(path, params={"step": "trajectory_generation"}).json()["tries"] == {"count": 0, "tasks_retried": 0}
 
 
 def test_the_verdict_route_carries_the_vessel_roles(client, stores):

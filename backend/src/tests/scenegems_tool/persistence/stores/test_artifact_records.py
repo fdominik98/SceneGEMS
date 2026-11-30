@@ -165,3 +165,18 @@ def test_removing_the_references_of_deleted_holders(stores):
     assert stores.artifacts.remove_references_of_holders(TASK, [1, "2", 2]) == sorted([SCENE, TRAJECTORIES])
     assert stores.artifacts.remove_references_of_holders(TASK, []) == []
     assert {(reference.holder_kind, reference.holder_id) for name in (SCENE, TRAJECTORIES) for reference in stores.artifacts.references(name)} == {(TASK, "3"), (ArtifactHolderKind.RUN, "1")}
+
+
+def test_the_references_of_a_campaign_are_paged_and_totalled_with_each_artifact_once(stores, campaign):
+    _record(stores)
+    _record(stores, TRAJECTORIES, kind="trajectory_data")
+    campaign_id = campaign.campaign_id
+    stores.artifacts.add_reference(SCENE, TASK, 1, "scene", campaign_id=campaign_id)
+    stores.artifacts.add_reference(SCENE, TASK, 2, "scene", campaign_id=campaign_id)  # the same scene held by another task
+    stores.artifacts.add_reference(TRAJECTORIES, ArtifactHolderKind.RUN, 7, "state_log", campaign_id=campaign_id)
+    stores.artifacts.add_reference(SCENE, ArtifactHolderKind.JOB, "job-1", "input")  # of no campaign
+    listed = stores.artifacts.references_of_campaign(campaign_id)
+    assert [(reference.holder_kind, reference.holder_id, reference.role) for reference in listed] == [(TASK, "1", "scene"), (TASK, "2", "scene"), (ArtifactHolderKind.RUN, "7", "state_log")]
+    assert [reference.holder_id for reference in stores.artifacts.references_of_campaign(campaign_id, limit=1, offset=1)] == ["2"]
+    assert stores.artifacts.campaign_reference_totals(campaign_id) == (3, 2, 600), "three references to two artifacts of 300 stored bytes each"
+    assert stores.artifacts.references_of_campaign("no-such") == [] and stores.artifacts.campaign_reference_totals("no-such") == (0, 0, 0)

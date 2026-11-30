@@ -32,7 +32,7 @@ from scenegems_tool.persistence.clock import Clock, utc_now
 from scenegems_tool.persistence.database import transaction
 from scenegems_tool.persistence.schema import HELD_UNTIL, JobEventKind, JobRow, WorkerNodeRow, WorkerNodeStatus
 from scenegems_tool.persistence.stores.job_claim import free_job_types, full_shared_components, next_queued_job_query, slot_usage
-from scenegems_tool.persistence.stores.job_event_log import append_job_event, job_events, rejections_since
+from scenegems_tool.persistence.stores.job_event_log import append_job_event, events_of_jobs, job_events, rejections_since
 from scenegems_tool.persistence.stores.job_lifecycle import ACTIVE_STATES, lease_is_current, result_status, retry_backoff_s, state_after_failed_attempt
 from scenegems_tool.persistence.stores.job_records import CancelOutcome, ExpiredLease, JobEventRecord, JobRecord, Lease, ResultReport, ResultStatus, SubmitOutcome
 from scenegems_tool.persistence.stores.store_session import session_scope
@@ -139,6 +139,11 @@ class JobStore:
     def events(self, job_id: str) -> List[JobEventRecord]:
         with transaction(self._sessions) as session:
             return job_events(session, job_id)
+
+    def events_of_jobs(self, job_ids: Collection[str], *, session: Optional[Session] = None) -> Dict[str, List[JobEventRecord]]:
+        """The events of several jobs in one query, by job id; see job_executions for the executions they tell."""
+        with session_scope(self._sessions, session) as scope:
+            return events_of_jobs(scope, job_ids)
 
     def recent_rejections(self, since: datetime) -> List[JobEventRecord]:
         """The rejects since `since` of jobs that have not ended, oldest first: what the control node rebuilds its reject holds from at start."""

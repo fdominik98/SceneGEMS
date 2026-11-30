@@ -1,7 +1,7 @@
 """The append-only history of each job: one row per state change, never updated or deleted."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Collection, Dict, List, Optional, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +31,17 @@ def append_job_event(session: Session, job: JobRow, kind: JobEventKind, from_sta
 def job_events(session: Session, job_id: str) -> List[JobEventRecord]:
     rows = session.execute(select(JobEventRow).where(JobEventRow.job_id == job_id).order_by(JobEventRow.id)).scalars()
     return [JobEventRecord.from_row(row) for row in rows]
+
+
+def events_of_jobs(session: Session, job_ids: Collection[str]) -> Dict[str, List[JobEventRecord]]:
+    """The events of every job of job_ids in one query, each job's in the order they were written; a job without events has an empty list."""
+    events: Dict[str, List[JobEventRecord]] = {job_id: [] for job_id in sorted(set(job_ids))}
+    if not events:
+        return events
+    rows = session.execute(select(JobEventRow).where(JobEventRow.job_id.in_(list(events))).order_by(JobEventRow.job_id, JobEventRow.id)).scalars()
+    for row in rows:
+        events[row.job_id].append(JobEventRecord.from_row(row))
+    return events
 
 
 def rejections_since(session: Session, since: datetime, unfinished_states: Sequence[JobState]) -> List[JobEventRecord]:

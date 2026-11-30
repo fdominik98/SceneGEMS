@@ -77,6 +77,8 @@ The header holds the status and the run button. The status reads No input yet, I
 
 The page remembers its specification, scope, Max FECs and Timeout in this browser.
 
+The page explores one scope at a time. A campaign can explore several scopes and run each exploration in several replicas; see the [campaign wizard](./campaign-wizard#design-space-exploration).
+
 ### What blocks a run
 
 When something blocks the run, the panel lists the reason under the header and **Explore** stays off: no active cluster is selected, the active cluster cannot be reached, or no machine of the active cluster offers design space exploration (or the machines that do are offline, draining or out of date). Without a specification, or with a scope that is not valid, the button's tooltip says what to correct.

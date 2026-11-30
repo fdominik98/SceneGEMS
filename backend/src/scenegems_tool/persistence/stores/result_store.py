@@ -304,6 +304,7 @@ class ResultStore:
                 failed_rules = rule_findings([(rules, outcomes) for rules, outcomes in scope.execute(query)])
                 encounter_types = self._encounter_types(scope, campaign_id, step)
             median, p90 = self._durations(scope, campaign_id, step)
+            tries, tasks_retried = self._tries(scope, campaign_id, step)
             return StepFindings(
                 step=step,
                 monitored=monitored,
@@ -317,6 +318,8 @@ class ResultStore:
                 classes=self._class_findings(scope, campaign_id, step, monitored),
                 duration_median_s=median,
                 duration_p90_s=p90,
+                tries=tries,
+                tasks_retried=tasks_retried,
             )
 
     @staticmethod
@@ -378,6 +381,18 @@ class ResultStore:
         )
         median, p90 = session.execute(query).one()
         return (None if median is None else float(median)), (None if p90 is None else float(p90))
+
+    @staticmethod
+    def _tries(session: Session, campaign_id: str, step: StepKind) -> Tuple[int, int]:
+        """The tries of the step's own job over its tasks, and the tasks that have a try after their first."""
+        per_task = (
+            select(PipelineJobRow.task_id, func.count(func.distinct(PipelineJobRow.try_index)).label("tries"), func.max(PipelineJobRow.try_index).label("last_try"))
+            .where(PipelineJobRow.campaign_id == campaign_id, PipelineJobRow.stage == FIRST_STAGE_OF_STEP[step])
+            .group_by(PipelineJobRow.task_id)
+            .subquery()
+        )
+        tries, retried = session.execute(select(func.coalesce(func.sum(per_task.c.tries), 0), func.count().filter(per_task.c.last_try > 0)).select_from(per_task)).one()
+        return int(tries), int(retried)
 
     # Helpers
 

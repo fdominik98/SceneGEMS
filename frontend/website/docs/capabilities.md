@@ -25,7 +25,7 @@ Each card says:
 - what the part is, in a few lines;
 - what it takes and what it gives;
 - the cluster job that runs it, and for a subsystem the request that job becomes: its name, the tasks it makes, the size of the task pool, what the seed fixes and what the subsystem publishes;
-- **On this cluster**: how many slots on how many machines of the selected cluster run that job now. A slot is a place in the task pool of the subsystem that runs the job. "no machine offers it" means that a workbench run or a campaign step of this kind has nowhere to run until a machine with the component joins;
+- **On this cluster**: how many slots on how many machines of the selected cluster run that job now. A slot is a place in the task pool of the subsystem that runs the job. "no machine offers it" means that a workbench run or a campaign step of this kind has nowhere to run until a machine with the component joins. Slots are not the replicas of a campaign step: a replica there is the same task again with another seed (see the [campaign wizard](./campaign-wizard#replicas)), and it takes whichever slot is free;
 - how many implementations are described and how many values were measured.
 
 **Open** shows the part. A control node from before the overview states no chain: the page then lists the parts side by side without arrows.

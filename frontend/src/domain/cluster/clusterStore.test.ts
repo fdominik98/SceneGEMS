@@ -4,6 +4,7 @@ import {
   CLUSTERS_STORAGE_KEY,
   DEFAULT_OPERATOR_URL,
   createClusterStore,
+  defaultOperatorUrl,
   liveChannelUrl,
   normalizeOperatorUrl,
   selectSelectedCluster,
@@ -18,6 +19,19 @@ describe("operator URLs", () => {
     expect(normalizeOperatorUrl("127.0.0.1:5174")).toBeNull();
     expect(normalizeOperatorUrl("http://host:5174/?x=1")).toBeNull();
     expect(normalizeOperatorUrl("")).toBeNull();
+  });
+
+  it("defaults to 127.0.0.1:5174 on this PC and to the dev server's proxy elsewhere", () => {
+    expect(defaultOperatorUrl(undefined)).toBe(DEFAULT_OPERATOR_URL);
+    expect(defaultOperatorUrl({ hostname: "localhost", origin: "http://localhost:5173" })).toBe(DEFAULT_OPERATOR_URL);
+    expect(defaultOperatorUrl({ hostname: "127.0.0.1", origin: "http://127.0.0.1:5173" })).toBe(DEFAULT_OPERATOR_URL);
+    expect(defaultOperatorUrl({ hostname: "[::1]", origin: "http://[::1]:5173" })).toBe(DEFAULT_OPERATOR_URL);
+    expect(defaultOperatorUrl({ hostname: "pc.tail1.ts.net", origin: "https://pc.tail1.ts.net" })).toBe(
+      "https://pc.tail1.ts.net/operator-api"
+    );
+    expect(liveChannelUrl(defaultOperatorUrl({ hostname: "pc.tail1.ts.net", origin: "https://pc.tail1.ts.net" }))).toBe(
+      "wss://pc.tail1.ts.net/operator-api/cluster/live"
+    );
   });
 
   it("builds the live channel URL with the matching ws scheme", () => {

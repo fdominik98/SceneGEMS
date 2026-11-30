@@ -210,7 +210,9 @@ class StepFindings:
 
     An unmonitored step has statistics only: verdicts, failed_rules and encounter_types stay empty. outputs
     counts the step's outputs (count), the usable ones (valid) and the complete ones;
-    durations_s are the running times of the step's finished jobs.
+    durations_s are the running times of the step's finished jobs (each try of each task is one).
+    tries counts the tries of the step's own job over its tasks, tasks_retried the tasks with a try
+    after their first.
     """
 
     step: StepKind
@@ -225,3 +227,5 @@ class StepFindings:
     classes: Tuple[ClassFindings, ...]
     duration_median_s: Optional[float]
     duration_p90_s: Optional[float]
+    tries: int = 0
+    tasks_retried: int = 0

@@ -32,7 +32,7 @@ from sqlalchemy import and_, case, func, literal, select, update
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from scenegems_tool.persistence.clock import Clock, utc_now
-from scenegems_tool.persistence.schema import ArtifactRow, CampaignClassRow, CampaignClassState, CampaignTaskRow, PipelineStage, RunRecordRow, TaskState, TaskStep, VerdictRow
+from scenegems_tool.persistence.schema import ArtifactRow, CampaignClassRow, CampaignClassState, CampaignTaskRow, PipelineJobRow, PipelineStage, RunRecordRow, TaskState, TaskStep, VerdictRow
 from scenegems_tool.persistence.schema.artifact_tables import require_sha256_hex
 from scenegems_tool.persistence.stores.campaign_records import (
     EXPLORED_CLASS_PREFIX,
@@ -48,6 +48,7 @@ from scenegems_tool.persistence.stores.campaign_records import (
     path_key,
 )
 from scenegems_tool.persistence.stores.store_session import session_scope
+from scenegems_tool.persistence.stores.task_output_query import NO_FILTER, TaskOutputFilter, TaskSort, apply_filter, sort_columns, tries_subquery, try_columns
 
 # The class count each task state adds to; cancelled tasks count in none
 COUNT_COLUMN_OF_STATE = {
@@ -110,12 +111,17 @@ def output_hash_of(step: TaskStep):
     return CampaignTaskRow.output_artifact
 
 
-def task_outputs_query(columns, campaign_id: str, step: TaskStep, states=None, class_id: Optional[str] = None, parent_id: Any = UNSET):
-    """The rows of a step's tasks with the given columns, joined (outer) with the first repeat's run record (simulation), the output's artifact record and the task's verdict."""
+def task_outputs_query(columns, campaign_id: str, step: TaskStep, states=None, class_id: Optional[str] = None, parent_id: Any = UNSET, tries=None, narrowed: TaskOutputFilter = NO_FILTER):
+    """The rows of a step's tasks with the given columns, joined (outer) with the first repeat's run record (simulation), the output's artifact record and the task's verdict.
+
+    With tries (task_output_query.tries_subquery of the step) the rows are joined with their tries too, which the columns and narrowed may then name.
+    """
     query = select(*columns).select_from(CampaignTaskRow)
     if step == TaskStep.SIMULATION:
         query = query.outerjoin(RunRecordRow, and_(RunRecordRow.task_id == CampaignTaskRow.id, RunRecordRow.repeat_index == FIRST_REPEAT))
     query = query.outerjoin(ArtifactRow, ArtifactRow.hash == output_hash_of(step)).outerjoin(VerdictRow, VerdictRow.task_id == CampaignTaskRow.id)
+    if tries is not None:
+        query = apply_filter(query.outerjoin(tries, tries.c.task_id == CampaignTaskRow.id), tries, narrowed)
     return task_filtered(query, campaign_id, class_id, states, None, [step], parent_id)
 
 
@@ -474,21 +480,53 @@ class TaskStore:
         offset: int = 0,
         *,
         parent_id: Any = UNSET,
+        narrowed: TaskOutputFilter = NO_FILTER,
+        sort: TaskSort = "path",
+        descending: bool = False,
         session: Optional[Session] = None,
     ) -> List[TaskOutputRecord]:
-        """The tasks of one step with their outputs and verdicts, ordered by class and path; optionally in some states, of one class or of one parent."""
+        """The tasks of one step with their outputs, verdicts, tries and runtimes; optionally in some states, of one class or of one parent, narrowed and sorted (task_output_query), by class and path unless sorted otherwise."""
         with session_scope(self._sessions, session) as scope:
-            query = task_outputs_query(self._output_columns(step), campaign_id, step, states, class_id, parent_id)
-            query = query.order_by(CampaignTaskRow.class_id, CampaignTaskRow.path_key).offset(offset).limit(limit)
+            tries = tries_subquery(step)
+            query = task_outputs_query(self._output_columns(step, tries), campaign_id, step, states, class_id, parent_id, tries, narrowed)
+            query = query.order_by(*sort_columns(sort, descending, tries)).offset(offset).limit(limit)
             return [self._output(step, values) for values in scope.execute(query.execution_options(populate_existing=True))]
 
     def count_task_outputs(
-        self, campaign_id: str, step: TaskStep, states: Optional[Collection[TaskState]] = None, class_id: Optional[str] = None, *, parent_id: Any = UNSET, session: Optional[Session] = None
+        self,
+        campaign_id: str,
+        step: TaskStep,
+        states: Optional[Collection[TaskState]] = None,
+        class_id: Optional[str] = None,
+        *,
+        parent_id: Any = UNSET,
+        narrowed: TaskOutputFilter = NO_FILTER,
+        session: Optional[Session] = None,
     ) -> int:
         """How many rows list_task_outputs would return for the same filters without a page."""
         with session_scope(self._sessions, session) as scope:
-            query = self._task_filtered(select(func.count()).select_from(CampaignTaskRow), campaign_id, class_id, states, None, [step], parent_id)
+            if narrowed.is_empty:
+                query = self._task_filtered(select(func.count()).select_from(CampaignTaskRow), campaign_id, class_id, states, None, [step], parent_id)
+            else:
+                query = task_outputs_query([func.count()], campaign_id, step, states, class_id, parent_id, tries_subquery(step), narrowed)
             return scope.execute(query).scalar_one()
+
+    def job_ids_of_tasks(self, task_ids: Collection[int], *, session: Optional[Session] = None) -> Dict[int, List[str]]:
+        """Per task, the ids of the jobs of every stage and try that were submitted for it, oldest first; a task without one has an empty list."""
+        jobs: Dict[int, List[str]] = {task_id: [] for task_id in task_ids}
+        if not jobs:
+            return jobs
+        with session_scope(self._sessions, session) as scope:
+            query = select(PipelineJobRow.task_id, PipelineJobRow.job_id).where(PipelineJobRow.task_id.in_(list(jobs)), PipelineJobRow.job_id.is_not(None)).order_by(PipelineJobRow.id)
+            for task_id, job_id in scope.execute(query):
+                jobs[task_id].append(job_id)
+        return jobs
+
+    def task_names(self, campaign_id: str, *, session: Optional[Session] = None) -> Dict[int, Tuple[str, str, TaskStep]]:
+        """Per task of the campaign, its FEC, path and step: what names a task's outputs in an export."""
+        with session_scope(self._sessions, session) as scope:
+            query = select(CampaignTaskRow.id, CampaignTaskRow.class_id, CampaignTaskRow.path, CampaignTaskRow.step).where(CampaignTaskRow.campaign_id == campaign_id)
+            return {task_id: (class_id, path, step) for task_id, class_id, path, step in scope.execute(query)}
 
     def list_explored(self, campaign_id: str, limit: Optional[int] = 100, offset: int = 0, *, session: Optional[Session] = None) -> List[ExploredRecord]:
         """The FECs a design space exploration found, in index order: one row per explored class, with its functional scenario's artifact and found_by."""
@@ -523,7 +561,7 @@ class TaskStore:
         return query.where(CampaignClassRow.campaign_id == campaign_id, CampaignClassRow.class_id.startswith(EXPLORED_CLASS_PREFIX, autoescape=True))
 
     @staticmethod
-    def _output_columns(step: TaskStep) -> list:
+    def _output_columns(step: TaskStep, tries) -> list:
         columns = [
             CampaignTaskRow,
             ArtifactRow.size_bytes.label("size_bytes"),
@@ -534,6 +572,11 @@ class TaskStore:
             VerdictRow.first_failure_time_s.label("first_failure_time_s"),
             VerdictRow.encounters.label("encounters"),
             VerdictRow.encounter_roles.label("encounter_roles"),
+            VerdictRow.monitor.label("verdict_monitor"),
+            VerdictRow.sensitive.label("verdict_sensitive"),
+            VerdictRow.early_stop_time_s.label("early_stop_time_s"),
+            VerdictRow.margin.label("margin"),
+            *try_columns(tries),
         ]
         if step == TaskStep.SIMULATION:
             counted = aliased(RunRecordRow)  # the outer query joins RunRecordRow too: correlate the task alone
@@ -575,6 +618,15 @@ class TaskStore:
             first_failure_time_s=values.first_failure_time_s,
             encounters=values.encounters,
             encounter_roles=values.encounter_roles,
+            verdict_monitor=values.verdict_monitor,
+            sensitive=values.verdict_sensitive,
+            early_stop_time_s=values.early_stop_time_s,
+            margin=values.margin,
+            tries=int(values.tries or 0),
+            last_try=int(values.last_try or 0),
+            started_at=values.started_at,
+            finished_at=values.finished_at,
+            runtime_s=None if values.runtime_s is None else float(values.runtime_s),
         )
 
     @staticmethod

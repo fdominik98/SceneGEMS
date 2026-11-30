@@ -15,7 +15,7 @@ Every method takes an optional session (see store_session).
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Collection, List, Optional, Set
+from typing import Collection, List, Optional, Set, Tuple
 
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -255,6 +255,25 @@ class ArtifactRecordStore:
         with session_scope(self._sessions, session) as scope:
             query = select(ArtifactReferenceRow).where(ArtifactReferenceRow.holder_kind == holder_kind, ArtifactReferenceRow.holder_id == str(holder_id)).order_by(ArtifactReferenceRow.id)
             return [ArtifactReference.from_row(row) for row in scope.execute(query).scalars()]
+
+    def references_of_campaign(self, campaign_id: str, limit: Optional[int] = 500, offset: int = 0, *, session: Optional[Session] = None) -> List[ArtifactReference]:
+        """The references the campaign's tasks and runs hold, in the order they were written, a page at a time: the outputs an export carries."""
+        with session_scope(self._sessions, session) as scope:
+            query = select(ArtifactReferenceRow).where(ArtifactReferenceRow.campaign_id == campaign_id).order_by(ArtifactReferenceRow.id).offset(offset).limit(limit)
+            return [ArtifactReference.from_row(row) for row in scope.execute(query).scalars()]
+
+    def campaign_reference_totals(self, campaign_id: str, *, session: Optional[Session] = None) -> Tuple[int, int, int]:
+        """(references, distinct artifacts, their stored bytes) of the campaign's outputs; an artifact without a record or a stored size counts no bytes."""
+        with session_scope(self._sessions, session) as scope:
+            held = select(ArtifactReferenceRow.artifact_hash).where(ArtifactReferenceRow.campaign_id == campaign_id)
+            references = scope.execute(select(func.count()).select_from(held.subquery())).scalar_one()
+            distinct = held.distinct().subquery()
+            artifacts, stored = scope.execute(
+                select(func.count(), func.coalesce(func.sum(func.coalesce(ArtifactRow.stored_size_bytes, ArtifactRow.size_bytes)), 0))
+                .select_from(distinct)
+                .outerjoin(ArtifactRow, ArtifactRow.hash == distinct.c.artifact_hash)
+            ).one()
+            return int(references), int(artifacts), int(stored)
 
     # Helpers
 

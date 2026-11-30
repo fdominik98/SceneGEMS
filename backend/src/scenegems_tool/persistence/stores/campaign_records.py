@@ -18,6 +18,7 @@ from scenegems_tool.persistence.schema import (
     CampaignRow,
     CampaignTaskRow,
     JobEventKind,
+    MonitorImplementation,
     PipelineJobRow,
     PipelineStage,
     StepKind,
@@ -305,6 +306,19 @@ class TaskOutputRecord:
     first_failure_time_s: Optional[float] = None
     encounters: Optional[Dict[str, List[str]]] = None
     encounter_roles: Optional[Dict[str, Dict[str, Dict[str, List[str]]]]] = None
+    verdict_monitor: Optional[MonitorImplementation] = None
+    sensitive: Optional[bool] = None  # the verdict's; None without a verdict
+    early_stop_time_s: Optional[float] = None
+    margin: Optional[float] = None
+    tries: int = 0  # the tries of the step's own job that exist: 0 before its first job, 1 without a new try
+    last_try: int = 0  # the index of the newest try
+    started_at: Optional[datetime] = None  # the first start of a job of those tries
+    finished_at: Optional[datetime] = None  # their last end
+    runtime_s: Optional[float] = None  # finished_at minus started_at once the task has ended
+
+    @property
+    def retried(self) -> bool:
+        return self.last_try > 0
 
 
 @dataclass(frozen=True)

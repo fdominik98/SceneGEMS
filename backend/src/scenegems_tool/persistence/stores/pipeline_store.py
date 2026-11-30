@@ -150,6 +150,14 @@ class PipelineStore:
             query = select(PipelineJobRow).where(PipelineJobRow.task_id == task_id).order_by(PipelineJobRow.id).execution_options(populate_existing=True)
             return [PipelineJobRecord.from_row(row) for row in scope.execute(query).scalars()]
 
+    def tries_of_tasks(self, task_ids: Collection[int], *, session: Optional[Session] = None) -> List[PipelineJobRecord]:
+        """Every try of every job of several tasks in one query, by task and in the order they were written: what an export reads page by page."""
+        if not task_ids:
+            return []
+        with session_scope(self._sessions, session) as scope:
+            query = select(PipelineJobRow).where(PipelineJobRow.task_id.in_(list(task_ids))).order_by(PipelineJobRow.task_id, PipelineJobRow.id)
+            return [PipelineJobRecord.from_row(row) for row in scope.execute(query.execution_options(populate_existing=True)).scalars()]
+
     def job_ids_of_campaign(self, campaign_id: str, states: Optional[Collection[JobState]] = None, *, session: Optional[Session] = None) -> List[str]:
         """Ids of the campaign's submitted jobs, optionally only those in some states: what pause holds and stop cancels."""
         with session_scope(self._sessions, session) as scope:
