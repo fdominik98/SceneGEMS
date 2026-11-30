@@ -22,6 +22,28 @@ describe("the Scene generation page", () => {
     expect(latest().sceneMonitor).toBe("post_hoc");
   });
 
+  it("sets the replicas of the scene generation task, from 1 to 100", async () => {
+    const { latest, user } = setup();
+    const replicas = screen.getByRole("spinbutton", { name: "Replicas" });
+    expect(replicas).toHaveValue(1);
+    expect(replicas).toHaveAttribute("min", "1");
+    expect(replicas).toHaveAttribute("max", "100");
+    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("The replicas of the scene generation task of each FEC"));
+    await user.clear(replicas);
+    await user.type(replicas, "12");
+    expect(latest().scenes.replicas).toBe(12);
+    expect(screen.queryByRole("spinbutton", { name: "Monitor replicas" })).not.toBeInTheDocument();
+  });
+
+  it("shows the monitor's replicas, fixed at 1, while the scenes are monitored", async () => {
+    const { user } = setup();
+    await user.click(screen.getByRole("radio", { name: /Post hoc monitor/ }));
+    const monitor = screen.getByRole("spinbutton", { name: "Monitor replicas" });
+    expect(monitor).toHaveValue(1);
+    expect(monitor).toBeDisabled();
+    expect(screen.getByText("Monitor replicas")).toHaveAttribute("title", expect.stringContaining("A monitor judges each output once"));
+  });
+
   it("sets the step's timeout, failure budget and the low TCPA option", async () => {
     const { latest, user } = setup();
     const timeout = screen.getByRole("spinbutton", { name: "Timeout" });
@@ -56,8 +78,10 @@ describe("the Scene generation page", () => {
         "scene_generation.monitor: Value error, a generation step cannot be monitored live",
         "scene_generation.timeout_s: Input should be greater than 0",
         "scene_generation.failure_budget: Value error, a step's failure budget is a number of new tries from 0 to 20, not 30",
+        "scene_generation.replicas: Value error, a step's replicas are a number of tasks from 1 to 100, not 101",
       ])
     );
+    expect(screen.getByText("a step's replicas are a number of tasks from 1 to 100, not 101")).toBeVisible();
     expect(screen.getByText("a generation step cannot be monitored live")).toBeVisible();
     expect(screen.getByText("Input should be greater than 0")).toBeVisible();
     expect(screen.getByText("a step's failure budget is a number of new tries from 0 to 20, not 30")).toBeVisible();

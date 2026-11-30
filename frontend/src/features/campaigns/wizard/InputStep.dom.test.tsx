@@ -61,21 +61,19 @@ beforeEach(() => {
 });
 
 describe("Input for a start with scene generation", () => {
-  it("uploads a scenario file as a functional scenario and shows it with a quota", async () => {
+  it("uploads a scenario file as a functional scenario and shows it, without a quota of its own", async () => {
     mocks.uploadArtifact.mockResolvedValue(ref({ kind: "functional_scenario", media_type: "text/plain", size_bytes: 812 }));
     const { latest, user } = setup(() => undefined);
     await user.upload(screen.getByLabelText("Add scenario files"), file("my_head_on.problem", "problem p { }"));
     await waitFor(() => expect(latest().input.scenarios).toHaveLength(1));
     expect(mocks.uploadArtifact).toHaveBeenCalledWith(mocks.client, "problem p { }", "functional_scenario", "text/plain");
-    expect(latest().input.scenarios[0]).toMatchObject({ name: "my_head_on", fileName: "my_head_on.problem", quota: 1, ref: { sha256: SCENE_SHA, kind: "functional_scenario" } });
+    expect(latest().input.scenarios[0]).toMatchObject({ name: "my_head_on", fileName: "my_head_on.problem", ref: { sha256: SCENE_SHA, kind: "functional_scenario" } });
 
     const row = screen.getByRole("row", { name: "Functional scenario 1" });
     expect(within(row).getByText(/the control node deletes it in about 24 hours unless a campaign uses it/)).toBeVisible();
     expect(within(row).getByText(/file my_head_on\.problem/)).toBeVisible();
-    const quota = within(row).getByRole("spinbutton", { name: "Quota of functional scenario 1" });
-    await user.clear(quota);
-    await user.type(quota, "4");
-    expect(latest().input.scenarios[0].quota).toBe(4);
+    expect(screen.queryByRole("columnheader", { name: "Quota" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Remove functional scenario 1" }));
     expect(latest().input.scenarios).toEqual([]);
   });
@@ -108,7 +106,7 @@ describe("Input for a start with scene generation", () => {
   it("shows the control node's reasons on the scenario file they name", () => {
     setup(
       (draft) => {
-        draft.input.scenarios = [{ id: "s1", fileName: "a.problem", name: "a", ref: { sha256: SCENE_SHA, size_bytes: 3, kind: "functional_scenario" }, quota: 1, uploadedAt: Date.now() }];
+        draft.input.scenarios = [{ id: "s1", fileName: "a.problem", name: "a", ref: { sha256: SCENE_SHA, size_bytes: 3, kind: "functional_scenario" }, uploadedAt: Date.now() }];
       },
       parseReasons(["input.functional_scenarios.0 (a): no artifact abc in the artifact store"])
     );
@@ -162,7 +160,6 @@ describe("Input for a start with scene generation", () => {
         name: "Two vessels FEC 0",
         ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain" },
         source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00000" },
-        quota: 1,
         uploadedAt: null,
       });
       expect(within(dialog).getByRole("button", { name: "Added FEC 0" })).toBeDisabled();
@@ -179,28 +176,24 @@ describe("Input for a start with scene generation", () => {
       expect(within(row).getByText("Kept by the control node with the entry it came from.")).toBeVisible();
     });
 
-    it("sets one quota for every scenario, which has no failure budget of its own", async () => {
+    it("removes every scenario at once; a scenario has no quota, replicas or failure budget of its own", async () => {
       const { latest, user } = setup((draft) => {
         draft.input.scenarios = [
-          { id: "s1", fileName: "a.problem", name: "a", ref: { sha256: SCENE_SHA, size_bytes: 3, kind: "functional_scenario" }, quota: 1, uploadedAt: Date.now() },
+          { id: "s1", fileName: "a.problem", name: "a", ref: { sha256: SCENE_SHA, size_bytes: 3, kind: "functional_scenario" }, uploadedAt: Date.now() },
           {
             id: "s2",
             fileName: "FEC 0 of X",
             name: "b",
             ref: { sha256: "a".repeat(64), size_bytes: 3, kind: "functional_scenario" },
-            quota: 2,
             uploadedAt: null,
             source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" },
           },
         ];
       });
-      expect(screen.queryByRole("spinbutton", { name: /Failure budget/ })).not.toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Set the quota of every scenario" }));
-      const quota = screen.getByRole("spinbutton", { name: "Quota of every scenario" });
-      await user.clear(quota);
-      await user.type(quota, "5");
-      await user.click(screen.getByRole("button", { name: "Apply to every scenario" }));
-      expect(latest().input.scenarios.map((scenario) => scenario.quota)).toEqual([5, 5]);
+      expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /quota/i })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Remove all 2 scenarios" }));
+      expect(latest().input.scenarios).toEqual([]);
     });
   });
 });

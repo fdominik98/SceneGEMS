@@ -1,29 +1,68 @@
 import { useCallback } from "react";
-import { SCOPE_FORM } from "../../../domain/designSpace/designSpaceScope";
+import { SCOPE_FORM, scopeProblem } from "../../../domain/designSpace/designSpaceScope";
 import { DesignSpaceSpecificationEditor } from "../../workbench/designSpace/DesignSpaceSpecificationEditor";
 import { editedLabel } from "../../workbench/designSpace/explorationInputStore";
 import { ScopeInput } from "../../workbench/designSpace/ScopeInput";
-import { FailureBudgetField, Field, FieldIssues, NumberField, TimeoutField } from "./fields";
-import { FAILURE_BUDGET_TIPS, TIMEOUT_TIPS } from "./fieldTips";
+import { FailureBudgetField, Field, FieldIssues, NumberField, ReplicasField, TimeoutField } from "./fields";
+import { FAILURE_BUDGET_TIPS, REPLICA_TIPS, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import type { StepProps } from "./stepTypes";
+import { MAX_EXPLORATION_SCOPES } from "./wizardState";
 
-const FIELDS = ["specification", "scope", "max_fecs", "timeout_s", "quota", "failure_budget"];
+const FIELDS = ["specification", "scopes", "max_fecs", "timeout_s", "replicas", "failure_budget"];
 
-/** The control node's reasons only: the browser's own scope check shows under the field as it is typed. */
-function serverOnly(reasons: readonly Reason[] | undefined): Reason[] | undefined {
-  return reasons?.filter((reason) => reason.source === "server");
+const SCOPES_TIP = `How many objects of each class every model of a scope has, as an exact count or a range: ${SCOPE_FORM}. Each scope is explored on its own, and the campaign runs every FEC any of them finds, once. A larger scope gives more FECs and a longer search.`;
+
+/** The reasons of one scope's row: not what its box already says as it is typed. */
+function rowReasons(reasons: readonly Reason[], index: number, scope: string): Reason[] {
+  const typed = scopeProblem(scope);
+  return reasons.filter((reason) => reason.field === `scopes.${index}` && (reason.source === "server" || reason.message !== typed));
+}
+
+/** The exploration's scopes, one box each: at least one, at most `MAX_EXPLORATION_SCOPES`. */
+function ScopeList({ scopes, update, reasons }: { scopes: readonly string[]; update: StepProps["update"]; reasons: readonly Reason[] }) {
+  return (
+    <div className="wiz-scopes">
+      <ol className="wiz-scope-list">
+        {scopes.map((scope, index) => (
+          // The rows hold no state of their own, so their place identifies them
+          <li key={index} className="wiz-scope-row">
+            <div className="wiz-scope-line">
+              <ScopeInput
+                id={`wiz-exploration-scope-${index}`}
+                ariaLabel={`Scope ${index + 1}`}
+                value={scope}
+                onChange={(value) => update((next) => void (next.exploration.scopes[index] = value))}
+              />
+              {scopes.length > 1 && (
+                <button type="button" className="wiz-remove" aria-label={`Remove scope ${index + 1}`} onClick={() => update((next) => void next.exploration.scopes.splice(index, 1))}>
+                  Remove
+                </button>
+              )}
+            </div>
+            <FieldIssues reasons={rowReasons(reasons, index, scope)} />
+          </li>
+        ))}
+      </ol>
+      <div>
+        <button type="button" className="wiz-add" disabled={scopes.length >= MAX_EXPLORATION_SCOPES} onClick={() => update((next) => void next.exploration.scopes.push(""))}>
+          Add a scope
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /**
- * Design space exploration: the specification (the metamodel and the well-formedness constraints),
- * the scope, the search's limit, the timeout and failure budget of its tries and, when later steps
- * run, what each explored FEC needs. Written to the config's `design_space_exploration` section; the
- * campaign then takes no input of its own.
+ * Design space exploration: the specification (the metamodel and the well-formedness constraints), one or
+ * more independent scopes, the limits of each scope's exploration, its replicas and the timeout and failure
+ * budget of its tries. Written to the config's `design_space_exploration` section; the campaign then takes
+ * no input of its own.
  */
 export function ExplorationStep({ draft, update, reasons }: StepProps) {
   const { exploration } = draft;
   const own = splitByField(reasonsOfEntry(reasons, null), FIELDS);
+  const scopeReasons = own.byField.get("scopes") ?? [];
   const laterSteps = draft.steps.length > 1;
   const onLoad = useCallback(
     (text: string, label: string) =>
@@ -36,8 +75,9 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
   const onDefaultScope = useCallback(
     (scope: string) =>
       update((next) => {
-        if (next.exploration.scope.trim().length === 0) {
-          next.exploration.scope = scope;
+        // The default's scope fills the one box while nothing is in it; a list of scopes is the operator's
+        if (next.exploration.scopes.length === 1 && next.exploration.scopes[0].trim().length === 0) {
+          next.exploration.scopes = [scope];
         }
       }),
     [update]
@@ -46,8 +86,8 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
   return (
     <div className="wiz-step">
       <p className="meta wiz-explain">
-        The design space exploration enumerates every model of the specification within the scope. Each model is one functional equivalence class (FEC), a
-        complete FEC specification; {laterSteps ? "the later steps run cases of every FEC it finds." : "the campaign ends with the list of FECs."} How many FECs
+        The design space exploration enumerates every model of the specification within each scope. Each model is one functional equivalence class (FEC), a
+        complete FEC specification; {laterSteps ? "the later steps run for every FEC it finds." : "the campaign ends with the list of FECs."} How many FECs
         there are is known only once the exploration ran.
       </p>
       <Field
@@ -73,11 +113,17 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
           />
         </div>
       </Field>
-      <Field label="Scope" htmlFor="wiz-exploration-scope" hint={`How many objects of each class a model has: ${SCOPE_FORM}.`} tip={`How many objects of each class every model has, as an exact count or a range: ${SCOPE_FORM}. A larger scope gives more FECs and a longer search.`} issues={serverOnly(own.byField.get("scope"))}>
-        <ScopeInput id="wiz-exploration-scope" value={exploration.scope} onChange={(scope) => update((next) => void (next.exploration.scope = scope))} />
+      <Field
+        label="Scopes"
+        htmlFor="wiz-exploration-scope-0"
+        hint={`How many objects of each class a model has: ${SCOPE_FORM}. Each scope is explored on its own.`}
+        tip={SCOPES_TIP}
+        issues={scopeReasons.filter((reason) => reason.field === "scopes")}
+      >
+        <ScopeList scopes={exploration.scopes} update={update} reasons={scopeReasons} />
       </Field>
       <div className="wiz-row">
-        <Field label="Max FECs" htmlFor="wiz-exploration-max" hint="The search stops after this many; empty finds every FEC." tip="The exploration stops once it has found this many FECs. Empty searches until every FEC of the scope is found or the timeout ends it." issues={own.byField.get("max_fecs")}>
+        <Field label="Max FECs" htmlFor="wiz-exploration-max" hint="Each scope's exploration stops after this many; empty finds every FEC." tip="Each scope's exploration stops once it has found this many FECs. Empty searches until every FEC of the scope is found or the timeout ends it." issues={own.byField.get("max_fecs")}>
           <NumberField
             id="wiz-exploration-max"
             integer
@@ -88,26 +134,21 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
             onChange={(value) => update((next) => void (next.exploration.maxFecs = value))}
           />
         </Field>
-        {laterSteps && (
-          <Field label="Cases per explored FEC" htmlFor="wiz-exploration-quota" hint="Complete cases every FEC the exploration finds needs." tip="How many complete cases each FEC the exploration finds needs: each case generates its own scene (with its own seed) and runs the later steps. A case whose last try of a step fails is not replaced." issues={own.byField.get("quota")}>
-            <NumberField
-              id="wiz-exploration-quota"
-              integer
-              min={1}
-              value={exploration.quota}
-              invalid={own.byField.has("quota")}
-              onChange={(value) => update((next) => void (next.exploration.quota = value))}
-            />
-          </Field>
-        )}
+        <ReplicasField
+          id="wiz-exploration-replicas"
+          value={exploration.replicas}
+          hint="Replicas of each scope's exploration task, each with a different seed."
+          tip={REPLICA_TIPS.exploration}
+          issues={own.byField.get("replicas")}
+          onChange={(value) => update((next) => void (next.exploration.replicas = value))}
+        />
       </div>
-      {!laterSteps && <p className="meta wiz-explain">The campaign runs the exploration alone, so its FECs need no cases.</p>}
       <div className="wiz-row">
         <TimeoutField
           id="wiz-exploration-timeout"
           integer
           value={exploration.timeoutS}
-          hint="How long each try of the search may run; the FECs found until then are kept."
+          hint="How long each try of a scope's exploration may run; the FECs found until then are kept."
           tip={TIMEOUT_TIPS.exploration}
           issues={own.byField.get("timeout_s")}
           onChange={(value) => update((next) => void (next.exploration.timeoutS = value))}
@@ -115,7 +156,7 @@ export function ExplorationStep({ draft, update, reasons }: StepProps) {
         <FailureBudgetField
           id="wiz-exploration-budget"
           value={exploration.failureBudget}
-          hint="New tries of an exploration that fails or finds no FEC."
+          hint="New tries of an exploration that fails or finds no FEC, for each scope and replica."
           tip={FAILURE_BUDGET_TIPS.exploration}
           issues={own.byField.get("failure_budget")}
           onChange={(value) => update((next) => void (next.exploration.failureBudget = value))}

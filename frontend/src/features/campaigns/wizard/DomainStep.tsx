@@ -74,7 +74,7 @@ export function DomainStep({ draft, update, reasons }: StepProps) {
       {domain.custom && (
         <section className="wiz-card" aria-label="Customized domain content">
           <p className="wiz-notice wiz-explain" role="note">
-            Customized content is stored in the campaign: it becomes part of the campaign's config and its hash, so every case of this campaign uses exactly these texts, whatever the cluster's domain configuration says later.
+            Customized content is stored in the campaign: it becomes part of the campaign's config and its hash, so every task of this campaign uses exactly these texts, whatever the cluster's domain configuration says later.
           </p>
           <div className="wiz-domain-bar">
             <div className="ce-tabs" role="tablist" aria-label="Domain files">

@@ -8,6 +8,7 @@ import { draftFromConfig } from "./presetDraft";
 import { planScope } from "./scopePlan";
 import { stackRank } from "./stackCatalog";
 import { CAMPAIGN_STEP_LABELS, CHAIN } from "./stepPlan";
+import { replicasOf } from "./stepTries";
 
 /**
  * The preset catalog. A preset states no tags: what it can be filtered by is read from its config,
@@ -24,11 +25,12 @@ export interface PresetFacts {
   fromInput: boolean;
   /** It starts with the design space exploration: its FECs come from it (no scope, no input). */
   explores: boolean;
-  /** The scope it explores, when it explores. */
-  exploredScope: string | null;
-  /** FECs and cases of its scope; null when it has no scope or the FEC catalog is not read yet. */
+  /** The scopes it explores, when it explores. */
+  exploredScopes: string[];
+  /** FECs of its scope; null when it has no scope or the FEC catalog is not read yet. */
   fecs: number | null;
-  cases: number | null;
+  /** The replicas of its scene generation task. */
+  sceneReplicas: number;
   /** The stacks of its runs, in catalog order; none when it does not simulate. */
   stacks: CatalogStack[];
   /** A run needs a stack the control node does not offer or cannot run. */
@@ -56,9 +58,9 @@ export function presetFacts(preset: CampaignPreset, catalog: BuilderCatalog | nu
     obstacles: ascending(selected.map((entry) => entry.obstacle_count)),
     fromInput,
     explores,
-    exploredScope: explores ? draft.exploration.scope.trim() || null : null,
+    exploredScopes: explores ? draft.exploration.scopes.map((scope) => scope.trim()).filter((scope) => scope !== "") : [],
     fecs: plan?.classes ?? null,
-    cases: plan?.casesPlanned ?? null,
+    sceneReplicas: replicasOf(draft.scenes.replicas),
     stacks: catalog?.stacks.filter((stack) => used.has(stack.id)) ?? [],
     blocked: catalog !== null && runs.some((run) => !catalog.stacks.some((stack) => stack.id === run.stackId && stack.available)),
   };
@@ -140,7 +142,9 @@ function countRange(values: readonly number[], one: string): string {
 /** What a preset's card says about its scope, in the order the card shows it. */
 export function scopeTags(facts: PresetFacts): string[] {
   if (facts.explores) {
-    return [facts.exploredScope !== null ? `Explores the design space, scope ${facts.exploredScope}` : "Explores the design space"];
+    const scopes = facts.exploredScopes;
+    const named = scopes.length === 0 ? "" : scopes.length === 1 ? `, scope ${scopes[0]}` : `, ${scopes.length} scopes`;
+    return [`Explores the design space${named}`];
   }
   if (facts.fromInput) {
     return ["Input picked in the wizard"];
@@ -149,5 +153,5 @@ export function scopeTags(facts: PresetFacts): string[] {
     return [];
   }
   const obstacles = facts.obstacles.every((count) => count === 0) ? "no obstacles" : facts.obstacles.includes(0) ? "with and without obstacles" : `with ${countRange(facts.obstacles, "obstacle")}`;
-  return [`${countRange(facts.vessels, "vessel")}, ${obstacles}`, `${plural(facts.fecs ?? 0, "FEC")}, ${plural(facts.cases ?? 0, "case")}`];
+  return [`${countRange(facts.vessels, "vessel")}, ${obstacles}`, `${plural(facts.fecs ?? 0, "FEC")}, ${plural(facts.sceneReplicas, "scene generation replica")}`];
 }

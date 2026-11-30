@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import type { ConfigArtifactRef, InputItemSource, StepMonitor } from "../../../domain/cluster/campaignApi";
 import { IMPLIED_STEPS, type CampaignStep } from "../../../domain/cluster/schemas";
-import { DEFAULT_EXPLORATION_QUOTA, DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS } from "../../../domain/designSpace/designSpaceConfig";
+import { DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS } from "../../../domain/designSpace/designSpaceConfig";
+import { quotasThatCount, replicasOfQuotas } from "./quotaReplicas";
 import { normalizeSteps } from "./stepPlan";
 
 /**
@@ -34,6 +35,12 @@ export type ParamValues = Record<string, unknown>;
 export const MAX_FAILURE_BUDGET = 20;
 /** New tries of a failed or timed-out task unless set otherwise: three tries in all. */
 export const DEFAULT_FAILURE_BUDGET = 2;
+/** The most replicas a step may have (`MAX_REPLICAS` of the config). */
+export const MAX_REPLICAS = 100;
+/** A step's replicas unless set otherwise. */
+export const DEFAULT_REPLICAS = 1;
+/** The most independent scopes of a campaign's design space exploration (`MAX_EXPLORATION_SCOPES` of the config). */
+export const MAX_EXPLORATION_SCOPES = 20;
 
 export interface ScopeEntryDraft {
   id: string;
@@ -41,7 +48,6 @@ export interface ScopeEntryDraft {
   classes: string[];
   /** Folder patterns (no slash) or class id patterns (with a slash), shell wildcards. */
   patterns: string[];
-  quota: number | null;
 }
 
 /** How long an uploaded file stays on the control node unless a campaign uses it (`artifact_reference.expires_at` of an upload). */
@@ -69,7 +75,6 @@ export interface ScenarioFileDraft {
   /** The scenario's name in the campaign (the class id is `scenario/<name>`). */
   name: string;
   ref: ConfigArtifactRef;
-  quota: number | null;
   /** When the file was uploaded (ms since the epoch); it expires 24 hours later unless a campaign uses it. Null for a file of an entry of Campaign History, which the control node keeps. */
   uploadedAt: number | null;
 }
@@ -89,19 +94,20 @@ export interface InputDraft {
   items: InputItemDraft[];
 }
 
-/** The design space exploration of a campaign that starts with it: its specification, scope and limits. */
+/** The design space exploration of a campaign that starts with it: its specification, scopes, replicas and limits. */
 export interface ExplorationDraft {
   /** The metamodel and the well-formedness constraints (the first part of a FEC specification). */
   specification: string;
   /** Where the text came from (the control node's default, a file), null for one written here. Not written to the config. */
   specificationLabel: string | null;
-  scope: string;
-  /** Null for every FEC. */
+  /** The independent scopes, each explored on its own (1 to `MAX_EXPLORATION_SCOPES`). */
+  scopes: string[];
+  /** Each scope's exploration stops at this many FECs; null for every FEC. */
   maxFecs: number | null;
-  /** The exploration's time limit, each try. */
+  /** The time limit of each scope's exploration, each try. */
   timeoutS: number | null;
-  /** Complete cases each explored FEC needs. */
-  quota: number | null;
+  /** How often each scope is explored, each time with another seed; null while the box is empty. */
+  replicas: number | null;
   /** New tries of a failed exploration; null while the box is empty. */
   failureBudget: number | null;
 }
@@ -116,11 +122,13 @@ export interface DomainDraft {
 }
 
 /**
- * The tries and time limits of one step's tasks (config format 4): a task that fails or times out starts over
- * in the same case, up to the failure budget, each try with the same time limit. A number is null while its box
- * is empty.
+ * The replicas, tries and time limits of one step's tasks (config format 4): the step runs as many tasks as it has
+ * replicas, each with a seed of its own, and a task that fails or times out starts over, up to the failure budget,
+ * each try with the same time limit. A number is null while its box is empty.
  */
 export interface StepLimitsDraft {
+  /** The tasks of the step per FEC (the first step) or per finished task of the step before. */
+  replicas: number | null;
   timeoutS: number | null;
   /** New tries of a failed or timed-out task of the step, its monitor included. */
   failureBudget: number | null;
@@ -162,7 +170,8 @@ export interface PolicyDraft {
   retention: RetentionPolicy;
   keepFrames: boolean;
   seed: number | null;
-  maxCases: number | null;
+  /** No new tasks of the first step after this many. */
+  maxTasks: number | null;
   maxFailedVerdicts: number | null;
   maxDurationS: number | null;
 }
@@ -190,6 +199,11 @@ export interface WizardDraft {
   /** The simulation step's limits, the same for every run. */
   execution: ExecutionDraft;
   policy: PolicyDraft;
+  /**
+   * The quotas of a stored draft or loaded config that differed, ascending: format 4 has none, so the largest became
+   * the replicas of scene generation, and the review says so. Null otherwise.
+   */
+  mergedQuotas: number[] | null;
 }
 
 /** The queue depth stages and the config's defaults (`QueueDepthCaps`). */
@@ -216,22 +230,22 @@ export function newEntryId(prefix: string): string {
 }
 
 export function emptyScopeEntry(): ScopeEntryDraft {
-  return { id: newEntryId("scope"), classes: [], patterns: [], quota: 1 };
+  return { id: newEntryId("scope"), classes: [], patterns: [] };
 }
 
 /** A step's limits before the operator changes them; `timeoutS` is the step's own default time limit (null: none of its own). */
 export function defaultStepLimits(timeoutS: number | null): StepLimitsDraft {
-  return { timeoutS, failureBudget: DEFAULT_FAILURE_BUDGET, monitorTimeoutS: DEFAULT_MONITOR_TIMEOUT_S };
+  return { replicas: DEFAULT_REPLICAS, timeoutS, failureBudget: DEFAULT_FAILURE_BUDGET, monitorTimeoutS: DEFAULT_MONITOR_TIMEOUT_S };
 }
 
 export function emptyExploration(): ExplorationDraft {
   return {
     specification: "",
     specificationLabel: null,
-    scope: "",
+    scopes: [""],
     maxFecs: DEFAULT_MAX_FECS,
     timeoutS: DEFAULT_EXPLORATION_TIMEOUT_S,
-    quota: DEFAULT_EXPLORATION_QUOTA,
+    replicas: DEFAULT_REPLICAS,
     failureBudget: DEFAULT_FAILURE_BUDGET,
   };
 }
@@ -274,7 +288,8 @@ export function emptyDraft(): WizardDraft {
     trajectories: { generator: "monitor_driven_rrt", parameters: {}, ...defaultStepLimits(DEFAULT_TRAJECTORY_TIMEOUT_S) },
     runs: [emptyRun()],
     execution: { ...defaultStepLimits(null), calibrationTimeoutS: DEFAULT_CALIBRATION_TIMEOUT_S },
-    policy: { retention: "all", keepFrames: false, seed: DEFAULT_CAMPAIGN_SEED, maxCases: null, maxFailedVerdicts: null, maxDurationS: null },
+    policy: { retention: "all", keepFrames: false, seed: DEFAULT_CAMPAIGN_SEED, maxTasks: null, maxFailedVerdicts: null, maxDurationS: null },
+    mergedQuotas: null,
   };
 }
 
@@ -309,17 +324,41 @@ export function withoutHiddenParameters(parameters: ParamValues): ParamValues {
   return rest;
 }
 
-/** An entry of a list of the draft without the per-FEC failure budget drafts held before the budget moved to the steps. */
-function withoutEntryBudget<T extends object>(entry: T): T {
-  const { failureBudget: _budget, ...rest } = entry as T & { failureBudget?: unknown };
+/** An entry of a list of the draft without the per-FEC failure budget and quota drafts held before both moved to the steps. */
+function withoutEntryLimits<T extends object>(entry: T): T {
+  const { failureBudget: _budget, quota: _quota, ...rest } = entry as T & { failureBudget?: unknown; quota?: unknown };
   void _budget;
+  void _quota;
   return rest as unknown as T;
 }
 
+/** The parts of a stored draft that may still hold what drafts of before had: quotas of cases, the one scope, a case limit. */
+interface StoredCasesDraft {
+  scope?: { classes?: unknown[]; patterns?: unknown[]; quota?: unknown }[];
+  input?: { scenarios?: { quota?: unknown }[] };
+  exploration?: { quota?: unknown };
+}
+
+/** The exploration of a stored draft with its scopes (a draft of before holds one scope as text) and without a quota. */
+function storedExploration(stored: unknown): ExplorationDraft {
+  const base = emptyExploration();
+  const { scope, quota: _quota, ...rest } = (stored ?? {}) as Partial<ExplorationDraft> & { scope?: unknown; quota?: unknown };
+  void _quota;
+  const given: unknown[] = Array.isArray(rest.scopes) ? rest.scopes : [scope];
+  const scopes = given.filter((text): text is string => typeof text === "string");
+  return { ...base, ...rest, scopes: scopes.length > 0 ? scopes : base.scopes };
+}
+
+/** The policy of a stored draft: the case limit of before is the limit on the first step's tasks now. */
+function storedPolicy(stored: unknown): PolicyDraft {
+  const { maxCases, ...rest } = (stored ?? {}) as Partial<PolicyDraft> & { maxCases?: number | null };
+  return { ...emptyDraft().policy, ...(maxCases === undefined ? {} : { maxTasks: maxCases }), ...rest };
+}
+
 /**
- * A draft stored before each step had its own limits (it has no `scenes`) as the current shape: the scene
- * generation timeout moves out of the domain, and the exploration's failure budget (which was every explored
- * FEC's) starts from the default.
+ * A draft stored before each step had its own limits (it has no `scenes`) with them: the scene generation
+ * timeout moves out of the domain, and the exploration's failure budget (which was every explored FEC's)
+ * starts from the default.
  */
 function withStepLimits(draft: Partial<WizardDraft>): Partial<WizardDraft> {
   if (draft.scenes) {
@@ -337,27 +376,38 @@ export function normalizeDraft(stored: unknown): WizardDraft {
   if (!stored || typeof stored !== "object") {
     return base;
   }
+  const before = stored as StoredCasesDraft;
   const draft = withStepLimits(stored as Partial<WizardDraft>);
+  // A draft saved before Phase 6 has no steps: it was the full chain
+  const steps = Array.isArray(draft.steps) ? normalizeSteps(draft.steps) : base.steps;
+  // A draft of the current shape states no quota, so nothing here changes it
+  const quotas = replicasOfQuotas(
+    quotasThatCount(steps, {
+      scope: (before.scope ?? []).map((entry) => ({ named: (entry.classes?.length ?? 0) + (entry.patterns?.length ?? 0) > 0, quota: entry.quota })),
+      scenarios: (before.input?.scenarios ?? []).map((scenario) => scenario.quota),
+      exploration: before.exploration?.quota,
+    })
+  );
   const trajectories = { ...base.trajectories, ...(draft.trajectories ?? {}) };
   return {
     name: typeof draft.name === "string" ? draft.name : base.name,
     description: typeof draft.description === "string" ? draft.description : base.description,
-    // A draft saved before Phase 6 has no steps: it was the full chain
-    steps: Array.isArray(draft.steps) ? normalizeSteps(draft.steps) : base.steps,
+    steps,
     sceneMonitor: draft.sceneMonitor === "post_hoc" ? "post_hoc" : "empty",
     trajectoryMonitor: draft.trajectoryMonitor === "post_hoc" ? "post_hoc" : "empty",
-    scope: Array.isArray(draft.scope) && draft.scope.length > 0 ? draft.scope.map(withoutEntryBudget) : base.scope,
+    scope: Array.isArray(draft.scope) && draft.scope.length > 0 ? draft.scope.map(withoutEntryLimits) : base.scope,
     input: {
-      scenarios: Array.isArray(draft.input?.scenarios) ? draft.input.scenarios.map(withoutEntryBudget) : base.input.scenarios,
+      scenarios: Array.isArray(draft.input?.scenarios) ? draft.input.scenarios.map(withoutEntryLimits) : base.input.scenarios,
       items: Array.isArray(draft.input?.items) ? draft.input.items : base.input.items,
     },
-    exploration: { ...base.exploration, ...(draft.exploration ?? {}) },
+    exploration: storedExploration(draft.exploration),
     domain: { ...base.domain, ...(draft.domain ?? {}) },
-    scenes: { ...base.scenes, ...(draft.scenes ?? {}) },
+    scenes: { ...base.scenes, ...(draft.scenes ?? {}), ...(quotas.replicas === undefined ? {} : { replicas: quotas.replicas }) },
     trajectories: { ...trajectories, parameters: withoutHiddenParameters(trajectories.parameters ?? {}) },
     runs: Array.isArray(draft.runs) && draft.runs.length > 0 ? draft.runs.map((run) => ({ ...emptyRun(), ...run })) : base.runs,
     execution: { ...base.execution, ...(draft.execution ?? {}) },
-    policy: { ...base.policy, ...(draft.policy ?? {}) },
+    policy: storedPolicy(draft.policy),
+    mergedQuotas: quotas.differing ?? (Array.isArray(draft.mergedQuotas) ? draft.mergedQuotas : base.mergedQuotas),
   };
 }
 
@@ -381,10 +431,11 @@ export interface StoredWizard {
 
 /**
  * A stored wizard (version 1: the scope page and no steps, the full chain implied; version 2: a failure
- * budget per FEC and no limits per step; version 3: this shape) as the current one: legacy step ids
- * renamed, unknown ones dropped, the draft with every field present and each step's limits. The scope
- * page of a version 1 draft is the input page now and its new first page is not marked as visited, so
- * the stepper does not report what the operator never saw.
+ * budget per FEC and no limits per step; version 3: a quota of cases per FEC, one exploration scope and a
+ * case limit; version 4: this shape) as the current one: legacy step ids renamed, unknown ones dropped,
+ * the draft with every field present, each step's limits and replicas instead of quotas. The scope page of
+ * a version 1 draft is the input page now and its new first page is not marked as visited, so the stepper
+ * does not report what the operator never saw.
  */
 export function migrateStoredWizard(stored: unknown): StoredWizard {
   const state = (stored && typeof stored === "object" ? stored : {}) as { step?: unknown; draft?: unknown; visited?: unknown };
@@ -414,7 +465,7 @@ export function createWizardStore(storage?: StateStorage) {
       }),
       {
         name: WIZARD_STORAGE_KEY,
-        version: 3,
+        version: 4,
         storage: createJSONStorage(() => storage ?? localStorage),
         partialize: (state) => ({ step: state.step, draft: state.draft, visited: state.visited }),
         migrate: (stored) => {

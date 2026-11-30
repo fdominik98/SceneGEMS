@@ -51,6 +51,19 @@ describe("the Trajectory generation page", () => {
     expect(screen.getByRole("spinbutton", { name: "Monitor timeout" })).toHaveValue(600);
   });
 
+  it("sets the replicas of the trajectory generation task and shows the monitor's fixed at 1", async () => {
+    const { latest, user } = setup();
+    const replicas = screen.getByRole("spinbutton", { name: "Replicas" });
+    expect(replicas).toHaveValue(1);
+    expect(screen.getByText("Replicas")).toHaveAttribute("title", expect.stringContaining("The replicas of the trajectory generation task of each scene"));
+    await user.clear(replicas);
+    await user.type(replicas, "3");
+    expect(latest().trajectories.replicas).toBe(3);
+    expect(screen.queryByRole("spinbutton", { name: "Monitor replicas" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Post hoc monitor/ }));
+    expect(screen.getByRole("spinbutton", { name: "Monitor replicas" })).toBeDisabled();
+  });
+
   it("does not offer the search's own timeout: the step's timeout limits each try", async () => {
     const { user } = setup();
     await user.click(screen.getByRole("button", { name: /Monitor-guided planner parameters/ }));

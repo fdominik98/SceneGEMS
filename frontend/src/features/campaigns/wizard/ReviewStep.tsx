@@ -2,7 +2,7 @@ import { useState } from "react";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural, splitClassId } from "../campaignFormat";
 import { describeReason, reasonsByStep, type Reason } from "./reasons";
-import type { TaskTries } from "./stepTries";
+import { listed, type StepTasks } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import { WIZARD_STEP_LABELS, WIZARD_STEPS, type WizardStepId } from "./wizardState";
 
@@ -46,30 +46,34 @@ function ReasonGroup({ step, reasons, onGoTo }: { step: WizardStepId; reasons: r
   );
 }
 
-/** How often each task of the campaign may be tried, and how long each try may take. */
-function TriesAndTimeouts({ tasks }: { tasks: readonly TaskTries[] }) {
+/** What each step runs: its replicas, the tasks it plans, how often each may be tried and how long each try may take. */
+function TasksAndTries({ steps, unit }: { steps: readonly StepTasks[]; unit: string }) {
   return (
-    <section className="wiz-tries" aria-label="Tries and timeouts">
-      <h4>Tries and timeouts</h4>
+    <section className="wiz-tries" aria-label="Tasks and tries">
+      <h4>Tasks and tries</h4>
       <p className="meta wiz-explain">
-        A task that fails or times out starts over, each try with the same timeout. A new try of a generation step takes a new seed; a run and a monitor keep
-        theirs. A case whose last try fails is not replaced.
+        Each replica is a task with a seed and tries of its own. A task that fails or times out starts over, each try with the same timeout. A new try of a
+        generation step takes a new seed; a run and a monitor keep theirs. A task whose last try fails is not replaced. A monitor has one replica.
       </p>
       <div className="camp-table-wrap">
         <table className="camp-table camp-table--dense">
           <thead>
             <tr>
-              <th>Task</th>
+              <th>Step</th>
+              <th>Replicas</th>
+              <th>Planned tasks per {unit}</th>
               <th>Tries</th>
               <th>Timeout of each try</th>
             </tr>
           </thead>
           <tbody>
-            {tasks.map((row) => (
-              <tr key={row.task}>
-                <td>{row.task}</td>
+            {steps.map((row) => (
+              <tr key={row.step}>
+                <td>{row.label}</td>
+                <td className="camp-num">{row.replicas}</td>
+                {row.perFec === null ? <td>{row.inAll} in all, before the FECs</td> : <td className="camp-num">{row.perFec}</td>}
                 <td>{row.tries > 1 ? `up to ${row.tries}` : "1"}</td>
-                <td>{row.timeout}</td>
+                <td>{row.timeouts.join(", ")}</td>
               </tr>
             ))}
           </tbody>
@@ -79,10 +83,17 @@ function TriesAndTimeouts({ tasks }: { tasks: readonly TaskTries[] }) {
   );
 }
 
+
 export interface ReviewStepProps {
   yaml: string;
-  /** The campaign's tasks with their tries and timeouts. */
-  tasks: readonly TaskTries[];
+  /** The campaign's steps with their replicas, planned tasks, tries and timeouts. */
+  steps: readonly StepTasks[];
+  /** What the tasks are planned per: a FEC, an explored FEC or an item. */
+  unit: string;
+  /** The tasks planned per unit in words ("2 scene generation and 6 trajectory generation tasks per FEC"); null for an exploration alone. */
+  planned: string | null;
+  /** The differing quotas of a loaded config or stored draft, which became the replicas of scene generation; null otherwise. */
+  mergedQuotas: readonly number[] | null;
   validation: ValidationState;
   /** Whether the validation answers the YAML shown. */
   current: boolean;
@@ -97,17 +108,17 @@ export interface ReviewStepProps {
   createMessage: string | null;
   /** Why the campaign cannot start on the cluster's machines, or null. */
   startBlocker: string | null;
-  /** The base seed the case seeds count up from. */
+  /** The base seed the tasks' seeds count up from. */
   baseSeed: number | null;
   /**
-   * Set when the campaign starts with the design space exploration: its FECs and cases are known only once the
-   * exploration ran, so the review says what each explored FEC gets ("1 case per explored FEC") instead of a total.
+   * Whether the campaign starts with the design space exploration: its FECs are known only once the exploration ran,
+   * so the review says what each explored FEC gets instead of counting them.
    */
-  explored?: string | null;
+  explored?: boolean;
 }
 
-/** Review: the tries and timeouts, the generated YAML, the control node's check of it (reasons attached to their steps) and the way to create the campaign. */
-export function ReviewStep({ yaml, tasks, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, explored = null }: ReviewStepProps) {
+/** Review: the tasks and tries of each step, the generated YAML, the control node's check of it (reasons attached to their steps) and the way to create the campaign. */
+export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, explored = false }: ReviewStepProps) {
   const [copied, setCopied] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const all = [...localReasons, ...serverReasons];
@@ -136,17 +147,20 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
         )}
         {!blocked && validation.status === "idle" && <p>The config has not been checked on the control node yet.</p>}
         {!blocked && validation.status === "checking" && <p role="status">Checking the config on the control node...</p>}
-        {!blocked && validation.status === "valid" && result && explored !== null && (
+        {!blocked && validation.status === "valid" && result && explored && (
           <p>
             <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> Its FECs come from the design space exploration, so how many
-            there are is known only once it ran: {explored}{result.runs.length > 0 ? `, ${plural(result.runs.length, "run")}` : ""}, base seed <code>{baseSeed ?? 0}</code>.
-            Config hash <code title={result.config_hash}>{shortHash(result.config_hash, 12)}</code>.
+            there are is known only once it ran: {planned ?? "the campaign ends with the list of FECs"}
+            {result.runs.length > 0 ? `, ${plural(result.runs.length, "run config")}` : ""}, base seed <code>{baseSeed ?? 0}</code>. Config hash{" "}
+            <code title={result.config_hash}>{shortHash(result.config_hash, 12)}</code>.
           </p>
         )}
-        {!blocked && validation.status === "valid" && result && explored === null && (
+        {!blocked && validation.status === "valid" && result && !explored && (
           <p>
-            <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> {plural(result.fecs.length, "FEC")} selected, <strong>{plural(result.cases_planned, "case")}</strong> planned
-            to complete{result.runs.length > 0 ? `, ${plural(result.runs.length, "run")}` : ""}, base seed <code>{baseSeed ?? 0}</code>. Config hash <code title={result.config_hash}>{shortHash(result.config_hash, 12)}</code>.
+            <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> {plural(result.fecs.length, "FEC")} selected,{" "}
+            <strong>{planned}</strong>
+            {result.runs.length > 0 ? `, ${plural(result.runs.length, "run config")}` : ""}, base seed <code>{baseSeed ?? 0}</code>. Config hash{" "}
+            <code title={result.config_hash}>{shortHash(result.config_hash, 12)}</code>.
           </p>
         )}
         {!blocked && validation.status === "invalid" && (
@@ -166,6 +180,13 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
         </div>
       </section>
 
+      {mergedQuotas && (
+        <p className="wiz-notice" role="note">
+          The quotas this campaign was loaded with differed ({listed(mergedQuotas.map(String))}). Replicas count the same for every FEC, so the largest,{" "}
+          {mergedQuotas[mergedQuotas.length - 1]}, became the replicas of scene generation.
+        </p>
+      )}
+
       {(Object.keys(grouped) as WizardStepId[]).length > 0 && all.length > 0 && (
         <div className="wiz-reasons">
           {WIZARD_STEPS.map((step) => (
@@ -174,10 +195,10 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
         </div>
       )}
 
-      {result && validation.status === "valid" && (explored === null || result.runs.length > 0) && (
+      {result && validation.status === "valid" && (!explored || result.runs.length > 0) && (
         <div className="wiz-result">
           <h4>What the control node resolved</h4>
-          {explored === null && (
+          {!explored && (
             <>
           <div className="camp-table-wrap wiz-class-scroll">
             <table className="camp-table camp-table--dense">
@@ -186,7 +207,6 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
                   <th>FEC</th>
                   <th>Vessels</th>
                   <th>Obstacles</th>
-                  <th>Quota</th>
                 </tr>
               </thead>
               <tbody>
@@ -198,7 +218,6 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
                     </td>
                     <td className="camp-num">{entry.vessel_count}</td>
                     <td className="camp-num">{entry.obstacle_count}</td>
-                    <td className="camp-num">{entry.quota}</td>
                   </tr>
                 ))}
               </tbody>
@@ -227,7 +246,7 @@ export function ReviewStep({ yaml, tasks, validation, current, localReasons, ser
         </div>
       )}
 
-      <TriesAndTimeouts tasks={tasks} />
+      <TasksAndTries steps={steps} unit={unit} />
 
       <details className="wiz-yaml" open>
         <summary>

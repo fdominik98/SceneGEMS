@@ -54,9 +54,9 @@ function idsWith(picks: Record<string, string[]>, query = ""): string[] {
 
 describe("presetFacts", () => {
   it("reads the vessel and obstacle counts of the FECs its patterns select", () => {
-    expect(factsOf("two")).toMatchObject({ vessels: [2], obstacles: [0, 1], fromInput: false, fecs: 4, cases: 20 });
-    expect(factsOf("compare")).toMatchObject({ vessels: [2, 3], obstacles: [0, 1], fecs: 6, cases: 18 });
-    expect(factsOf("scenes")).toMatchObject({ vessels: [2, 3, 4], obstacles: [0, 1], fecs: 7, cases: 7 });
+    expect(factsOf("two")).toMatchObject({ vessels: [2], obstacles: [0, 1], fromInput: false, fecs: 4, sceneReplicas: 5 });
+    expect(factsOf("compare")).toMatchObject({ vessels: [2, 3], obstacles: [0, 1], fecs: 6, sceneReplicas: 3 });
+    expect(factsOf("scenes")).toMatchObject({ vessels: [2, 3, 4], obstacles: [0, 1], fecs: 7, sceneReplicas: 1 });
   });
 
   it("reads FECs a scope names, under the format 3 key and the older one", () => {
@@ -66,7 +66,7 @@ describe("presetFacts", () => {
   });
 
   it("says that the input decides for a preset without a scope", () => {
-    expect(factsOf("saved_trajectories")).toMatchObject({ fromInput: true, vessels: [], obstacles: [], fecs: null, cases: null });
+    expect(factsOf("saved_trajectories")).toMatchObject({ fromInput: true, vessels: [], obstacles: [], fecs: null });
   });
 
   it("lists the stacks of its runs, none when it does not simulate", () => {
@@ -90,7 +90,7 @@ describe("presetFacts", () => {
   });
 
   it("states nothing it cannot read yet while the catalogs load", () => {
-    expect(presetFacts(PRESETS[0], null, undefined)).toMatchObject({ vessels: [], obstacles: [], fecs: null, cases: null, stacks: [], blocked: false, fromInput: false });
+    expect(presetFacts(PRESETS[0], null, undefined)).toMatchObject({ vessels: [], obstacles: [], fecs: null, stacks: [], blocked: false, fromInput: false });
   });
 
   it("does not read the input in for a pattern the catalog does not have", () => {
@@ -160,8 +160,14 @@ describe("the preset catalog", () => {
 });
 
 describe("what a preset's card says", () => {
+  it("states the replicas of scene generation a format 4 preset has", () => {
+    const format4 = preset("four", WHOLE_CHAIN, [{ patterns: ["2vessel_0obstacle_scenarios"] }], [KINEMATIC]);
+    const config = { ...format4.config, format: 4, scene_generation: { replicas: 4 } };
+    expect(scopeTags(presetFacts({ ...format4, config }, catalog, classes))[1]).toBe("3 FECs, 4 scene generation replicas");
+  });
+
   it("states the scope in words", () => {
-    expect(scopeTags(factsOf("two"))).toEqual(["2 vessels, with and without obstacles", "4 FECs, 20 cases"]);
+    expect(scopeTags(factsOf("two"))).toEqual(["2 vessels, with and without obstacles", "4 FECs, 5 scene generation replicas"]);
     expect(scopeTags(factsOf("compare"))[0]).toBe("2 to 3 vessels, with and without obstacles");
     expect(scopeTags(factsOf("sitl"))[0]).toBe("2 vessels, no obstacles");
     expect(scopeTags(factsOf("saved_trajectories"))).toEqual(["Input picked in the wizard"]);

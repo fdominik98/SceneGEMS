@@ -6,6 +6,7 @@ import { parseDesignSpaceScope } from "../../../domain/designSpace/designSpaceSc
 import { isEmptyScopeEntry } from "./configBuilder";
 import { planScope } from "./scopePlan";
 import { CAMPAIGN_STEP_LABELS, CHAIN, inputKindOf, normalizeSteps } from "./stepPlan";
+import { plannedUnit, stepTasks } from "./stepTries";
 import type { ValidationState } from "./useValidation";
 import type { RetentionPolicy, RunDraft, WizardDraft, WizardStepId } from "./wizardState";
 
@@ -100,6 +101,9 @@ export const CARD_WIDTH = 188;
 export const SKIPPED_WIDTH = 132;
 export const COLUMN_GAP = 44;
 export const STAGE_HEIGHT = 100;
+/** The height of a card's title with its padding, and of each fact under it: a card with more facts than a stage card holds is that much taller. */
+export const CARD_HEAD_HEIGHT = 42;
+export const FACT_HEIGHT = 20;
 export const RUN_HEIGHT = 80;
 export const SKIPPED_HEIGHT = 64;
 export const FRAME_PAD = 8;
@@ -153,10 +157,11 @@ function monitorFact(monitor: StepMonitor): MapFact {
 }
 
 /**
- * The cases the input brings (each class's quota added up, or one per item); null while the catalog a pattern needs
- * is not loaded, and for a campaign that explores the design space: its FECs are known only once the exploration ran.
+ * The FECs the input brings (those of the scope and the functional scenarios, or one per item); null while the catalog
+ * a pattern needs is not loaded, and for a campaign that explores the design space: its FECs are known only once the
+ * exploration ran.
  */
-export function plannedCases(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): number | null {
+export function inputFecs(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): number | null {
   const kind = inputKindOf(draft.steps);
   if (kind === "explored") {
     return null;
@@ -164,16 +169,10 @@ export function plannedCases(draft: WizardDraft, classes: readonly CatalogClass[
   if (kind !== "catalog_or_scenarios") {
     return draft.input.items.length;
   }
-  const scenarioCases = draft.input.scenarios.reduce((total, scenario) => total + (scenario.quota ?? 0), 0);
   if (!draft.scope.some((entry) => !isEmptyScopeEntry(entry))) {
-    return scenarioCases;
+    return draft.input.scenarios.length;
   }
-  return classes ? planScope(draft.scope, classes).casesPlanned + scenarioCases : null;
-}
-
-/** The cases of each explored FEC, as the map says it ("2 cases per explored FEC"). */
-export function casesPerExploredFec(draft: WizardDraft): string {
-  return `${plural(draft.exploration.quota ?? 1, "case")} per explored FEC`;
+  return classes ? planScope(draft.scope, classes).classes + draft.input.scenarios.length : null;
 }
 
 function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): MapFact[] {
@@ -209,10 +208,6 @@ function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undef
   if (facts.length === 0) {
     facts.push(fact("Nothing chosen yet", "warn"));
   }
-  const cases = plannedCases(draft, classes);
-  if (cases !== null && cases > 0) {
-    facts.push(fact(`${plural(cases, "case")} to complete`, "muted"));
-  }
   return facts;
 }
 
@@ -222,9 +217,21 @@ function explorationFacts(draft: WizardDraft): MapFact[] {
   if (exploration.specification.trim().length === 0) {
     facts.push(fact("No specification yet", "warn"));
   }
-  const scope = parseDesignSpaceScope(exploration.scope);
-  facts.push(scope.ok ? fact(`Scope ${exploration.scope.trim()}`) : fact(exploration.scope.trim().length === 0 ? "No scope yet" : "The scope is not valid", "warn"));
-  facts.push(fact(exploration.maxFecs === null ? "Every FEC" : `At most ${plural(exploration.maxFecs, "FEC")}`, "muted"));
+  const { scopes } = exploration;
+  const invalid = scopes.filter((scope) => !parseDesignSpaceScope(scope).ok);
+  if (invalid.length === 0) {
+    facts.push(fact(scopes.length === 1 ? `Scope ${scopes[0].trim()}` : plural(scopes.length, "scope")));
+  } else if (scopes.length === 1) {
+    facts.push(fact(scopes[0].trim().length === 0 ? "No scope yet" : "The scope is not valid", "warn"));
+  } else {
+    facts.push(fact(`${invalid.length} of ${scopes.length} scopes not valid`, "warn"));
+  }
+  const cap = exploration.maxFecs === null ? "Every FEC" : `At most ${plural(exploration.maxFecs, "FEC")}`;
+  facts.push(fact(scopes.length > 1 ? `${cap} per scope` : cap, "muted"));
+  const replicas = exploration.replicas ?? 1;
+  if (replicas > 1) {
+    facts.push(fact(`${replicas} replicas per scope`));
+  }
   return facts;
 }
 
@@ -266,24 +273,16 @@ function runFacts(run: RunDraft, stacks: CatalogStacks | undefined): MapFact[] {
 
 function reviewFacts(draft: WizardDraft, context: MapContext, steps: readonly CampaignStep[]): MapFact[] {
   const facts = [REVIEW_FACTS[context.review]];
-  if (inputKindOf(steps) === "explored") {
-    // The number of FECs is known only once the exploration ran
-    if (steps.length > 1) {
-      const perCase = steps.includes("simulation") ? draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0) : 0;
-      facts.push(fact(perCase > 0 ? `${casesPerExploredFec(draft)}, ${plural(perCase, "simulation")} per case` : casesPerExploredFec(draft), "muted"));
-    } else {
-      facts.push(fact("The FECs are counted by the exploration", "muted"));
-    }
+  // Nothing to plan while the input brings no FEC; an exploration's FECs are counted only once it ran
+  if (inputFecs(draft, context.classes) === 0) {
     return facts;
   }
-  const cases = plannedCases(draft, context.classes);
-  if (cases !== null && cases > 0) {
-    if (steps.includes("simulation")) {
-      const perCase = draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0);
-      facts.push(fact(`${plural(cases, "case")}, ${plural(cases * perCase, "simulation")}`, "muted"));
-    } else {
-      facts.push(fact(`${plural(cases, "case")} planned`, "muted"));
-    }
+  const campaign = { ...draft, steps: [...steps] };
+  const planned = stepTasks(campaign).filter((row) => row.perFec !== null);
+  if (planned.length === 0) {
+    facts.push(fact("The FECs are counted by the exploration", "muted"));
+  } else {
+    facts.push(fact(`Tasks per ${plannedUnit(campaign)}:`, "muted"), ...planned.map((row) => fact(`${row.perFec} ${row.label.toLowerCase()}`, "muted")));
   }
   return facts;
 }
@@ -302,7 +301,7 @@ function settingsOf(draft: WizardDraft, context: MapContext): MapSetting[] {
   } else {
     machines = [fact("Every machine, automatically"), fact(`${plural(plan.usable.length, "machine")} usable`, plan.usable.length > 0 ? "ok" : "warn")];
   }
-  const stops = [policy.maxCases, policy.maxFailedVerdicts, policy.maxDurationS].filter((value) => value !== null).length;
+  const stops = [policy.maxTasks, policy.maxFailedVerdicts, policy.maxDurationS].filter((value) => value !== null).length;
   const name = draft.name.trim();
   const chosen = normalizeSteps(draft.steps);
   const chain = chosen.length === 1 ? `${CAMPAIGN_STEP_LABELS[chosen[0]]} only` : `${CAMPAIGN_STEP_LABELS[chosen[0]]} to ${CAMPAIGN_STEP_LABELS[chosen[chosen.length - 1]].toLowerCase()}`;
@@ -369,7 +368,9 @@ export function buildCampaignMap(draft: WizardDraft, context: MapContext): Campa
   const steps = normalizeSteps(draft.steps);
   const columns = columnsOf(steps);
   const runsHeight = FRAME_HEAD + draft.runs.length * RUN_HEIGHT + Math.max(0, draft.runs.length - 1) * RUN_GAP + FRAME_PAD;
-  const height = steps.includes("simulation") ? Math.max(STAGE_HEIGHT, runsHeight) : STAGE_HEIGHT;
+  const review = reviewFacts(draft, context, steps);
+  const reviewHeight = Math.max(STAGE_HEIGHT, CARD_HEAD_HEIGHT + review.length * FACT_HEIGHT);
+  const height = Math.max(reviewHeight, steps.includes("simulation") ? runsHeight : STAGE_HEIGHT);
   const middle = (size: number) => (height - size) / 2;
 
   const cards: MapCard[] = [];
@@ -441,7 +442,7 @@ export function buildCampaignMap(draft: WizardDraft, context: MapContext): Campa
         break;
       }
       case "review":
-        cards.push({ id: "review", kind: "review", title: "Review", facts: reviewFacts(draft, context, steps), page: "review", problems: 0, x, y: middle(STAGE_HEIGHT), width: CARD_WIDTH, height: STAGE_HEIGHT });
+        cards.push({ id: "review", kind: "review", title: "Review", facts: review, page: "review", problems: 0, x, y: middle(reviewHeight), width: CARD_WIDTH, height: reviewHeight });
         connect("review");
         feeding = [];
         x += CARD_WIDTH + COLUMN_GAP;

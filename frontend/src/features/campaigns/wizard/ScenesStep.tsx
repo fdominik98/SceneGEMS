@@ -1,21 +1,22 @@
-import { FailureBudgetField, Field, FieldIssues, MonitorChoice, TimeoutField } from "./fields";
-import { FAILURE_BUDGET_TIPS, monitorTimeoutTip, TIMEOUT_TIPS } from "./fieldTips";
+import { FailureBudgetField, Field, FieldIssues, MonitorChoice, MonitorReplicasField, ReplicasField, TimeoutField } from "./fields";
+import { FAILURE_BUDGET_TIPS, monitorTimeoutTip, REPLICA_TIPS, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField } from "./reasons";
 import { CAMPAIGN_STEP_OUTPUTS } from "./stepPlan";
 import type { StepProps } from "./stepTypes";
 
 /**
- * Scene generation: the monitor after the step, the timeout and failure budget of its tasks and the generation's
- * low TCPA option (a field of the config's domain section, written only while the campaign generates scenes).
+ * Scene generation: the monitor after the step, the replicas, timeout and failure budget of its tasks and the
+ * generation's low TCPA option (a field of the config's domain section, written only while the campaign
+ * generates scenes).
  */
 export function ScenesStep({ draft, update, reasons }: StepProps) {
   const { domain, scenes } = draft;
   const monitored = draft.sceneMonitor === "post_hoc";
-  const own = splitByField(reasonsOfEntry(reasons, null), ["monitor", "timeout_s", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), "enforce_low_tcpa"]);
+  const own = splitByField(reasonsOfEntry(reasons, null), ["monitor", "replicas", "timeout_s", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), "enforce_low_tcpa"]);
 
   return (
     <div className="wiz-step">
-      <p className="meta wiz-explain">Scene generation turns each FEC of the input into concrete scenes, one per case.</p>
+      <p className="meta wiz-explain">A scene generation task turns a FEC into a concrete scene; its replicas do so again with other seeds.</p>
       <MonitorChoice
         name="wiz-scene-monitor"
         legend="Monitor after scene generation"
@@ -25,6 +26,14 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
       />
       <FieldIssues reasons={own.byField.get("monitor")} />
       <div className="wiz-row">
+        <ReplicasField
+          id="wiz-scene-replicas"
+          value={scenes.replicas}
+          hint="Replicas of each FEC's scene generation task, each with a different seed."
+          tip={REPLICA_TIPS.scenes}
+          issues={own.byField.get("replicas")}
+          onChange={(value) => update((next) => void (next.scenes.replicas = value))}
+        />
         <TimeoutField
           id="wiz-scene-timeout"
           integer
@@ -37,7 +46,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
         <FailureBudgetField
           id="wiz-scene-budget"
           value={scenes.failureBudget}
-          hint="New tries of a failed or timed-out task, in the same case."
+          hint="New tries of a failed or timed-out task, for each replica."
           tip={FAILURE_BUDGET_TIPS.scenes}
           issues={own.byField.get("failure_budget")}
           onChange={(value) => update((next) => void (next.scenes.failureBudget = value))}
@@ -53,6 +62,7 @@ export function ScenesStep({ draft, update, reasons }: StepProps) {
             onChange={(value) => update((next) => void (next.scenes.monitorTimeoutS = value))}
           />
         )}
+        {monitored && <MonitorReplicasField id="wiz-scene-monitor-replicas" />}
       </div>
       <Field label="Enforce low TCPA" htmlFor="wiz-low-tcpa" hint="Scenes are generated with the low time to the closest point of approach enforced." tip="Every vessel pair that is at risk of collision must also reach its closest point of approach soon: within the safe temporal distance of the COLREGS constants. Off, the pair only has to be on a collision course and in sight." issues={own.byField.get("enforce_low_tcpa")}>
         <label className="wiz-check">

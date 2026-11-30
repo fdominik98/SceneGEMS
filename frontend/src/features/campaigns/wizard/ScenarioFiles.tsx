@@ -1,11 +1,10 @@
-import { useCallback, useState } from "react";
-import { Disclosure } from "../../../components/Disclosure";
+import { useCallback } from "react";
 import type { OutputRow } from "../../../domain/cluster/historyApi";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { ArtifactRef, CampaignRow } from "../../../domain/cluster/schemas";
 import { shortHash } from "../../cluster/clusterFormat";
 import { plural } from "../campaignFormat";
-import { FieldIssues, NumberField, Tip } from "./fields";
+import { FieldIssues, Tip } from "./fields";
 import { HistoryInputSelector } from "./HistoryInputSelector";
 import { sameScenario, scenarioFromUpload, scenariosFromOutputs, uploadNote } from "./inputItems";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
@@ -14,9 +13,8 @@ import type { StepProps } from "./stepTypes";
 import { UploadControl } from "./UploadControl";
 import type { ScenarioFileDraft } from "./wizardState";
 
-const SCENARIO_FIELDS = ["name", "quota", "ref"] as const;
+const SCENARIO_FIELDS = ["name", "ref"] as const;
 
-const QUOTA_TIP = "How many complete cases the scenario needs. Each case generates its own scene, with its own seed, and runs the later steps. A case whose last try of a step fails is not replaced.";
 const KEPT_TIP = "How long the control node keeps the scenario's text. An upload is deleted after 24 hours unless a campaign uses it; a FEC of Campaign History stays with its entry.";
 
 function describeSource(scenario: ScenarioFileDraft): string {
@@ -57,17 +55,6 @@ function ScenarioRow({
       <td title={`${scenario.ref.sha256}${scenario.source ? ` from entry ${scenario.source.campaign_id}, ${scenario.source.fec_id}` : ""}`}>
         {describeSource(scenario)}, {shortHash(scenario.ref.sha256, 10)}
       </td>
-      <td>
-        <NumberField
-          integer
-          min={1}
-          value={scenario.quota}
-          ariaLabel={`Quota of functional scenario ${number}`}
-          invalid={byField.has("quota")}
-          onChange={(value) => onChange((item) => void (item.quota = value))}
-        />
-        <FieldIssues reasons={byField.get("quota")} />
-      </td>
       <td>{uploadNote(scenario.uploadedAt, now)}</td>
       <td>
         <button type="button" className="wiz-remove" aria-label={`Remove functional scenario ${number}`} onClick={onRemove}>
@@ -78,28 +65,10 @@ function ScenarioRow({
   );
 }
 
-/** One quota for every scenario at once, for the many FECs an exploration gives. */
-function SetForAll({ onApply }: { onApply: (quota: number | null) => void }) {
-  const [quota, setQuota] = useState<number | null>(1);
-  return (
-    <Disclosure id="wizard:input:scenarios:all" variant="link" headingLevel={null} title="Set the quota of every scenario" openTitle="Hide setting every scenario">
-      <div className="wiz-class-bar">
-        <span className="wiz-check">
-          <Tip tip={QUOTA_TIP}>Quota</Tip>
-          <NumberField integer min={1} value={quota} ariaLabel="Quota of every scenario" onChange={setQuota} />
-        </span>
-        <button type="button" disabled={quota === null || quota < 1} onClick={() => onApply(quota)}>
-          Apply to every scenario
-        </button>
-      </div>
-    </Disclosure>
-  );
-}
-
 /**
  * Functional scenarios for scene generation, from files or from the FECs a design space exploration of Campaign
- * History found: each is a class of its own (`scenario/<name>`) with a quota. Uploads go to the
- * control node as soon as they are picked; the history selector opens in a dialog of its own.
+ * History found: each is a class of its own (`scenario/<name>`). Uploads go to the control node as soon as they
+ * are picked; the history selector opens in a dialog of its own.
  */
 export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps & { client: OperatorClient | null; now: number }) {
   const scenarios = draft.input.scenarios;
@@ -163,9 +132,6 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
                     <Tip tip="Where the scenario's text came from: a file you uploaded, or a FEC a design space exploration found, with the entry it belongs to.">Source</Tip>
                   </th>
                   <th>
-                    <Tip tip={QUOTA_TIP}>Quota</Tip>
-                  </th>
-                  <th>
                     <Tip tip={KEPT_TIP}>Kept</Tip>
                   </th>
                   <th />
@@ -187,22 +153,11 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
             </table>
           </div>
           {scenarios.length > 1 && (
-            <>
-              <SetForAll
-                onApply={(quota) =>
-                  update((next) => {
-                    for (const scenario of next.input.scenarios) {
-                      scenario.quota = quota;
-                    }
-                  })
-                }
-              />
-              <div>
-                <button type="button" className="wiz-remove" onClick={() => update((next) => void (next.input.scenarios = []))}>
-                  Remove all {plural(scenarios.length, "scenario")}
-                </button>
-              </div>
-            </>
+            <div>
+              <button type="button" className="wiz-remove" onClick={() => update((next) => void (next.input.scenarios = []))}>
+                Remove all {plural(scenarios.length, "scenario")}
+              </button>
+            </div>
           )}
         </>
       )}

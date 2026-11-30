@@ -2,10 +2,10 @@ import type { CatalogClass } from "../../../domain/cluster/campaignApi";
 import type { ScopeEntryDraft } from "./wizardState";
 
 /**
- * Which catalog classes a scope entry selects, and how many cases a campaign plans, worked out in
- * the browser from the class catalog the same way the control node does (`ClassCatalog.expand`: a pattern
- * without a slash matches folders, one with a slash matches class ids, shell wildcards). The control node
- * has the last word: the review step validates the config on the server.
+ * Which catalog classes a scope entry selects, worked out in the browser from the class catalog the same
+ * way the control node does (`ClassCatalog.expand`: a pattern without a slash matches folders, one with a
+ * slash matches class ids, shell wildcards). The control node has the last word: the review step validates
+ * the config on the server.
  */
 
 /** Translates a shell pattern (`*`, `?`, `[seq]`, `[!seq]`) into a regular expression that matches the whole text. */
@@ -53,13 +53,11 @@ export interface ScopeEntryPlan {
   emptyPatterns: string[];
   /** Classes the entry names that an earlier entry has already. */
   duplicates: string[];
-  casesPlanned: number;
 }
 
 export interface ScopePlan {
   entries: ScopeEntryPlan[];
   classes: number;
-  casesPlanned: number;
 }
 
 /** The plan of the scope: each class counts once, for the first entry that names it (as the control node resolves it). */
@@ -103,9 +101,9 @@ export function planScope(scope: readonly ScopeEntryDraft[], catalog: readonly C
     for (const found of classes) {
       taken.add(found.fec_id);
     }
-    entries.push({ classes, unknownClasses, emptyPatterns, duplicates, casesPlanned: classes.length * (entry.quota ?? 0) });
+    entries.push({ classes, unknownClasses, emptyPatterns, duplicates });
   }
-  return { entries, classes: taken.size, casesPlanned: entries.reduce((total, entry) => total + entry.casesPlanned, 0) };
+  return { entries, classes: taken.size };
 }
 
 export interface FolderSummary {

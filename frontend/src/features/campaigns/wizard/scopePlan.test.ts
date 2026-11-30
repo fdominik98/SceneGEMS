@@ -7,7 +7,7 @@ import type { ScopeEntryDraft } from "./wizardState";
 const catalog = sampleCatalogClasses.map((entry) => catalogClassSchema.parse(entry));
 
 function entry(overrides: Partial<ScopeEntryDraft>): ScopeEntryDraft {
-  return { id: "e", classes: [], patterns: [], quota: 1, ...overrides };
+  return { id: "e", classes: [], patterns: [], ...overrides };
 }
 
 describe("globToRegExp", () => {
@@ -42,41 +42,34 @@ describe("expandPattern", () => {
 });
 
 describe("planScope", () => {
-  it("counts the cases of patterns and classes by their quotas", () => {
-    const plan = planScope(
-      [
-        entry({ patterns: ["2vessel_0obstacle_scenarios"], quota: 15 }),
-        entry({ classes: ["3vessel_0obstacle_scenarios/fec5"], quota: 4 }),
-      ],
-      catalog
-    );
+  it("counts the classes of patterns and names over every entry", () => {
+    const plan = planScope([entry({ patterns: ["2vessel_0obstacle_scenarios"] }), entry({ classes: ["3vessel_0obstacle_scenarios/fec5"] })], catalog);
     expect(plan.classes).toBe(4);
-    expect(plan.casesPlanned).toBe(3 * 15 + 4);
-    expect(plan.entries.map((item) => item.casesPlanned)).toEqual([45, 4]);
+    expect(plan.entries.map((item) => item.classes.length)).toEqual([3, 1]);
   });
 
   it("counts a class once, for the first entry that names it, and reports the repeats", () => {
     const plan = planScope(
-      [entry({ patterns: ["3vessel_*_scenarios"], quota: 2 }), entry({ classes: ["3vessel_0obstacle_scenarios/fec1", "4vessel_0obstacle_scenarios/fec1"], quota: 5 })],
+      [entry({ patterns: ["3vessel_*_scenarios"] }), entry({ classes: ["3vessel_0obstacle_scenarios/fec1", "4vessel_0obstacle_scenarios/fec1"] })],
       catalog
     );
     expect(plan.entries[0].classes).toHaveLength(2);
     expect(plan.entries[1].classes.map((item) => item.fec_id)).toEqual(["4vessel_0obstacle_scenarios/fec1"]);
     expect(plan.entries[1].duplicates).toEqual(["3vessel_0obstacle_scenarios/fec1"]);
-    expect(plan.casesPlanned).toBe(4 + 5);
+    expect(plan.classes).toBe(3);
   });
 
   it("does not count a class twice inside one entry", () => {
-    const plan = planScope([entry({ classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: ["3vessel_*_scenarios"], quota: 1 })], catalog);
+    const plan = planScope([entry({ classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: ["3vessel_*_scenarios"] })], catalog);
     expect(plan.classes).toBe(2);
     expect(plan.entries[0].duplicates).toEqual([]);
   });
 
-  it("reports unknown classes and patterns that match nothing, and a missing quota as zero cases", () => {
-    const plan = planScope([entry({ classes: ["x/y"], patterns: ["9vessel_*"], quota: null })], catalog);
+  it("reports unknown classes and patterns that match nothing", () => {
+    const plan = planScope([entry({ classes: ["x/y"], patterns: ["9vessel_*"] })], catalog);
     expect(plan.entries[0].unknownClasses).toEqual(["x/y"]);
     expect(plan.entries[0].emptyPatterns).toEqual(["9vessel_*"]);
-    expect(plan.casesPlanned).toBe(0);
+    expect(plan.classes).toBe(0);
   });
 });
 

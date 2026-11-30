@@ -2,8 +2,8 @@ import { useId, useState, type ReactNode } from "react";
 import type { CatalogParameter, StepMonitor } from "../../../domain/cluster/campaignApi";
 import { plural } from "../campaignFormat";
 import type { Reason } from "./reasons";
-import { constraintText, defaultText, monitorTip, parameterTip } from "./fieldTips";
-import { MAX_FAILURE_BUDGET } from "./wizardState";
+import { constraintText, defaultText, MONITOR_REPLICAS_TIP, monitorTip, parameterTip } from "./fieldTips";
+import { MAX_FAILURE_BUDGET, MAX_REPLICAS } from "./wizardState";
 
 /**
  * Form pieces of the wizard: labelled fields with their reasons, number inputs, and an input for each catalog parameter type.
@@ -182,7 +182,25 @@ export function TimeoutField({ id, label = "Timeout", value, onChange, tip, hint
   );
 }
 
-/** A step's failure budget: the new tries a failed or timed-out task gets in its case, with the tries that makes beside it. */
+/** A step's replicas: the tasks of it, each with a seed and tries of its own. */
+export function ReplicasField({ id, value, onChange, tip, hint, issues }: StepLimitFieldProps) {
+  return (
+    <Field label="Replicas" htmlFor={id} hint={hint} tip={tip} issues={issues}>
+      <NumberField id={id} integer min={1} max={MAX_REPLICAS} value={value} invalid={(issues?.length ?? 0) > 0} onChange={onChange} />
+    </Field>
+  );
+}
+
+/** The replicas of a step's monitor, which are always one: shown, not set. */
+export function MonitorReplicasField({ id }: { id: string }) {
+  return (
+    <Field label="Monitor replicas" htmlFor={id} hint="Always 1: a monitor judges each output once." tip={MONITOR_REPLICAS_TIP}>
+      <NumberField id={id} integer value={1} disabled onChange={() => undefined} />
+    </Field>
+  );
+}
+
+/** A step's failure budget: the new tries a failed or timed-out task gets, with the tries that makes beside it. */
 export function FailureBudgetField({ id, value, onChange, tip, hint, issues }: StepLimitFieldProps) {
   const inRange = value !== null && value >= 0 && value <= MAX_FAILURE_BUDGET;
   const note = inRange ? `up to ${plural(value + 1, "try", "tries")}` : undefined;

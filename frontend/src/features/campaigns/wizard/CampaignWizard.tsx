@@ -8,7 +8,7 @@ import { describeOperatorError, OperatorApiError, type OperatorClient } from "..
 import type { WorkerNodeView } from "../../../domain/cluster/schemas";
 import { planKey, planResources, requiredCapabilities, slotsByJobType, startBlocker, type ResourcePlan } from "../resourcePlan";
 import { useCatalogClasses, useCatalogStacks, useOperatorClient } from "../useCampaignData";
-import { buildCampaignMap, casesPerExploredFec, reviewStatusOf } from "./campaignMapModel";
+import { buildCampaignMap, reviewStatusOf } from "./campaignMapModel";
 import { CampaignMap, type MapTarget } from "./CampaignMap";
 import { buildCampaignConfig, configToYaml, type BuilderCatalog } from "./configBuilder";
 import { checkDraft } from "./draftChecks";
@@ -24,7 +24,7 @@ import { ExplorationStep } from "./ExplorationStep";
 import { ScenesStep } from "./ScenesStep";
 import { StepsStep } from "./StepsStep";
 import { inputKindOf, visibleWizardSteps } from "./stepPlan";
-import { taskTries } from "./stepTries";
+import { plannedPerFec, plannedUnit, stepTasks } from "./stepTries";
 import type { CatalogState, ClusterResources, StepProps } from "./stepTypes";
 import { TrajectoriesStep } from "./TrajectoriesStep";
 import { useValidation, validationFromError } from "./useValidation";
@@ -278,7 +278,10 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
       body = (
         <ReviewStep
           yaml={yaml}
-          tasks={taskTries(draft)}
+          steps={stepTasks(draft)}
+          unit={plannedUnit(draft)}
+          planned={plannedPerFec(draft)}
+          mergedQuotas={draft.mergedQuotas}
           validation={validation}
           current={validation.yaml === yaml}
           baseSeed={draft.policy.seed}
@@ -295,7 +298,7 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
           creating={creation.isPending}
           createMessage={createMessage}
           startBlocker={cluster.startBlocker}
-          explored={inputKindOf(draft.steps) === "explored" ? (draft.steps.length > 1 ? casesPerExploredFec(draft) : "the campaign ends with the list of FECs") : null}
+          explored={inputKindOf(draft.steps) === "explored"}
         />
       );
   }

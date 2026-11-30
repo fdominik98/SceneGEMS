@@ -4,7 +4,7 @@ import { workerNodeViewSchema } from "../../../domain/cluster/schemas";
 import { sampleCatalogClasses, sampleCatalogStacks } from "../../../test/fixtures/campaignCatalog";
 import { sampleWorkerNode } from "../../../test/fixtures/clusterViews";
 import { needLabel, type RequiredCapability, type ResourcePlan } from "../resourcePlan";
-import { buildCampaignMap, CARD_WIDTH, drawingOffset, plannedCases, reviewStatusOf, STAGE_HEIGHT, type MapContext, type MapFact } from "./campaignMapModel";
+import { buildCampaignMap, CARD_HEAD_HEIGHT, CARD_WIDTH, drawingOffset, FACT_HEIGHT, inputFecs, reviewStatusOf, STAGE_HEIGHT, type MapContext, type MapFact } from "./campaignMapModel";
 import { emptyDraft, emptyRun, WIZARD_STEPS, type InputItemDraft, type WizardDraft, type WizardStepId } from "./wizardState";
 
 const stacks = catalogStacksSchema.parse(sampleCatalogStacks);
@@ -111,15 +111,15 @@ describe("the chain of the map", () => {
 });
 
 describe("what the cards say", () => {
-  it("counts the catalog's FECs and the cases of the quotas, or what was named while the catalog is not loaded", () => {
+  it("counts the catalog's FECs, or what was named while the catalog is not loaded", () => {
     const draft = draftOf((next) => {
-      next.scope = [{ id: "s", classes: ["4vessel_0obstacle_scenarios/fec1"], patterns: ["2vessel_0obstacle_*"], quota: 2 }];
+      next.scope = [{ id: "s", classes: ["4vessel_0obstacle_scenarios/fec1"], patterns: ["2vessel_0obstacle_*"] }];
     });
     const input = (map: ReturnType<typeof buildCampaignMap>) => map.cards.find((card) => card.id === "input");
-    expect(texts(input(buildCampaignMap(draft, context()))?.facts ?? [])).toEqual(["4 FECs of the catalog", "8 cases to complete"]);
+    expect(texts(input(buildCampaignMap(draft, context()))?.facts ?? [])).toEqual(["4 FECs of the catalog"]);
     expect(texts(input(buildCampaignMap(draft, context({ classes: undefined })))?.facts ?? [])).toEqual(["1 FEC, 1 pattern"]);
-    expect(plannedCases(draft, classes)).toBe(8);
-    expect(plannedCases(draft, undefined)).toBeNull();
+    expect(inputFecs(draft, classes)).toBe(4);
+    expect(inputFecs(draft, undefined)).toBeNull();
   });
 
   it("asks for input while nothing is chosen, and counts scenario files and items by source", () => {
@@ -128,9 +128,10 @@ describe("what the cards say", () => {
     expect(empty.facts).toEqual([{ text: "Nothing chosen yet", tone: "warn" }]);
 
     const withFile = draftOf((draft) => {
-      draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "functional_scenario" }, quota: 3, uploadedAt: 0 }];
+      draft.input.scenarios = [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "c".repeat(64), size_bytes: 1, kind: "functional_scenario" }, uploadedAt: 0 }];
     });
-    expect(texts(inputCard(buildCampaignMap(withFile, context())).facts)).toEqual(["1 functional scenario", "3 cases to complete"]);
+    expect(texts(inputCard(buildCampaignMap(withFile, context())).facts)).toEqual(["1 functional scenario"]);
+    expect(inputFecs(withFile, classes)).toBe(1);
 
     const scenes = draftOf((draft) => {
       draft.steps = ["trajectory_generation", "simulation"];
@@ -175,9 +176,12 @@ describe("what the cards say", () => {
     expect(runs[1].facts[0].tone).toBe("warn");
   });
 
-  it("states the control node's check and the work planned on the review card", () => {
+  it("states the control node's check and the tasks planned per FEC on the review card, a line a step", () => {
     const draft = draftOf((next) => {
-      next.scope = [{ id: "s", classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 3 }];
+      next.scope = [{ id: "s", classes: ["3vessel_0obstacle_scenarios/fec1"], patterns: [] }];
+      next.scenes.replicas = 2;
+      next.trajectories.replicas = 3;
+      next.execution.replicas = 2;
       next.runs = [
         { ...emptyRun("kinematic.replay"), id: "r1" },
         { ...emptyRun("kinematic.replay"), id: "r2", repeats: 2 },
@@ -186,10 +190,35 @@ describe("what the cards say", () => {
     const review = buildCampaignMap(draft, context({ review: "accepted" })).cards.find((card) => card.id === "review");
     expect(review?.facts).toEqual([
       { text: "Accepted by the control node", tone: "ok" },
-      { text: "3 cases, 9 simulations", tone: "muted" },
+      { text: "Tasks per FEC:", tone: "muted" },
+      { text: "2 scene generation", tone: "muted" },
+      { text: "6 trajectory generation", tone: "muted" },
+      { text: "24 simulation", tone: "muted" },
     ]);
     const scenesOnly = buildCampaignMap({ ...draft, steps: ["scene_generation"] }, context({ review: "refused" })).cards.find((card) => card.id === "review");
-    expect(texts(scenesOnly?.facts ?? [])).toEqual(["Refused by the control node", "3 cases planned"]);
+    expect(texts(scenesOnly?.facts ?? [])).toEqual(["Refused by the control node", "Tasks per FEC:", "2 scene generation"]);
+  });
+
+  it("makes the review card as tall as its lines, and the drawing with it", () => {
+    const draft = draftOf((next) => {
+      next.steps = ["trajectory_generation", "simulation"];
+      next.input.items = [item("a", { file: "a.json" })];
+    });
+    const map = buildCampaignMap(draft, context());
+    const review = map.cards.find((card) => card.id === "review") as (typeof map.cards)[number];
+    expect(review.height).toBe(CARD_HEAD_HEIGHT + review.facts.length * FACT_HEIGHT);
+    expect(review.height).toBeGreaterThan(STAGE_HEIGHT);
+    expect(map.height).toBeGreaterThanOrEqual(review.y + review.height);
+    expect(review.y).toBe((map.height - review.height) / 2);
+  });
+
+  it("plans nothing on the review card while the input brings no FEC", () => {
+    const review = buildCampaignMap(draftOf(), context()).cards.find((card) => card.id === "review");
+    expect(texts(review?.facts ?? [])).toEqual(["Not checked on the control node"]);
+    // The catalog is not read yet: the tasks per FEC need no count of FECs
+    const named = draftOf((next) => void (next.scope[0].patterns = ["2vessel_*"]));
+    const unread = buildCampaignMap(named, context({ classes: undefined })).cards.find((card) => card.id === "review");
+    expect(texts(unread?.facts ?? [])).toEqual(["Not checked on the control node", "Tasks per FEC:", "1 scene generation", "1 trajectory generation", "1 simulation"]);
   });
 });
 
@@ -210,7 +239,7 @@ describe("the settings of the whole campaign", () => {
         draft.steps = ["trajectory_generation", "simulation"];
         draft.domain.custom = true;
         draft.policy.seed = 7;
-        draft.policy.maxCases = 100;
+        draft.policy.maxTasks = 100;
       }),
       context({ plan: plan([]) })
     );
@@ -293,8 +322,8 @@ describe("a campaign that explores the design space", () => {
     draftOf((draft) => {
       draft.steps = ["design_space_exploration", "scene_generation"];
       draft.exploration.specification = "class OS.";
-      draft.exploration.scope = "TS = 2, StaticObstacle = 0";
-      draft.exploration.quota = 2;
+      draft.exploration.scopes = ["TS = 2, StaticObstacle = 0"];
+      draft.scenes.replicas = 2;
       change(draft);
     });
 
@@ -311,20 +340,35 @@ describe("a campaign that explores the design space", () => {
     expect(map.edges.map((edge) => edge.id)).toEqual(["input->design_space_exploration", "design_space_exploration->scene_generation", "scene_generation->review"]);
   });
 
-  it("says the scope and the cap, and that the input and the cases come from the exploration", () => {
+  it("says the scope and the cap, that the input comes from the exploration and the tasks per explored FEC", () => {
     const map = buildCampaignMap(explores(), context());
     const card = (id: string) => map.cards.find((entry) => entry.id === id) as (typeof map.cards)[number];
     expect(texts(card("design_space_exploration").facts)).toEqual(["Scope TS = 2, StaticObstacle = 0", "At most 1000 FECs"]);
     expect(texts(card("input").facts)).toEqual(["None: the FECs come from the exploration"]);
-    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "2 cases per explored FEC"]);
-    expect(plannedCases(explores(), classes)).toBeNull();
+    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "Tasks per explored FEC:", "2 scene generation"]);
+    expect(inputFecs(explores(), classes)).toBeNull();
+    const alone = buildCampaignMap(explores((draft) => void (draft.steps = ["design_space_exploration"])), context());
+    expect(texts(alone.cards.find((entry) => entry.id === "review")?.facts ?? [])).toEqual(["Not checked on the control node", "The FECs are counted by the exploration"]);
+  });
+
+  it("counts several scopes, the cap and the replicas of each", () => {
+    const map = buildCampaignMap(
+      explores((draft) => {
+        draft.exploration.scopes = ["TS = 2", "TS = 3"];
+        draft.exploration.replicas = 3;
+      }),
+      context()
+    );
+    expect(texts(map.cards.find((entry) => entry.id === "design_space_exploration")?.facts ?? [])).toEqual(["2 scopes", "At most 1000 FECs per scope", "3 replicas per scope"]);
+    const bad = buildCampaignMap(explores((draft) => void (draft.exploration.scopes = ["TS = 2", ""])), context());
+    expect(bad.cards.find((entry) => entry.id === "design_space_exploration")?.facts[0]).toEqual({ text: "1 of 2 scopes not valid", tone: "warn" });
   });
 
   it("warns about a missing specification and an invalid scope, and says every FEC without a cap", () => {
     const map = buildCampaignMap(
       explores((draft) => {
         draft.exploration.specification = " ";
-        draft.exploration.scope = "TS = 3..1";
+        draft.exploration.scopes = ["TS = 3..1"];
         draft.exploration.maxFecs = null;
       }),
       context()

@@ -807,6 +807,38 @@
   align-self: flex-start;
 }
 
+/* The exploration's scopes, one box a row */
+.wiz-scopes,
+.wiz-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.wiz-scope-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wiz-scope-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.wiz-scope-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+/* A value another field sets, shown beside the one it is compared with */
+.wiz-readout {
+  font-size: var(--font-size-sm);
+  padding-block: var(--control-pad-y);
+}
+
 .wiz-unavailable {
   padding: var(--space-3) var(--space-5);
   border: 1px dashed var(--border-strong);

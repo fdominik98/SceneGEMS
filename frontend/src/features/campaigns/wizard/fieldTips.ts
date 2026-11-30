@@ -16,12 +16,29 @@ export function sentence(text: string | null | undefined): string {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
-/** The steps whose tasks have a timeout and a failure budget, as the wizard's pages are named. */
+/** The steps whose tasks have replicas, a timeout and a failure budget, as the wizard's pages are named. */
 export type LimitedStep = "exploration" | "scenes" | "trajectories" | "runs";
+
+/** What the replicas of a step do. */
+export const REPLICA_TIPS: Record<LimitedStep, string> = {
+  exploration:
+    "The replicas of the design space exploration task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is kept once. Replicas may run on different machines.",
+  scenes:
+    "The replicas of the scene generation task of each FEC: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, and none waits for another. Replicas may run on different machines.",
+  trajectories:
+    "The replicas of the trajectory generation task of each scene: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own runs. The straight generator draws no random numbers, so its replicas come out the same.",
+  runs: "The replicas of the simulation task of each run on each trajectory set: the same task again, each with a different seed. Repeats differ: they run the same seed again, for the repeatability calibration. Where the seed does not change a stack's result, every replica gives the same one.",
+};
+
+export const MONITOR_REPLICAS_TIP = "A monitor judges each output once and would give the same result again, so it always has one replica.";
+
+/** What a run's repeats do, and how they differ from the replicas. */
+export const REPEATS_TIP =
+  "How many times each replica of the run is simulated with the same seed. More than one measures how repeatable a bounded stack is (its calibration); each repeat is a run of its own in the results. Replicas differ: each of them takes another seed.";
 
 /** What the timeout of a step does. */
 export const TIMEOUT_TIPS: Record<LimitedStep, string> = {
-  exploration: "How long one try of the exploration may take, in seconds. It then ends with the FECs found so far, which counts as a success; only a try without any FEC fails.",
+  exploration: "How long one try of the exploration of one scope may take, in seconds. It then ends with the FECs found so far, which counts as a success; only a try without any FEC fails.",
   scenes: "How long one try of the scene generator may sample for one scene, in seconds. A scene that does not satisfy its FEC when the time is up is not valid, and the try fails.",
   trajectories: "How long one try of the trajectory generation may take, in seconds. The search then stops and returns its best plan; a plan cut short is not complete, and the try fails.",
   runs: "How long one try of each run may take, in seconds. Empty: each stack's own default, 600 s on the kinematic layer and 1800 s on ArduPilot SITL and Gazebo.",
@@ -30,12 +47,12 @@ export const TIMEOUT_TIPS: Record<LimitedStep, string> = {
 /** What the failure budget of a step does: which tasks start over, how often, and what happens when the last try fails. */
 export const FAILURE_BUDGET_TIPS: Record<LimitedStep, string> = {
   exploration:
-    "How many new tries an exploration that fails or finds no FEC in time gets, each with the same timeout and a new seed. One that ends because there is nothing to find is not tried again.",
+    "How many new tries an exploration that fails or finds no FEC in time gets, each with the same timeout and a new seed; every scope and replica has its own. One that ends because there is nothing to find is not tried again.",
   scenes:
-    "How many new tries a scene generation that fails, times out or gives no valid scene gets in the same case, each with the same timeout and a new seed. The scene monitor gets as many and keeps its seed. A case whose last try fails goes no further and is not replaced.",
+    "How many new tries a scene generation that fails, times out or gives no valid scene gets, each with the same timeout and a new seed; every replica has its own. The scene monitor gets as many and keeps its seed. A scene whose last try fails goes no further and is not replaced; the other replicas go on.",
   trajectories:
-    "How many new tries a trajectory generation that fails, times out or gives no complete plan gets in the same case, each with the same timeout and a new seed. The trajectory monitor gets as many and keeps its seed. A case whose last try fails goes no further and is not replaced; a campaign that ends with this step keeps the incomplete trajectories of the last try.",
-  runs: "How many new tries a run that fails or times out gets in the same case, each with the same timeout and the same seed. The run's monitor and the calibration get as many. A case whose last try fails is not replaced.",
+    "How many new tries a trajectory generation that fails, times out or gives no complete plan gets, each with the same timeout and a new seed; every replica has its own. The trajectory monitor gets as many and keeps its seed. A trajectory set whose last try fails goes no further and is not replaced; a campaign that ends with this step keeps the incomplete trajectories of the last try.",
+  runs: "How many new tries a run that fails or times out gets, each with the same timeout and the same seed; every replica has its own. The run's monitor and the calibration get as many. A run whose last try fails is not replaced.",
 };
 
 /** The tooltip of the time limit of a step's post hoc monitor. */
@@ -48,7 +65,7 @@ export const CALIBRATION_TIMEOUT_TIP =
 
 /** The tooltip of the monitor choice after a generation step. */
 export function monitorTip(output: string): string {
-  return `Whether the COLREGS monitor judges the ${output} once the step is done. Its monitor result summary (the rules each vessel pair passed or failed) shows in Campaign History and Results; the case goes on either way. It adds monitoring jobs to the campaign.`;
+  return `Whether the COLREGS monitor judges the ${output} once the step is done. Its monitor result summary (the rules each vessel pair passed or failed) shows in Campaign History and Results; the later steps run either way. It adds monitoring jobs to the campaign.`;
 }
 
 /** A catalog parameter's bounds in words ("at least 1, at most 10"). */

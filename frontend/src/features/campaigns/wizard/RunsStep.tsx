@@ -2,11 +2,12 @@ import { Disclosure } from "../../../components/Disclosure";
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import type { CatalogStack, CatalogStacks } from "../../../domain/cluster/campaignApi";
 import { findStack, supportsEnvironment } from "./configBuilder";
-import { FailureBudgetField, Field, FieldIssues, NumberField, ParameterInput, TimeoutField } from "./fields";
-import { CALIBRATION_TIMEOUT_TIP, FAILURE_BUDGET_TIPS, monitorTimeoutTip, sentence, TIMEOUT_TIPS } from "./fieldTips";
+import { plural } from "../campaignFormat";
+import { FailureBudgetField, Field, FieldIssues, MonitorReplicasField, NumberField, ParameterInput, ReplicasField, TimeoutField, Tip } from "./fields";
+import { CALIBRATION_TIMEOUT_TIP, FAILURE_BUDGET_TIPS, monitorTimeoutTip, REPEATS_TIP, REPLICA_TIPS, sentence, TIMEOUT_TIPS } from "./fieldTips";
 import { reasonsOfEntry, splitByField, type Reason } from "./reasons";
 import { StackPicker } from "./StackPicker";
-import { calibrates, monitorsRuns } from "./stepTries";
+import { calibrates, monitorsRuns, replicasOf } from "./stepTries";
 import type { CatalogState, StepProps } from "./stepTypes";
 import { emptyRun, newEntryId, type RunDraft } from "./wizardState";
 
@@ -171,10 +172,10 @@ function RunCard({
         </Field>
       </div>
       <div className="wiz-row">
-        <Field label="Seed" htmlFor={`run-seed-${run.id}`} hint="One seed for this run in every case. Leave it empty and the run takes the case seed, like the other steps." tip="One seed for this run in every case, so every case is simulated with the same randomness. Empty: the run takes the case seed (the base seed plus the case number), like the other steps." issues={byField.get("seed")}>
-          <NumberField id={`run-seed-${run.id}`} integer min={0} max={seedParameter?.maximum ?? undefined} placeholder="the case seed" value={run.seed} invalid={byField.has("seed")} onChange={(value) => onChange((item) => void (item.seed = value))} />
+        <Field label="Seed" htmlFor={`run-seed-${run.id}`} hint="A seed of this run's own, which its replicas count up from. Empty: the seeds come from the base seed, like those of the other steps." tip="A seed of this run's own for every trajectory set it simulates: replica 0 runs with it and each further replica counts up from it. Empty: the seeds come from the base seed of the Policy page, like those of the other steps." issues={byField.get("seed")}>
+          <NumberField id={`run-seed-${run.id}`} integer min={0} max={seedParameter?.maximum ?? undefined} placeholder="from the base seed" value={run.seed} invalid={byField.has("seed")} onChange={(value) => onChange((item) => void (item.seed = value))} />
         </Field>
-        <Field label="Repeats" htmlFor={`run-repeats-${run.id}`} hint={repeatsParameter?.description} tip="How many times the run is simulated with the same seed in every case. More than one measures how repeatable a bounded stack is (its calibration); each repeat is a run of its own in the results." issues={byField.get("repeats")}>
+        <Field label="Repeats" htmlFor={`run-repeats-${run.id}`} hint={repeatsParameter?.description} tip={REPEATS_TIP} issues={byField.get("repeats")}>
           <NumberField id={`run-repeats-${run.id}`} integer min={1} value={run.repeats} invalid={byField.has("repeats")} onChange={(value) => onChange((item) => void (item.repeats = value))} />
         </Field>
       </div>
@@ -210,7 +211,7 @@ function RunCard({
             headingLevel={5}
           >
             {group.optional && (
-              <label className="wiz-check" title={`Set these values for every case of the run. ${group.derived_when_absent ?? "Unticked, the group is left out of the config."}`}>
+              <label className="wiz-check" title={`Set these values for every task of the run. ${group.derived_when_absent ?? "Unticked, the group is left out of the config."}`}>
                 <input
                   type="checkbox"
                   checked={set}
@@ -224,7 +225,7 @@ function RunCard({
                     })
                   }
                 />
-                Set these values (the same for every case)
+                Set these values (the same for every task)
               </label>
             )}
             {!set && group.derived_when_absent && <p className="wiz-hint">{group.derived_when_absent}</p>}
@@ -322,20 +323,61 @@ function WavesInput({ waves, onChange, issues }: { waves: Record<string, unknown
   );
 }
 
+/** The repeats of every run in words, beside the step's replicas: "2", or "1 for run 1, 3 for run 2" where they differ. */
+function repeatsOfRuns(runs: readonly RunDraft[]): string {
+  const repeats = runs.map((run) => run.repeats ?? 1);
+  return new Set(repeats).size > 1 ? repeats.map((count, index) => `${count} for run ${index + 1}`).join(", ") : String(repeats[0] ?? 1);
+}
+
+/** How often each trajectory set is simulated: every run for every replica, and each of those as often as the run repeats. */
+function simulationsPerSet(draft: StepProps["draft"]): string {
+  const replicas = replicasOf(draft.execution.replicas);
+  const tasks = replicas * draft.runs.length;
+  const simulations = replicas * draft.runs.reduce((total, run) => total + (run.repeats ?? 1), 0);
+  const planned = `Each trajectory set gets ${plural(tasks, "simulation task")} (${plural(draft.runs.length, "run config")} x ${plural(replicas, "replica")})`;
+  return simulations === tasks ? `${planned}.` : `${planned}, ${plural(simulations, "simulation")} with the repeats.`;
+}
+
 /**
- * The simulation step's timeout and failure budget, the same for every run, with the monitor's time limit while a run
- * is judged post hoc and the calibration's while a run has repeats.
+ * The simulation step's replicas, timeout and failure budget, the same for every run, with the repeats of the runs
+ * beside the replicas, the monitor's time limit while a run is judged post hoc and the calibration's while a run has
+ * repeats.
  */
 function RunLimits({ draft, update, reasons }: StepProps) {
   const { execution } = draft;
   const monitored = monitorsRuns(draft);
   const repeated = calibrates(draft);
-  const { byField, rest } = splitByField(reasons, ["timeout_s", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), ...(repeated ? ["calibration_timeout_s"] : [])]);
+  const judged = draft.runs.some((run) => run.monitor !== "empty");
+  const { byField, rest } = splitByField(reasons, ["replicas", "timeout_s", "failure_budget", ...(monitored ? ["monitor_timeout_s"] : []), ...(repeated ? ["calibration_timeout_s"] : [])]);
 
   return (
-    <section className="wiz-subsection" aria-label="Tries and timeouts of the runs">
-      <h4 className="wiz-subhead">Tries and timeouts</h4>
-      <p className="meta wiz-explain">The same for every run. A new try keeps the seed; a case whose last try fails is not replaced.</p>
+    <section className="wiz-subsection" aria-label="Replicas, tries and timeouts of the runs">
+      <h4 className="wiz-subhead">Replicas, tries and timeouts</h4>
+      <p className="meta wiz-explain">The same for every run. A new try keeps the seed; a run whose last try fails is not replaced.</p>
+      <div className="wiz-row">
+        <ReplicasField
+          id="wiz-run-replicas"
+          value={execution.replicas}
+          hint="Replicas of each run's simulation task, each with a different seed."
+          tip={REPLICA_TIPS.runs}
+          issues={byField.get("replicas")}
+          onChange={(value) => update((next) => void (next.execution.replicas = value))}
+        />
+        <div className="wiz-field">
+          <span className="wiz-label">
+            <Tip tip={REPEATS_TIP}>Repeats</Tip>
+          </span>
+          <div className="wiz-control">
+            <output className="wiz-readout" aria-label="Repeats of the runs">
+              {repeatsOfRuns(draft.runs)}
+            </output>
+            <p className="wiz-hint wiz-field-hint">Set on each run above: the same seed again, for the repeatability calibration.</p>
+          </div>
+        </div>
+      </div>
+      <p className="wiz-plan" role="note">
+        Replicas run with other seeds, repeats with the same seed. {simulationsPerSet(draft)}
+      </p>
       <div className="wiz-row">
         <TimeoutField
           id="wiz-run-timeout"
@@ -349,7 +391,7 @@ function RunLimits({ draft, update, reasons }: StepProps) {
         <FailureBudgetField
           id="wiz-run-budget"
           value={execution.failureBudget}
-          hint="New tries of a failed or timed-out task, in the same case."
+          hint="New tries of a failed or timed-out task, for each replica."
           tip={FAILURE_BUDGET_TIPS.runs}
           issues={byField.get("failure_budget")}
           onChange={(value) => update((next) => void (next.execution.failureBudget = value))}
@@ -376,13 +418,14 @@ function RunLimits({ draft, update, reasons }: StepProps) {
             onChange={(value) => update((next) => void (next.execution.calibrationTimeoutS = value))}
           />
         )}
+        {judged && <MonitorReplicasField id="wiz-run-monitor-replicas" />}
       </div>
       <FieldIssues reasons={rest} />
     </section>
   );
 }
 
-/** Runs: one or more, each with a stack, a monitor, a seed, repeats and the stack's own parameters, then the step's tries and timeouts. */
+/** Runs: one or more, each with a stack, a monitor, a seed, repeats and the stack's own parameters, then the step's replicas, tries and timeouts. */
 export function RunsStep({ draft, update, reasons, catalog }: StepProps & { catalog: CatalogState }) {
   if (catalog.stacksLoading) {
     return <p className="meta" role="status">Loading the stacks the control node offers...</p>;
@@ -411,7 +454,7 @@ export function RunsStep({ draft, update, reasons, catalog }: StepProps & { cata
   return (
     <div className="wiz-step">
       <p className="meta wiz-explain">
-        Every case is simulated once per run (and per repeat). Add more runs to compare stacks, monitors or seeds on the same scenes.
+        Every trajectory set is simulated by each run, once per replica and repeat. Add more runs to compare stacks, monitors or seeds on the same scenes.
       </p>
       {draft.runs.map((run, index) => (
         <RunCard

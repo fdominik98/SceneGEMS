@@ -67,7 +67,6 @@ function scenarioOf(item: unknown): ScenarioFileDraft | null {
     fileName: scenario.name,
     name: scenario.name,
     ref: ref.data,
-    quota: typeof scenario.quota === "number" ? scenario.quota : 1,
     uploadedAt: null,
   };
 }

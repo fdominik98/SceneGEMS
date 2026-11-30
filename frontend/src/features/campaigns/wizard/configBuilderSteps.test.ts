@@ -17,7 +17,7 @@ const SHA_C = "c".repeat(64);
 function baseDraft(): WizardDraft {
   const draft = emptyDraft();
   draft.name = "partial";
-  draft.scope = [{ id: "s1", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [], quota: 2 }];
+  draft.scope = [{ id: "s1", classes: ["2vessel_0obstacle_scenarios/fec1"], patterns: [] }];
   draft.runs = [{ ...emptyRun("kinematic.usv_navigation", "post_hoc"), id: "r1", name: "usv" }];
   return draft;
 }
@@ -28,7 +28,6 @@ function scenario(overrides: Partial<ScenarioFileDraft> = {}): ScenarioFileDraft
     fileName: "my_head_on.problem",
     name: "my_head_on",
     ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" },
-    quota: 3,
     uploadedAt: 1,
     ...overrides,
   };
@@ -63,14 +62,14 @@ describe("buildCampaignConfig steps", () => {
     draft.trajectoryMonitor = "post_hoc";
     const config = buildCampaignConfig(draft, catalog);
     expect(Object.keys(config)).toEqual(["format", "name", "steps", "scope", "domain", "scene_generation", "resources", "policy"]);
-    expect(config.scene_generation).toEqual({ monitor: "post_hoc", timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 });
+    expect(config.scene_generation).toEqual({ monitor: "post_hoc", replicas: 1, timeout_s: 60, failure_budget: 2, monitor_timeout_s: 600 });
     expect(config.steps).toEqual(["scene_generation"]);
   });
 
   it("writes the scene section's limits while the campaign generates scenes, the monitor only while it is post hoc", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation", "trajectory_generation"];
-    expect(buildCampaignConfig(draft, catalog).scene_generation).toEqual({ timeout_s: 60, failure_budget: 2 });
+    expect(buildCampaignConfig(draft, catalog).scene_generation).toEqual({ replicas: 1, timeout_s: 60, failure_budget: 2 });
     draft.steps = ["trajectory_generation"];
     draft.input.items = [item()];
     expect(keysOf(draft)).not.toContain("scene_generation");
@@ -79,10 +78,10 @@ describe("buildCampaignConfig steps", () => {
   it("writes the trajectory monitor last in the trajectories section, only when it is post hoc", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation", "trajectory_generation"];
-    expect(buildCampaignConfig(draft, catalog).trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 1800, failure_budget: 2 });
+    expect(buildCampaignConfig(draft, catalog).trajectories).toEqual({ generator: "monitor_driven_rrt", timeout_s: 1800, failure_budget: 2, replicas: 1 });
     draft.trajectoryMonitor = "post_hoc";
     const trajectories = buildCampaignConfig(draft, catalog).trajectories as Record<string, unknown>;
-    expect(Object.keys(trajectories)).toEqual(["generator", "timeout_s", "monitor", "failure_budget", "monitor_timeout_s"]);
+    expect(Object.keys(trajectories)).toEqual(["generator", "timeout_s", "monitor", "failure_budget", "replicas", "monitor_timeout_s"]);
     expect(trajectories.monitor).toBe("post_hoc");
   });
 
@@ -147,16 +146,16 @@ describe("buildCampaignConfig input", () => {
     draft.steps = ["scene_generation"];
     draft.input.scenarios = [
       scenario(),
-      scenario({ id: "sc2", name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario", media_type: "application/json" }, quota: 1 }),
-      scenario({ id: "sc3", name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2 }),
+      scenario({ id: "sc2", name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario", media_type: "application/json" } }),
+      scenario({ id: "sc3", name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" } }),
     ];
     const config = buildCampaignConfig(draft, catalog);
     expect(Object.keys(config)).toEqual(["format", "name", "steps", "scope", "input", "domain", "scene_generation", "resources", "policy"]);
     expect(config.input).toEqual({
       functional_scenarios: [
-        { name: "my_head_on", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 3 },
-        { name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 1 },
-        { name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" }, quota: 2 },
+        { name: "my_head_on", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" } },
+        { name: "second", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" } },
+        { name: "third", ref: { sha256: SHA_C, size_bytes: 9, kind: "functional_scenario" } },
       ],
     });
   });
@@ -165,29 +164,29 @@ describe("buildCampaignConfig input", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
     draft.input.scenarios = [
-      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null, quota: 2 }),
+      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null }),
     ];
     const config = buildCampaignConfig(draft, catalog);
     expect(config.input).toEqual({
-      functional_scenarios: [{ name: "Two vessels FEC 3", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" }, quota: 2 }],
+      functional_scenarios: [{ name: "Two vessels FEC 3", ref: { sha256: SHA_A, size_bytes: 812, kind: "functional_scenario", media_type: "text/plain" } }],
     });
   });
 
   it("drops scope entries that name nothing while scenario files give the campaign something to run, and the scope when none is left", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1 }];
+    draft.scope = [{ id: "empty", classes: [], patterns: [] }];
     draft.input.scenarios = [scenario()];
     expect(keysOf(draft)).not.toContain("scope");
-    draft.scope.push({ id: "real", classes: ["a/b"], patterns: [], quota: 2 });
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ fecs: ["a/b"], quota: 2 }]);
+    draft.scope.push({ id: "real", classes: ["a/b"], patterns: [] });
+    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ fecs: ["a/b"] }]);
   });
 
   it("keeps an empty scope entry when there are no scenario files, so the control node and the draft check report it", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
-    draft.scope = [{ id: "empty", classes: [], patterns: [], quota: 1 }];
-    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{ quota: 1 }]);
+    draft.scope = [{ id: "empty", classes: [], patterns: [] }];
+    expect(buildCampaignConfig(draft, catalog).scope).toEqual([{}]);
   });
 
   it("takes scene items from Campaign History or files for trajectory generation, without a scope", () => {
@@ -233,6 +232,13 @@ describe("buildCampaignConfig input", () => {
     draft.input.items = [];
     draft.input.scenarios = [scenario()];
     expect(keysOf(draft)).not.toContain("input");
+  });
+
+  it("keeps an item's source by task, as format 4 names an output", () => {
+    const draft = baseDraft();
+    draft.steps = ["trajectory_generation"];
+    draft.input.items = [item({ source: { campaign_id: "c1", task_id: 41, step: "scene_generation" } })];
+    expect((buildCampaignConfig(draft, catalog).input as { items: { source: unknown }[] }).items[0].source).toEqual({ campaign_id: "c1", task_id: 41, step: "scene_generation" });
   });
 
   it("states the steps before the input and the input before the sections in the YAML text", () => {

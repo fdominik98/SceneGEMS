@@ -91,6 +91,13 @@ describe("validation result schema", () => {
     expect(parsed.fecs[0].failure_budget).toBeNull();
   });
 
+  it("reads an answer without the quotas, which a control node that plans tasks may leave out", () => {
+    const fecs = sampleValidationResult.fecs.map((entry) => ({ ...entry, quota: undefined }));
+    const parsed = validationResultSchema.parse({ ...sampleValidationResult, cases_planned: undefined, fecs });
+    expect(parsed.fecs.map((entry) => entry.quota)).toEqual([undefined, undefined]);
+    expect(parsed.cases_planned).toBeUndefined();
+  });
+
   it("requires valid to be true", () => {
     expect(validationResultSchema.safeParse({ ...sampleValidationResult, valid: false }).success).toBe(false);
   });
@@ -214,6 +221,11 @@ describe("config format 2 types", () => {
     expect(inputItemSourceSchema.safeParse({ campaign_id: "c1", case_id: 5, step: "monitor" }).success).toBe(false);
     expect(stepMonitorSchema.safeParse("live").success).toBe(false);
     expect(stepMonitorSchema.parse("post_hoc")).toBe("post_hoc");
+  });
+
+  it("reads an item source of format 4, which names the output by its task", () => {
+    expect(inputItemSourceSchema.parse({ campaign_id: "c1", task_id: 41, step: "simulation" })).toEqual({ campaign_id: "c1", task_id: 41, step: "simulation" });
+    expect(inputItemSourceSchema.safeParse({ campaign_id: "c1", step: "simulation" }).success).toBe(false);
   });
 
   it("types a format 2 config with its Phase 6 sections", () => {
