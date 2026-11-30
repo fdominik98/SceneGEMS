@@ -14,6 +14,7 @@ from scenegems_tool.subsystems.design_space_exploration.design_space import (
     count_instances,
     default_specification,
     exploration_hash,
+    explorations_hash,
     explored_fecs,
     parse_scope,
 )
@@ -174,3 +175,16 @@ def test_a_specification_without_a_model_gives_an_empty_list():
 def test_a_generator_result_without_sources_is_refused(result):
     with pytest.raises(ValueError, match="the model generator returned"):
         explored_fecs(result)
+
+
+def test_the_hash_of_several_scopes_pins_each_in_order_and_is_the_single_hash_for_one():
+    specification = "class A.\nclass B.\n"
+    assert explorations_hash(specification, ["A = 1, B = 0..2"]) == exploration_hash(specification, "A = 1, B = 0..2")
+    both = explorations_hash(specification, ["A = 1", "B = 0..2"])
+    assert both != explorations_hash(specification, ["B = 0..2", "A = 1"]), "the order numbers the FECs found"
+    assert both != exploration_hash(specification, "A = 1, B = 0..2") and both != explorations_hash(specification, ["A = 1"])
+    assert both == explorations_hash(specification.replace("\n", "\r\n"), ("A=1", " B = 0..2 "))
+    with pytest.raises(ScopeError, match="at least one scope"):
+        explorations_hash(specification, [])
+    with pytest.raises(ScopeError, match="is not a scope entry"):
+        explorations_hash(specification, ["A = 1", "B"])

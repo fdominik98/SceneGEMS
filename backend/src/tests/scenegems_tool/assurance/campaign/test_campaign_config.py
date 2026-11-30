@@ -13,13 +13,17 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     DEFAULT_FAILURE_BUDGET,
     DEFAULT_MONITOR_TIMEOUT_S,
     DEFAULT_OBSTACLE_TYPES_FILE,
+    DEFAULT_REPLICAS,
     DEFAULT_STEPS,
     DEFAULT_VESSEL_TYPES_FILE,
     HASHED_WORKER_NODES_KEY,
     LATEST_FORMAT,
     LEGACY_MAX_ATTEMPTS,
+    MAX_EXPLORATION_SCOPES,
     MAX_FAILURE_BUDGET,
+    MAX_REPLICAS,
     MAX_SEED,
+    REPLICA_SEED_STRIDE,
     TRY_SEED_STRIDE,
     CampaignConfig,
     CampaignConfigError,
@@ -35,6 +39,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     hashed_form,
     load_campaign_config,
     parse_campaign_config,
+    replica_seed,
     stack_with_retired_entry,
     try_seed,
     with_domain_defaults,
@@ -439,9 +444,12 @@ def test_input_with_scenarios_and_items():
         (_format2(input={"items": [dict(SCENE_ITEM, ref={"sha256": SHA, "kind": "scene"})]}), "input.items.0.ref.size_bytes: Field required"),
         (_format2(input={"items": [dict(SCENE_ITEM, ref={"sha256": SHA, "size_bytes": 1, "kind": "frames"})]}), "input.items.0.ref.kind"),
         (_format2(input={"items": [dict(SCENE_ITEM, ref={"sha256": SHA, "size_bytes": 1, "kind": "scene", "pointer": "best_scene"})]}), "a JSON pointer starts with '/'"),
-        (_format2(input={"items": [dict(SCENE_ITEM, source={"campaign_id": "c-1", "step": "scene_generation"})]}), "an item's source is {campaign_id, case_id, step} or {file}"),
+        (
+            _format2(input={"items": [dict(SCENE_ITEM, source={"campaign_id": "c-1", "step": "scene_generation"})]}),
+            "an item's source is {campaign_id, task_id, step} ({campaign_id, case_id, step} before format 4) or {file}",
+        ),
         (_format2(input={"items": [dict(SCENE_ITEM, source={"file": "a.json", "case_id": 3})]}), "an item comes from a file or from a campaign's output, not both"),
-        (_format2(input={"items": [dict(SCENE_ITEM, source={})]}), "an item's source is {campaign_id, case_id, step} or {file}"),
+        (_format2(input={"items": [dict(SCENE_ITEM, source={})]}), "an item's source is {campaign_id, task_id, step} ({campaign_id, case_id, step} before format 4) or {file}"),
         (_format2(input={"items": [dict(SCENE_ITEM, colour="blue")]}), "input.items.0.colour: Extra inputs are not permitted"),
     ],
 )
@@ -511,14 +519,25 @@ def test_the_hashes_cover_the_retired_steps_of_every_stack_but_an_attended_one()
 
 # Format 4: each step's tries and timeouts
 
-# The format 4 counterpart of STORED_MINIMAL, with the default presets of 2026-11-24 (see EXIT_CAMPAIGN_HASH)
-FORMAT_4_MINIMAL = {"format": 4, "name": "lab", "scope": [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "quota": 2}]}
-FORMAT_4_HASH = "b901dfd59122a952d2bb28824b8818f74421785a3fe655dfa7185a26626c8b98"
+# The format 4 counterpart of STORED_MINIMAL (its quota is the first step's replicas), with the default presets of 2026-11-24 (see EXIT_CAMPAIGN_HASH)
+FORMAT_4_MINIMAL = {"format": 4, "name": "lab", "scope": [{"fecs": ["2vessel_0obstacle_scenarios/fec0"]}], "scene_generation": {"replicas": 2}}
+FORMAT_4_HASH = "71beca902a6e17a9f90a27a39a8b8e20eaf42b8b79f052724348f609ab13099d"
 STEP_FIELDS = {
-    "scene_generation": {"timeout_s": 90, "failure_budget": 3, "monitor_timeout_s": 120.0},
-    "trajectories": {"failure_budget": 4, "monitor_timeout_s": 130.0},
-    "execution": {"timeout_s": 900.0, "failure_budget": 5, "monitor_timeout_s": 140.0, "calibration_timeout_s": 150.0},
+    "scene_generation": {"replicas": 2, "timeout_s": 90, "failure_budget": 3, "monitor_timeout_s": 120.0},
+    "trajectories": {"replicas": 3, "failure_budget": 4, "monitor_timeout_s": 130.0},
+    "execution": {"timeout_s": 900.0, "failure_budget": 5, "monitor_timeout_s": 140.0, "calibration_timeout_s": 150.0, "replicas": 4},
 }
+# A format 3 config with items, one an earlier campaign's output by its case, as the code before replicas hashed it
+FORMAT_3_ITEMS = {
+    "format": 3,
+    "name": "lab",
+    "steps": ["trajectory_generation", "simulation"],
+    "input": {"items": [SCENE_ITEM, {"name": "upload", "ref": {"sha256": SHA, "size_bytes": 5, "kind": "scene", "pointer": "/best_scene"}, "source": {"file": "head_on.json"}}]},
+}
+FORMAT_3_ITEMS_HASH = "0804cc8f0d19e17362dabf371c842d259208e3926cab1da88a6e161a7557a7f8"
+# A format 3 exploring config, as the code before several scopes hashed it
+FORMAT_3_EXPLORING = {"format": 3, "name": "lab", "steps": ["design_space_exploration", "scene_generation"], "design_space_exploration": {"scope": "TS = 2, StaticObstacle = 0"}}
+FORMAT_3_EXPLORING_HASH = "d09401c84303c273298fcd9a0dee3872d73f6e36200bb1d44a285b4862fe1c4f"
 
 
 def _format4(**sections) -> dict:
@@ -535,6 +554,7 @@ def test_format_4_gives_each_step_the_default_tries_and_timeouts():
     assert config.calibration_timeout_s == DEFAULT_CALIBRATION_TIMEOUT_S == 600.0
     assert config.trajectories.timeout_s == 1800.0
     assert (DEFAULT_FAILURE_BUDGET, MAX_FAILURE_BUDGET) == (2, 20)
+    assert [config.replicas_of(step) for step in CHAIN] == [1, 2, 1, 1] and config.first_step_replicas == 2  # the quota of STORED_MINIMAL
     with pytest.raises(ValueError, match="no monitor"):
         config.monitor_timeout_of(CampaignStep.DESIGN_SPACE_EXPLORATION)
 
@@ -547,13 +567,14 @@ def test_format_4_takes_each_steps_own_tries_and_timeouts():
 
 
 def test_format_4_writes_the_step_fields_and_leaves_out_what_they_replace():
-    config = campaign_config_from_dict(_format4(**STEP_FIELDS, input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "quota": 1}]}))
+    config = campaign_config_from_dict(_format4(**STEP_FIELDS, input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF}]}))
     stored = config.to_json()
-    assert stored["format"] == 4 and stored["scope"] == [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "patterns": [], "quota": 2}]
-    assert "failure_budget" not in stored["input"]["functional_scenarios"][0] and "scene_generation_timeout_s" not in stored["domain"]
+    assert stored["format"] == 4 and stored["scope"] == [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "patterns": []}]
+    assert set(stored["input"]["functional_scenarios"][0]) == {"name", "ref"} and "scene_generation_timeout_s" not in stored["domain"]
     assert stored["scene_generation"] == {"monitor": "empty", **STEP_FIELDS["scene_generation"]}
     assert {key: stored["trajectories"][key] for key in STEP_FIELDS["trajectories"]} == STEP_FIELDS["trajectories"]
     assert {key: value for key, value in stored["execution"].items() if key != "runs"} == STEP_FIELDS["execution"]
+    assert stored["policy"]["stop"] == {"max_tasks": None, "max_failed_verdicts": None, "max_duration_s": None}
     assert campaign_config_from_dict(stored) == config and campaign_config_from_dict(stored).config_hash() == config.config_hash()
 
 
@@ -562,24 +583,117 @@ def test_the_format_4_hash_is_pinned():
     config = campaign_config_from_dict(FORMAT_4_MINIMAL)
     assert config.config_hash() == FORMAT_4_HASH
     assert campaign_config_from_dict(config.to_json()).config_hash() == FORMAT_4_HASH
-    assert campaign_config_from_dict(dict(FORMAT_4_MINIMAL, format=3)).config_hash() != FORMAT_4_HASH
+    older = {"format": 3, "name": "lab", "scope": [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "quota": 2}]}
+    assert campaign_config_from_dict(older).config_hash() != FORMAT_4_HASH
+
+
+def test_the_hashes_of_format_3_items_and_explorations_are_pinned():
+    """The task_id of an item's source and the exploration's scopes, replicas and optional quota leave format 3's JSON as it was."""
+    items = campaign_config_from_dict(FORMAT_3_ITEMS)
+    assert items.config_hash() == FORMAT_3_ITEMS_HASH and campaign_config_from_dict(items.to_json()).config_hash() == FORMAT_3_ITEMS_HASH
+    assert items.to_json()["input"]["items"][0]["source"] == {"campaign_id": "c-1", "case_id": 12, "step": "scene_generation", "file": None}
+    exploring = campaign_config_from_dict(FORMAT_3_EXPLORING)
+    assert exploring.config_hash() == FORMAT_3_EXPLORING_HASH and campaign_config_from_dict(exploring.to_json()).config_hash() == FORMAT_3_EXPLORING_HASH
+    assert exploring.design_space_exploration.quota == 1 and set(exploring.to_json()["design_space_exploration"]) == {"specification", "scope", "max_fecs", "timeout_s", "quota", "failure_budget"}
+
+
+EXPLORATION = {"scopes": ["TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1"]}
+ITEM_BY_TASK = dict(SCENE_ITEM, source={"campaign_id": "c-1", "task_id": 40, "step": "scene_generation"})
 
 
 @pytest.mark.parametrize(
     "data, reason",
     [
-        (_format4(scope=[{"fecs": ["a/b"], "quota": 1, "failure_budget": 2}]), "scope.0.failure_budget: format 4 gives each step its own failure budget"),
-        (_format4(scope=[{"fecs": ["a/b"], "quota": 1}, {"fecs": ["a/c"], "quota": 1, "failure_budget": "unlimited"}]), "scope.1.failure_budget: format 4 gives each step"),
+        (_format4(scope=[{"fecs": ["a/b"], "failure_budget": 2}]), "scope.0.failure_budget: format 4 gives each step its own failure budget"),
+        (_format4(scope=[{"fecs": ["a/b"]}, {"fecs": ["a/c"], "failure_budget": "unlimited"}]), "scope.1.failure_budget: format 4 gives each step"),
         (
-            _format4(input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "quota": 1, "failure_budget": 0}]}),
+            _format4(input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "failure_budget": 0}]}),
             "input.functional_scenarios.0.failure_budget: format 4 gives each step its own failure budget",
         ),
         (_format4(domain={"scene_generation_timeout_s": 90}), "domain.scene_generation_timeout_s: format 4 names it scene_generation.timeout_s"),
-        (_format4(scope=[{"classes": ["a/b"], "quota": 1}]), "scope.0: format 4 calls them fecs, not classes"),
+        (_format4(scope=[{"classes": ["a/b"]}]), "scope.0: format 4 calls them fecs, not classes"),
+        (
+            _format4(scope=[{"fecs": ["a/b"]}, {"fecs": ["a/c"], "quota": 2}], input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF, "quota": 1}]}),
+            "scope.1.quota, input.functional_scenarios.0.quota: format 4 has no quota; the replicas of the first step's section set how many tasks each FEC starts",
+        ),
+        (
+            _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scope": "TS = 2", "quota": 2}),
+            "design_space_exploration.quota: format 4 has no quota",
+        ),
+        (
+            _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scope": "TS = 2"}),
+            "design_space_exploration.scope: format 4 lists the exploration's scopes under design_space_exploration.scopes",
+        ),
+        (_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={}), "design_space_exploration.scopes: format 4 explores at least one scope"),
+        (_format4(policy={"stop": {"max_cases": 3}}), "policy.stop.max_cases: format 4 names it policy.stop.max_tasks"),
+        (_format4(steps=["trajectory_generation"], scope=[], input={"items": [SCENE_ITEM]}), "input.items.0.source.case_id: format 4 names an earlier campaign's output by its task_id"),
     ],
 )
 def test_format_4_refuses_the_fields_the_step_fields_replace(data, reason):
     assert reason in _reasons(data)
+
+
+def test_format_4_counts_replicas_per_step_and_tasks_of_the_first_step():
+    config = campaign_config_from_dict(_format4(**STEP_FIELDS, policy={"stop": {"max_tasks": 12}}))
+    assert [config.replicas_of(step) for step in CHAIN] == [DEFAULT_REPLICAS, 2, 3, 4]  # the exploration it does not run has the default
+    assert config.first_step_replicas == 2 and config.max_tasks == 12 and config.exploration_scopes == ()
+    trajectories_first = campaign_config_from_dict(_format4(steps=["trajectory_generation", "simulation"], scope=[], trajectories={"replicas": 5}, input={"items": [ITEM_BY_TASK]}))
+    assert trajectories_first.first_step_replicas == 5 and trajectories_first.input.items[0].source.task_id == 40
+    assert trajectories_first.to_json()["input"]["items"][0]["source"] == {"campaign_id": "c-1", "task_id": 40, "step": "scene_generation", "file": None}
+    assert campaign_config_from_dict(FORMAT_4_MINIMAL).max_tasks is None
+
+
+def test_format_4_explores_several_scopes_each_with_its_replicas():
+    config = campaign_config_from_dict(_format4(steps=["design_space_exploration", "scene_generation"], scope=[], design_space_exploration=dict(EXPLORATION, replicas=3)))
+    section = config.design_space_exploration
+    assert config.exploration_scopes == section.explored_scopes == ("TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1")
+    assert (section.scope, section.quota, config.first_step_replicas, config.replicas_of(CampaignStep.SCENE_GENERATION)) == (None, None, 3, 2)
+    stored = config.to_json()["design_space_exploration"]
+    assert stored["scopes"] == list(config.exploration_scopes) and stored["replicas"] == 3 and not {"scope", "quota"} & set(stored)
+    assert campaign_config_from_dict(config.to_json()) == config
+    padded = campaign_config_from_dict(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": ["  TS = 2  "]}))
+    assert padded.exploration_scopes == ("TS = 2",)
+
+
+@pytest.mark.parametrize(
+    "scopes, reason",
+    [
+        (["TS = 2", "TS=2"], "scope 1 is scope 0 again: the scopes of an exploration must differ"),
+        (["TS = 2, StaticObstacle = 0", "TS = 1", "StaticObstacle = 0, TS = 2"], "scope 2 is scope 0 again"),
+        (["TS = 2", "TS = two"], "scope 1: 'TS = two' is not a scope entry"),
+        ([f"TS = {count}" for count in range(MAX_EXPLORATION_SCOPES + 1)], f"an exploration has at most {MAX_EXPLORATION_SCOPES} scopes, not {MAX_EXPLORATION_SCOPES + 1}"),
+    ],
+)
+def test_the_scopes_of_an_exploration_are_valid_and_distinct(scopes, reason):
+    assert reason in _reasons(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": scopes}))
+
+
+def test_an_exploration_takes_up_to_the_most_scopes():
+    scopes = [f"TS = {count}" for count in range(MAX_EXPLORATION_SCOPES)]
+    config = campaign_config_from_dict(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": scopes}))
+    assert len(config.exploration_scopes) == MAX_EXPLORATION_SCOPES == 20
+
+
+@pytest.mark.parametrize("value", [0, MAX_REPLICAS + 1, -1, 2.5, True, "many", None])
+@pytest.mark.parametrize("section", ["scene_generation", "trajectories", "execution"])
+def test_a_steps_replicas_are_a_number_of_tasks_up_to_the_cap(section, value):
+    reason = f"{section}.replicas: Value error, a step's replicas are a number of tasks from 1 to 100, not {value!r}"
+    assert reason in _reasons(_format4(**{section: {"replicas": value}}))
+
+
+def test_a_steps_replicas_take_one_and_the_cap():
+    config = campaign_config_from_dict(_format4(scene_generation={"replicas": 1}, trajectories={"replicas": MAX_REPLICAS}))
+    assert (config.replicas_of(CampaignStep.SCENE_GENERATION), config.replicas_of(CampaignStep.TRAJECTORY_GENERATION)) == (1, 100)
+    assert (MAX_REPLICAS, DEFAULT_REPLICAS) == (100, 1)
+    exploring = _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": ["TS = 1"], "replicas": 0})
+    assert "design_space_exploration.replicas: Value error, a step's replicas are a number of tasks from 1 to 100, not 0" in _reasons(exploring)
+
+
+def test_an_item_source_names_its_output_once():
+    both = _format4(steps=["trajectory_generation"], scope=[], input={"items": [dict(SCENE_ITEM, source={"campaign_id": "c-1", "case_id": 1, "task_id": 2, "step": "scene_generation"})]})
+    assert "an item's output is named by its task_id (format 4) or by its case_id (before format 4), not both" in _reasons(both)
+    file_and_task = _format4(steps=["trajectory_generation"], scope=[], input={"items": [dict(SCENE_ITEM, source={"file": "a.json", "task_id": 2})]})
+    assert "an item comes from a file or from a campaign's output, not both" in _reasons(file_and_task)
 
 
 @pytest.mark.parametrize(
@@ -607,6 +721,23 @@ def test_a_steps_failure_budget_takes_the_cap_and_none():
         (_format2(execution={"calibration_timeout_s": 60}), "execution.calibration_timeout_s need format 4"),
         (_with(execution={"timeout_s": 60}), "execution.timeout_s need format 4"),
         (_with(scene_generation={"failure_budget": 1}), "scene_generation need format 2"),
+        (
+            _format2(format=3, scope=[{"fecs": ["a/b"], "quota": 1}], scene_generation={"replicas": 2}, trajectories={"replicas": 2}, execution={"replicas": 2}),
+            "scene_generation.replicas, trajectories.replicas, execution.replicas need format 4",
+        ),
+        (_with(execution={"replicas": 1}), "execution.replicas need format 4"),
+        (_with(policy={"stop": {"max_tasks": 3}}), "policy.stop.max_tasks need format 4"),
+        (
+            _format2(format=3, steps=["design_space_exploration"], design_space_exploration={"scope": "TS = 1", "scopes": ["TS = 2"], "replicas": 2}),
+            "design_space_exploration.scopes, design_space_exploration.replicas need format 4",
+        ),
+        (_format2(format=3, steps=["design_space_exploration"], design_space_exploration={"scopes": ["TS = 2"]}), "design_space_exploration.scope: required before format 4"),
+        (_format2(steps=["trajectory_generation"], input={"items": [ITEM_BY_TASK]}), "input.items.0.source.task_id need format 4"),
+        (
+            _format2(format=3, scope=[{"fecs": ["a/b"]}], input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF}]}),
+            "scope.0.quota, input.functional_scenarios.0.quota: a quota is required before format 4",
+        ),
+        ({"name": "lab", "scope": [{"classes": ["a/b"]}]}, "scope.0.quota: a quota is required before format 4"),
     ],
 )
 def test_formats_1_to_3_refuse_the_step_fields(data, reason):
@@ -616,12 +747,16 @@ def test_formats_1_to_3_refuse_the_step_fields(data, reason):
 @pytest.mark.parametrize("config_format", [1, 2, 3])
 def test_formats_1_to_3_keep_their_json_their_class_budgets_and_the_job_retries(config_format):
     scope = [{("fecs" if config_format == 3 else "classes"): ["2vessel_0obstacle_scenarios/fec0"], "quota": 2, "failure_budget": 4}]
-    config = campaign_config_from_dict({"format": config_format, "name": "lab", "scope": scope, "domain": {"scene_generation_timeout_s": 90}})
+    config = campaign_config_from_dict({"format": config_format, "name": "lab", "scope": scope, "domain": {"scene_generation_timeout_s": 90}, "policy": {"stop": {"max_cases": 6}}})
     stored = config.to_json()
-    assert stored["scope"][0]["failure_budget"] == 4 and stored["domain"]["scene_generation_timeout_s"] == 90
-    assert not {"timeout_s", "failure_budget", "monitor_timeout_s"} & set(stored.get("scene_generation", {}))
-    assert not {"failure_budget", "monitor_timeout_s"} & set(stored["trajectories"])
+    assert stored["scope"][0]["failure_budget"] == 4 and stored["scope"][0]["quota"] == 2 and stored["domain"]["scene_generation_timeout_s"] == 90
+    assert not {"timeout_s", "failure_budget", "monitor_timeout_s", "replicas"} & set(stored.get("scene_generation", {}))
+    assert not {"failure_budget", "monitor_timeout_s", "replicas"} & set(stored["trajectories"])
     assert set(stored["execution"]) == {"runs"}
+    assert stored["policy"]["stop"] == {"max_cases": 6, "max_failed_verdicts": None, "max_duration_s": None}
+    # a stored campaign reads as a chain: each FEC's quota of first-step tasks, one task of every later step
+    assert config.first_step_replicas is None and [config.replicas_of(step) for step in CHAIN] == [DEFAULT_REPLICAS] * 4
+    assert config.max_tasks == 6 and config.exploration_scopes == ()
     assert not config.has_step_tries and config.max_attempts == LEGACY_MAX_ATTEMPTS == JobSubmission.model_fields["max_attempts"].default
     assert [config.failure_budget_of(step) for step in CHAIN] == [0, 0, 0, 0]
     assert (config.scene_timeout_s, config.run_timeout_s, config.calibration_timeout_s) == (90, None, 600.0)
@@ -636,3 +771,38 @@ def test_a_try_counts_the_case_seed_up_by_the_stride():
     assert len(seeds) == 20 * 21  # no two tries of the first cases share a seed
     with pytest.raises(ValueError, match="try indexes start at 0"):
         try_seed(42, -1)
+
+
+def test_a_replica_counts_its_parents_seed_up_by_the_stride_of_its_step():
+    assert REPLICA_SEED_STRIDE == {CampaignStep.TRAJECTORY_GENERATION: 100, CampaignStep.SIMULATION: 10_000}
+    assert replica_seed(42, CampaignStep.TRAJECTORY_GENERATION, 0) == 42  # replica 0 keeps its parent's seed, as a stored chain's case seed
+    assert replica_seed(42, CampaignStep.TRAJECTORY_GENERATION, 3) == 342 and replica_seed(42, CampaignStep.SIMULATION, 2) == 20_042
+    assert replica_seed(MAX_SEED, CampaignStep.SIMULATION, 1) == 9_999  # wrapped to 31 bits
+    assert (MAX_REPLICAS - 1) * (1 + REPLICA_SEED_STRIDE[CampaignStep.TRAJECTORY_GENERATION] + REPLICA_SEED_STRIDE[CampaignStep.SIMULATION]) < TRY_SEED_STRIDE
+
+
+def test_the_replicas_of_a_fec_and_their_tries_never_share_a_seed():
+    """Scene replica r (case seed + r), trajectory replica j of it, run replica k of that and try t of any: every seed apart."""
+    base = case_seed(7, "a/b", 0)
+    seeds = {
+        replica_seed(replica_seed(case_seed(7, "a/b", scene), CampaignStep.TRAJECTORY_GENERATION, trajectories), CampaignStep.SIMULATION, run)
+        for scene in range(MAX_REPLICAS)
+        for trajectories in range(MAX_REPLICAS)
+        for run in range(0, MAX_REPLICAS, 9)
+    }
+    assert len(seeds) == MAX_REPLICAS * MAX_REPLICAS * 12 and max(seeds) - base < TRY_SEED_STRIDE
+    assert not seeds & {try_seed(seed, 1) for seed in seeds}
+
+
+@pytest.mark.parametrize(
+    "step, index, reason",
+    [
+        (CampaignStep.SCENE_GENERATION, 1, "replicas of scene_generation are first-step replicas, whose seeds are case seeds"),
+        (CampaignStep.DESIGN_SPACE_EXPLORATION, 0, "replicas of design_space_exploration are first-step replicas"),
+        (CampaignStep.SIMULATION, MAX_REPLICAS, "replica indexes run from 0 to 99, got 100"),
+        (CampaignStep.TRAJECTORY_GENERATION, -1, "replica indexes run from 0 to 99, got -1"),
+    ],
+)
+def test_replica_seeds_need_a_later_step_and_an_index_in_range(step, index, reason):
+    with pytest.raises(ValueError, match=reason):
+        replica_seed(1, step, index)

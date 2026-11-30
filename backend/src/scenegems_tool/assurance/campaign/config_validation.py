@@ -12,7 +12,11 @@ simulation step). Every problem is reported with its reason; nothing is dropped 
 
 The result carries what creating the campaign needs: the config as JSON and its hash, and
 the classes with their pinned content hashes and quotas: catalog classes
-in scope order, then the functional scenarios given as content, then the items.
+in scope order, then the functional scenarios given as content, then the items. A class's quota
+is its entry's before config format 4 (an item's 1) and the first step's replicas from format 4
+on (campaign_inputs.class_quota). Until the task engine replaces cases, a format 4 campaign runs
+on cases this way: each class starts its first step's replicas as cases, and the replicas of the
+later steps are not used yet. The exploration class is pinned by every scope of the exploration.
 """
 
 from dataclasses import dataclass
@@ -32,7 +36,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     RunConfig,
     StackConfig,
 )
-from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, exploration_class_spec, item_class_spec, scenario_class_spec
+from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, class_quota, exploration_class_spec, item_class_spec, scenario_class_spec
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import OWN_SHIP_ASV_SYSTEMS
 from scenegems_tool.persistence.stores import ClassSpec
@@ -173,7 +177,7 @@ def resolve_run(run: RunConfig, run_index: int, resolver: StackResolver, attende
 
 
 def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[ClassSpec, ...], List[str]]:
-    """The classes of the scope in order, each once, with their entry's quota."""
+    """The classes of the scope in order, each once, with their entry's quota (the first step's replicas from format 4 on)."""
     reasons: List[str] = []
     chosen: Dict[str, Tuple[int, ClassSpec]] = {}
     for entry_index, entry in enumerate(config.scope):
@@ -199,7 +203,7 @@ def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[
                 content_hash=scenario_class.content_hash,
                 vessel_count=scenario_class.vessel_count,
                 obstacle_count=scenario_class.obstacle_count,
-                quota=entry.quota,
+                quota=class_quota(config, entry.quota),
             )
             chosen[scenario_class.class_id] = (entry_index, spec)
     return tuple(spec for _, spec in chosen.values()), reasons
@@ -241,12 +245,14 @@ def check_input(config: CampaignConfig) -> List[str]:
 
 
 def resolve_input(config: CampaignConfig, artifact_exists: Optional[ArtifactExists], read_artifact: Optional[ReadArtifact]) -> Tuple[Tuple[ClassSpec, ...], List[str]]:
-    """The classes of the functional scenarios given as content and of the items, read from the artifact store."""
+    """The classes of the functional scenarios given as content and of the items, read from the artifact store, with their quotas (class_quota)."""
     entries: List[Tuple[str, InputRef, Callable[[bytes], ClassSpec]]] = []
     for index, scenario in enumerate(config.input.functional_scenarios):
-        entries.append((f"input.functional_scenarios.{index} ({scenario.name})", scenario.ref, lambda content, scenario=scenario: scenario_class_spec(scenario, content)))
+        quota = class_quota(config, scenario.quota)
+        entries.append((f"input.functional_scenarios.{index} ({scenario.name})", scenario.ref, lambda content, scenario=scenario, quota=quota: scenario_class_spec(scenario, content, quota)))
+    item_quota = class_quota(config, 1)
     for index, item in enumerate(config.input.items):
-        entries.append((f"input.items.{index} ({item.name})", item.ref, lambda content, index=index, item=item: item_class_spec(index, item, content)))
+        entries.append((f"input.items.{index} ({item.name})", item.ref, lambda content, index=index, item=item: item_class_spec(index, item, content, item_quota)))
     if not entries:
         return (), []
     if artifact_exists is None or read_artifact is None:

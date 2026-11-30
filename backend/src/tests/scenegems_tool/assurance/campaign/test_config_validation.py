@@ -250,3 +250,39 @@ def test_a_format_1_config_validates_as_before():
     validated = validate_campaign_config(_config())
     assert [spec.class_id for spec in validated.classes] == [CLASS] and len(validated.runs) == 1
     assert "steps" not in validated.config_json
+
+
+# Format 4: replicas instead of quotas
+
+
+def _format4(steps, **sections):
+    return campaign_config_from_dict(dict({"format": 4, "name": "replicas", "steps": steps}, **sections))
+
+
+def _item_by_task(sha256=SCENE_SHA, kind="scene", name="an item", pointer=None):
+    return dict(_item(sha256, kind, name, pointer), source={"campaign_id": "c-1", "task_id": 4, "step": "scene_generation"})
+
+
+def test_format_4_fecs_take_the_scene_generations_replicas_as_their_quota():
+    scenario = {key: value for key, value in _scenario().items() if key not in ("quota", "failure_budget")}
+    config = _format4(["scene_generation"], scope=[{"fecs": [CLASS]}], input={"functional_scenarios": [scenario]}, scene_generation={"replicas": 3})
+    catalog_class, scenario_class = _validate(config).classes
+    assert (catalog_class.class_id, catalog_class.quota, scenario_class.class_id, scenario_class.quota) == (CLASS, 3, "scenario/my_head_on", 3)
+    assert _validate(config).total_quota == 6
+
+
+def test_format_4_items_take_their_first_steps_replicas_as_their_quota():
+    trajectories = _validate(_format4(["trajectory_generation"], input={"items": [_item_by_task(), _item_by_task(name="second")]}, trajectories={"replicas": 2}))
+    assert [(spec.class_id, spec.quota) for spec in trajectories.classes] == [("item/0", 2), ("item/1", 2)]
+    runs = _validate(_format4(["simulation"], input={"items": [_item_by_task(TRAJECTORIES_SHA, "trajectory_data", pointer="/trajectories")]}, execution={"replicas": 5}))
+    assert [spec.quota for spec in runs.classes] == [5]
+    default = _validate(_format4(["simulation"], input={"items": [_item_by_task(TRAJECTORIES_SHA, "trajectory_data", pointer="/trajectories")]}))
+    assert [spec.quota for spec in default.classes] == [1]
+
+
+def test_the_later_steps_replicas_do_not_change_the_classes_until_the_task_engine():
+    config = _format4(
+        list(("scene_generation", "trajectory_generation", "simulation")), scope=[{"fecs": [CLASS]}], trajectories={"generator": "straight", "timespan_s": 10, "replicas": 4}, execution={"replicas": 5}
+    )
+    (spec,) = validate_campaign_config(config).classes
+    assert spec.quota == 1, "each FEC starts its first step's replicas (1) as cases; the later steps' replicas are not used yet"

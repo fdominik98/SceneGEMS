@@ -15,10 +15,11 @@ from scenegems_tool.assurance.campaign.campaign_config import (
 from scenegems_tool.assurance.campaign.campaign_inputs import exploration_class_spec, explored_class_id, explored_class_spec, is_explored_class
 from scenegems_tool.persistence.schema import PipelineStage
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
-from scenegems_tool.subsystems.design_space_exploration.design_space import exploration_hash
+from scenegems_tool.subsystems.design_space_exploration.design_space import exploration_hash, explorations_hash
 
 SPECIFICATION = "class A.\nclass B.\n"
 SECTION = {"specification": SPECIFICATION, "scope": "A = 1, B = 0..2"}
+FORMAT_4_SECTION = {"specification": SPECIFICATION, "scopes": ["A = 1, B = 0..2"]}  # SECTION as format 4 writes it
 CATALOG_SCOPE = [{"fecs": ["2vessel_0obstacle_scenarios/fec0"], "quota": 1}]
 
 
@@ -44,7 +45,7 @@ def test_the_section_has_defaults_and_keeps_the_text_with_lf_line_endings():
 @pytest.mark.parametrize(
     "section, reason",
     [
-        ({"specification": SPECIFICATION}, "design_space_exploration.scope: Field required"),
+        ({"specification": SPECIFICATION}, "design_space_exploration.scope: required before format 4"),
         ({"specification": " \n", "scope": "A = 1"}, "the specification is empty"),
         ({"specification": SPECIFICATION, "scope": "A"}, "'A' is not a scope entry"),
         ({"specification": SPECIFICATION, "scope": "A = 2..1"}, "the upper bound 1 is below the lower bound 2"),
@@ -77,7 +78,8 @@ def test_the_exploration_preset_explores_the_default_specification():
     assert "specification" not in preset.config["design_space_exploration"]
     config = campaign_config_from_dict(preset.config)
     assert config.steps == CHAIN and config.design_space_exploration.specification == default_specification()
-    assert config.design_space_exploration.scope == "TS = 2, StaticObstacle = 0"
+    assert config.design_space_exploration.scopes == ("TS = 2, StaticObstacle = 0",) and config.exploration_scopes == ("TS = 2, StaticObstacle = 0",)
+    assert config.design_space_exploration.scope is None and config.first_step_replicas == 1  # one exploration, as its quota of 1 was every explored FEC's
 
 
 def test_the_step_needs_its_section_and_format_2_or_later():
@@ -148,11 +150,11 @@ def test_explored_classes_are_numbered_and_take_the_sections_quota_alone():
 
 
 def test_from_format_4_on_the_failure_budget_is_the_explorations_own_tries():
-    config = campaign_config_from_dict(exploring(format=4))
+    config = campaign_config_from_dict(exploring(format=4, section=FORMAT_4_SECTION))
     assert config.design_space_exploration.failure_budget == DEFAULT_FAILURE_BUDGET == config.failure_budget_of(CampaignStep.DESIGN_SPACE_EXPLORATION)
     assert config.to_json()["design_space_exploration"]["failure_budget"] == DEFAULT_FAILURE_BUDGET  # filled in, so the hash pins it
     assert campaign_config_from_dict(config.to_json()) == config
-    own = campaign_config_from_dict(exploring(format=4, section={**SECTION, "failure_budget": 5}))
+    own = campaign_config_from_dict(exploring(format=4, section={**FORMAT_4_SECTION, "failure_budget": 5}))
     assert own.failure_budget_of(CampaignStep.DESIGN_SPACE_EXPLORATION) == 5
     # before format 4 it is every explored FEC's, 0 when left out, and the exploration gets no tries of its own
     legacy = campaign_config_from_dict(exploring(section={**SECTION, "failure_budget": "unlimited"}))
@@ -163,11 +165,31 @@ def test_from_format_4_on_the_failure_budget_is_the_explorations_own_tries():
 @pytest.mark.parametrize("budget", ["unlimited", MAX_FAILURE_BUDGET + 1])
 def test_a_format_4_exploration_has_a_number_of_tries_as_its_budget(budget):
     with pytest.raises(CampaignConfigError) as refused:
-        campaign_config_from_dict(exploring(format=4, section={**SECTION, "failure_budget": budget}))
+        campaign_config_from_dict(exploring(format=4, section={**FORMAT_4_SECTION, "failure_budget": budget}))
     assert any(
         f"design_space_exploration.failure_budget: from format 4 on it is the exploration's own; a step's failure budget is a number of new tries from 0 to 20, not {budget!r}" in reason
         for reason in refused.value.reasons
     )
+
+
+def test_a_format_4_exploration_is_pinned_by_every_scope_and_its_fecs_take_its_replicas():
+    section = {**FORMAT_4_SECTION, "scopes": ["A = 1, B = 0..2", "A = 2"], "replicas": 3}
+    validated = validate_campaign_config(campaign_config_from_dict(exploring(format=4, section=section)))
+    (spec,) = validated.classes
+    assert (spec.class_id, spec.quota) == (EXPLORATION_CLASS_ID, 1), "until the task engine the exploration is one case"
+    assert spec.content_hash == explorations_hash(SPECIFICATION, ["A = 1, B = 0..2", "A = 2"]) != exploration_hash(SPECIFICATION, "A = 1, B = 0..2")
+    explored = explored_class_spec(0, "c" * 64, 2, 0, validated.config.design_space_exploration)
+    assert explored.quota == 3, "an explored FEC starts the first step's replicas as cases"
+    # one scope pins the exploration as format 3 did, so a stored campaign and its format 4 copy explore the same
+    single = validate_campaign_config(campaign_config_from_dict(exploring(format=4, section=FORMAT_4_SECTION))).classes[0]
+    assert single.content_hash == validate_campaign_config(campaign_config_from_dict(exploring())).classes[0].content_hash
+
+
+def test_a_format_4_exploration_writes_its_scopes_and_replicas_and_reads_back_equal():
+    config = campaign_config_from_dict(exploring(format=4, section={**FORMAT_4_SECTION, "replicas": 2}))
+    stored = config.to_json()["design_space_exploration"]
+    assert stored == {"specification": SPECIFICATION, "scopes": ["A = 1, B = 0..2"], "replicas": 2, "max_fecs": 1000, "timeout_s": 600.0, "failure_budget": DEFAULT_FAILURE_BUDGET}
+    assert campaign_config_from_dict(config.to_json()) == config and config.replicas_of(CampaignStep.DESIGN_SPACE_EXPLORATION) == 2
 
 
 def test_a_campaign_explores_once_whatever_the_queue_caps():

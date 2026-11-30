@@ -167,12 +167,19 @@ class PayloadBuilder:
 
     # Payloads
 
-    def design_space_exploration(self, case_seed: int) -> Dict[str, Any]:
-        """The exploration of the config's specification within its scope; the seed fixes the order the FECs are found in."""
+    def design_space_exploration(self, case_seed: int, scope_index: int = 0) -> Dict[str, Any]:
+        """The exploration of the config's specification within one of its scopes (exploration_scopes); the seed fixes the order the FECs are found in.
+
+        The payload's scopes are the entries of that one scope, as the generator takes them. Until
+        the task engine starts one exploration per scope, a campaign explores its first scope.
+        """
         section = self.config.design_space_exploration
         if section is None:
             raise PayloadError("the campaign has no design_space_exploration section")
-        payload: Dict[str, Any] = {"problem": section.specification, "scopes": list(parse_scope(section.scope)), "random_seed": case_seed, "timeout_s": section.timeout_s}
+        scopes = self.config.exploration_scopes
+        if not 0 <= scope_index < len(scopes):
+            raise PayloadError(f"the exploration has {len(scopes)} scopes, no scope {scope_index}")
+        payload: Dict[str, Any] = {"problem": section.specification, "scopes": list(parse_scope(scopes[scope_index])), "random_seed": case_seed, "timeout_s": section.timeout_s}
         if section.max_fecs is not None:
             payload["max_models"] = section.max_fecs
         return payload

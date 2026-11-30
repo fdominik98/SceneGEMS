@@ -87,3 +87,42 @@ def test_presets_are_the_yaml_files_of_the_folder_in_number_order(tmp_path):
     (tmp_path / "readme.txt").write_text("not a preset", encoding="utf-8")
     assert [(preset.preset_id, preset.name, preset.description) for preset in builtin_presets(tmp_path)] == [("2_first", "first", "the first"), ("10_later", "later", "")]
     assert builtin_presets(tmp_path / "missing") == ()
+
+
+# The quota every FEC of a preset had before replicas, now its first step's replicas
+FIRST_STEP_REPLICAS = {
+    "01_smoke_test": 1,
+    "02_two_vessel_encounters": 5,
+    "03_three_vessel_encounters": 3,
+    "04_four_vessel_encounters": 1,
+    "05_usv_navigation_comparison": 3,
+    "06_ardupilot_sitl_replay": 2,
+    "07_sitl_repeatability": 2,
+    "08_gazebo_replay": 1,
+    "09_scene_generation_coverage": 1,
+    "10_trajectory_planning_check": 2,
+    "11_simulate_saved_trajectories": 1,
+    "12_usv_navigation_straight_low_tcpa": 1,
+    "13_design_space_exploration": 1,
+    "14_moos_ivp_comparison": 3,
+}
+
+
+def test_the_shipped_presets_count_their_first_steps_replicas_instead_of_quotas():
+    presets = builtin_presets()
+    assert {preset.preset_id for preset in presets} == set(FIRST_STEP_REPLICAS)
+    for preset in presets:
+        data = preset.config
+        assert all("quota" not in entry for entry in data.get("scope", [])), preset.preset_id
+        config = parse_campaign_config(yaml.safe_dump(data))
+        assert config.first_step_replicas == FIRST_STEP_REPLICAS[preset.preset_id], preset.preset_id
+        assert all(config.replicas_of(step) == 1 for step in config.steps[1:]), preset.preset_id
+        if config.first_step == CampaignStep.SCENE_GENERATION:
+            assert data["scene_generation"]["replicas"] == config.first_step_replicas, preset.preset_id
+            assert {spec.quota for spec in validate_campaign_config(config).classes} == {config.first_step_replicas}, preset.preset_id
+
+
+def test_the_exploration_preset_lists_its_scopes():
+    (preset,) = [preset for preset in builtin_presets() if preset.preset_id == "13_design_space_exploration"]
+    section = preset.config["design_space_exploration"]
+    assert section["scopes"] == ["TS = 2, StaticObstacle = 0"] and section["replicas"] == 1 and not {"scope", "quota"} & set(section)
