@@ -255,6 +255,9 @@ def test_the_trajectory_generators_list_their_parameters_by_wire_key_with_the_se
     assert straight["params_field"] is None
     for generator in generators.values():
         assert {parameter["key"]: parameter["default"] for parameter in generator["common_parameters"]} == {"timeout_s": TrajectoriesConfig.model_fields["timeout_s"].default}
+        # The step's limit stops the search with its best plan; the search's own timeout can only stop it earlier
+        assert "returns its best plan" in generator["common_parameters"][0]["description"]
+    assert "earlier" in parameters["timeout"]["description"] and "step's timeout_s when absent" in parameters["timeout"]["description"]
 
 
 def test_the_run_fields_name_the_defaults_of_the_run_config(stacks):

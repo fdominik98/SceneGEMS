@@ -8,6 +8,7 @@ import {
   countByState,
   COVERAGE_PAGE,
   filterAndSortClasses,
+  hasClassBudgets,
   runIndexes,
   runVerdicts,
   type ClassFilter,
@@ -16,12 +17,12 @@ import {
 } from "./campaignModel";
 import { ProgressBar, ToneBadge } from "./campaignParts";
 
-const CLASS_STATE_TONE: Record<ClassView["state"], Tone> = { open: "info", complete: "ok", abandoned: "bad" };
-const CLASS_STATE_LABEL: Record<ClassView["state"], string> = { open: "Open", complete: "Complete", abandoned: "Abandoned" };
+const CLASS_STATE_TONE: Record<ClassView["state"], Tone> = { open: "info", complete: "ok", partial: "warn", abandoned: "bad" };
+const CLASS_STATE_LABEL: Record<ClassView["state"], string> = { open: "Open", complete: "Complete", partial: "Partial", abandoned: "Abandoned" };
 
 const COLUMNS: { key: CoverageSortKey; label: string; title: string }[] = [
   { key: "class", label: "FEC", title: "Catalog order" },
-  { key: "state", label: "State", title: "Open, complete or abandoned" },
+  { key: "state", label: "State", title: "Open, complete, partial (every case ended, fewer than the quota complete) or abandoned" },
   { key: "progress", label: "Complete of quota", title: "Cases with a monitor result summary for every run, against the quota" },
   { key: "dropped", label: "Dropped", title: "Cases that could not be completed and count against the failure budget" },
   { key: "budget", label: "Budget left", title: "Failure budget left before the FEC is abandoned" },
@@ -63,13 +64,16 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
   };
 
   const visible = rows.slice(0, limit);
+  // A control node with failure budgets per step sends no budget of cases per FEC: no column for it then
+  const budgets = hasClassBudgets(classes);
+  const columns = budgets ? COLUMNS : COLUMNS.filter((column) => column.key !== "budget");
 
   return (
     <section className="panel camp-coverage" aria-label="Coverage per FEC">
       <div className="camp-section-head">
         <h3>Coverage per FEC</h3>
         <div className="camp-filters" role="group" aria-label="Filter FECs by state">
-          {(["all", "open", "complete", "abandoned"] as const).map((key) => (
+          {(["all", "open", "complete", "partial", "abandoned"] as const).filter((key) => key !== "partial" || counts.partial > 0).map((key) => (
             <button key={key} type="button" className={`camp-chip${state === key ? " camp-chip--on" : ""}`} aria-pressed={state === key} onClick={() => setState(key)}>
               {key === "all" ? "All" : CLASS_STATE_LABEL[key]} {counts[key]}
             </button>
@@ -86,7 +90,7 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
           <table className="camp-table camp-table--dense">
             <thead>
               <tr>
-                {COLUMNS.map((column) => (
+                {columns.map((column) => (
                   <th key={column.key} title={column.title} aria-sort={sort === column.key ? (descending ? "descending" : "ascending") : "none"}>
                     <button type="button" className="camp-sort" onClick={() => sortBy(column.key)}>
                       {column.label}
@@ -125,7 +129,7 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                       <ProgressBar
                         compact
                         fraction={classProgress(entry)}
-                        tone={entry.state === "complete" ? "ok" : entry.state === "abandoned" ? "bad" : "info"}
+                        tone={entry.state === "complete" ? "ok" : entry.state === "abandoned" ? "bad" : entry.state === "partial" ? "warn" : "info"}
                         label={
                           closedWithoutCases(entry) ? (
                             "no cases needed"
@@ -138,7 +142,7 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                       />
                     </td>
                     <td className={`camp-num${entry.dropped > 0 ? " camp-num--warn" : ""}`}>{entry.dropped}</td>
-                    {entry.failure_budget === null || entry.failure_budget_left === null ? (
+                    {!budgets ? null : entry.failure_budget === null || entry.failure_budget_left === null || entry.failure_budget === undefined || entry.failure_budget_left === undefined ? (
                       <td className="camp-num" title="Never abandoned: dropped and failed cases are replaced until the quota is complete">
                         unlimited
                       </td>

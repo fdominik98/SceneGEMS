@@ -395,7 +395,13 @@ def _search_parameters() -> List[Dict[str, Any]]:
     search = MonitorGuidedPlanner
     described = [
         parameter("timeStep", "integer", "time step of the generated trajectories", TIME_STEP, unit="s", minimum=1),
-        parameter("timeout", "number", "wall-clock limit of the search; the best path so far is returned when it ends. No limit when absent", unit="s", exclusive_minimum=0.0),
+        parameter(
+            "timeout",
+            "number",
+            "an earlier wall-clock stop of the search than the step's timeout_s; the best path so far is returned then. The step's timeout_s when absent",
+            unit="s",
+            exclusive_minimum=0.0,
+        ),
         parameter("maxIterations", "integer", "seed steps the planner may take; the plan ends there. No limit when absent", minimum=1),
         parameter(
             "directionThreshold",
@@ -418,7 +424,16 @@ def trajectory_generators_view() -> List[Dict[str, Any]]:
     from scenegems_tool.assurance.campaign.campaign_config import TrajectoriesConfig
 
     timeout_s = TrajectoriesConfig.model_fields["timeout_s"].default
-    common = [parameter("timeout_s", "number", "how long a trajectory generation job may take", timeout_s, unit="s", exclusive_minimum=0.0)]
+    common = [
+        parameter(
+            "timeout_s",
+            "number",
+            "the step's time limit: the search stops there and returns its best plan, which is not complete when the limit cut it short",
+            timeout_s,
+            unit="s",
+            exclusive_minimum=0.0,
+        )
+    ]
     return [
         {
             "id": "monitor_driven_rrt",

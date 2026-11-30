@@ -12,7 +12,7 @@ from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.relation import Relation
 from concrete_level.trajectory_generation import monitor_guided_planner
 from concrete_level.trajectory_generation.maneuvering_domain import CorridorShape
-from concrete_level.trajectory_generation.monitor_guided_planner import MonitorGuidedPlanner
+from concrete_level.trajectory_generation.monitor_guided_planner import STOPPED_BY_MAX_ITERATIONS, STOPPED_BY_SIGNAL, MonitorGuidedPlanner
 from concrete_level.trajectory_generation.seed_trajectory import build_seed_nodes, repair_window
 from concrete_level.trajectory_generation.trajectory_builder import TrajectoryBuilder
 from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode
@@ -69,13 +69,38 @@ class TestSeedAsThePlan:
         assert previews[-1] == (len(trajectories), iterations)
 
     def test_the_seed_stops_at_the_iteration_limit(self):
-        trajectories, iterations = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene, max_iterations=5).plan_trajectory()
+        planner = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene, max_iterations=5)
+        trajectories, iterations = planner.plan_trajectory()
         assert (len(trajectories), iterations) == (6, 5)
+        assert (planner.plan_finished, planner.stopped_by) == (False, STOPPED_BY_MAX_ITERATIONS), "cut short: no complete plan"
 
     def test_a_termination_signal_leaves_the_start_scene_only(self):
         planner = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene, termination_signal=lambda: True)
         trajectories, iterations = planner.plan_trajectory()
         assert (len(trajectories), iterations) == (1, 0)
+        assert (planner.plan_finished, planner.stopped_by) == (False, STOPPED_BY_SIGNAL)
+
+    def test_a_plan_that_ends_on_its_own_is_finished(self):
+        planner = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene)
+        assert not planner.plan_finished  # nothing planned yet
+        planner.plan_trajectory()
+        assert (planner.plan_finished, planner.stopped_by) == (True, None)
+
+    def test_no_preview_is_built_while_none_is_due(self, monkeypatch):
+        """A preview of a long path costs as much as the path: building one for every step the observer then dropped made the planning quadratic."""
+        previews = _Previews()
+        planner = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene, observer=previews, preview_due=lambda: False)
+        built = []
+        original = planner._trajectories_from_nodes
+        monkeypatch.setattr(planner, "_trajectories_from_nodes", lambda nodes: built.append(len(nodes)) or original(nodes))
+        trajectories, _ = planner.plan_trajectory()
+        assert previews == [] and built == [len(trajectories)], "only the plan itself is built"
+
+    def test_previews_are_built_when_they_are_due(self):
+        previews = _Previews()
+        due = iter([True, False, False, True] + [False] * 1000)
+        trajectories, iterations = _planner(encounter_trajectories("crossing_from_starboard", 60).initial_scene, observer=previews, preview_due=lambda: next(due)).plan_trajectory()
+        assert previews == [(2, 1), (5, 4)]
 
 
 class TestRepair:

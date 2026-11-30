@@ -109,6 +109,7 @@ export function campaignTotals(classes: readonly ClassView[]): CampaignTotals {
     fecs_open: classes.filter((entry) => entry.state === "open").length,
     fecs_complete: classes.filter((entry) => entry.state === "complete").length,
     fecs_abandoned: classes.filter((entry) => entry.state === "abandoned").length,
+    fecs_partial: classes.filter((entry) => entry.state === "partial").length,
     quota: sum((entry) => entry.quota),
     complete: sum((entry) => entry.complete),
     dropped: sum((entry) => entry.dropped),

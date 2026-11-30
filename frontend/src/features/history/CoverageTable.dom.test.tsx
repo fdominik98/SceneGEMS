@@ -45,4 +45,34 @@ describe("the coverage per FEC", () => {
     expect(within(rowOf("done")).getByText("Complete")).toHaveAttribute("title", "1 complete cases up to index 1");
     expect(within(rowOf("spent")).getByText("4 dropped or failed cases exceed the failure budget of 3")).toBeInTheDocument();
   });
+
+  it("reads FECs without a budget of cases and shows a partial one, with no Budget left column", () => {
+    // A control node with failure budgets per step replaces no case: its FECs carry no budget, and one can end partial
+    const withoutBudget = (overrides: Record<string, unknown>) => {
+      const raw = { ...sampleClass(overrides) } as Record<string, unknown>;
+      delete raw.failure_budget;
+      delete raw.failure_budget_left;
+      return classViewSchema.parse(raw);
+    };
+    render(
+      <CoverageTable
+        classes={[
+          withoutBudget({ fec_id: "folder/short", state: "partial", state_reason: "2 of 3 cases complete; every case ended", quota: 3, complete: 2, dropped: 1 }),
+          withoutBudget({ fec_id: "folder/done", state: "complete", quota: 1, complete: 1 }),
+        ]}
+        runNames={[]}
+      />
+    );
+    expect(within(rowOf("short")).getByText("Partial", { selector: ".camp-cell-class ~ td *" })).toBeInTheDocument();
+    expect(within(rowOf("short")).getByText("2 of 3 cases complete; every case ended")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Partial 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Budget left/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/unlimited|NaN/)).not.toBeInTheDocument();
+  });
+
+  it("offers no Partial filter while no FEC is partial", () => {
+    render(<CoverageTable classes={[fec({ fec_id: "folder/open", failure_budget: 5, failure_budget_left: 4 })]} runNames={[]} />);
+    expect(screen.queryByRole("button", { name: /^Partial/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Budget left/ })).toBeInTheDocument();
+  });
 });

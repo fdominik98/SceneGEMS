@@ -119,18 +119,51 @@ def test_a_generation_job_talks_to_its_own_worker_nodes_pool(pool, worker_node, 
 def test_the_trajectory_job_returns_complete(pool, worker_node, make_job):
     def answer(client, request):
         client.on_stream("planned_trajectory_preview", {"request-id": request.request_id, "trajectory-data": {}})
-        client.on_stream("planned_trajectory", {"request-id": request.request_id, "trajectory-data": {"trajectories": {}}, "valid": True, "complete": False, "error-message": None})
+        client.on_stream(
+            "planned_trajectory",
+            {"request-id": request.request_id, "trajectory-data": {"trajectories": {}}, "valid": True, "complete": False, "error-message": None, "stop-reason": "timeout"},
+        )
 
     client = pool(answer)
     report = _Report()
     payload = valid_payload(JobType.TRAJECTORY_GENERATION, seed=3, params={"generator": "straight", "timespan": 300})
     result = trajectory_generation_job.run(make_job(JobType.TRAJECTORY_GENERATION, payload), worker_node, report)
-    assert result == {"request_id": "job-1-1", "valid": True, "complete": False, "trajectory_data": {"trajectories": {}}, "error_message": None, "seed": 3}
+    assert result == {"request_id": "job-1-1", "valid": True, "complete": False, "trajectory_data": {"trajectories": {}}, "error_message": None, "stop_reason": "timeout", "seed": 3}
     [request] = client.requests
     assert (request.task_name, request.seed) == ("generate-trajectories", 3)
     assert request.params["params"]["generator"] == "straight" and request.params["params"]["timespan"] == 300.0
+    assert request.params["params"]["timeout"] == 1800.0, "the search stops at the step's time limit"
     assert "search preview 1" in report.messages
     assert client.cancels == []  # the search ended on its own
+
+
+@pytest.mark.parametrize(
+    "params, timeout_s, search_timeout",
+    [
+        ({}, 600.0, 600.0),  # no search timeout: the step's limit
+        ({"timeout": 300}, 600.0, 300.0),  # an earlier stop is kept
+        ({"timeout": 900}, 600.0, 600.0),  # a later one would outlast the step: cut to its limit
+    ],
+)
+def test_the_search_stops_inside_the_steps_time_limit(params, timeout_s, search_timeout):
+    payload = trajectory_generation_job.TrajectoryGenerationPayload(scenario_content="{}", colregs_constraints_content="", params=params, timeout_s=timeout_s)
+    assert trajectory_generation_job.search_params(payload).timeout == search_timeout
+
+
+def test_the_job_waits_a_margin_past_the_searchs_deadline_for_its_plan(monkeypatch, worker_node, make_job):
+    """Without a deadline of its own the search ran until the job stopped waiting, and its plan was lost."""
+    sent = {}
+
+    def run_pool_request(job, worker_node, report, cancel, **request):
+        sent.update(request)
+        return SimpleNamespace(request_id="job-1-1", seed=3, result={"valid": True, "complete": False, "trajectory-data": {}, "stop-reason": "timeout"})
+
+    monkeypatch.setattr(trajectory_generation_job, "run_pool_request", run_pool_request)
+    payload = valid_payload(JobType.TRAJECTORY_GENERATION, seed=3, timeout_s=600.0)
+    result = trajectory_generation_job.run(make_job(JobType.TRAJECTORY_GENERATION, payload), worker_node, _Report())
+    assert sent["timeout_s"] == 600.0 + trajectory_generation_job.REPLY_MARGIN_S
+    assert sent["params"]["params"]["timeout"] == 600.0
+    assert (result["valid"], result["complete"], result["stop_reason"]) == (True, False, "timeout")
 
 
 def test_a_search_that_plans_nothing_is_a_result_not_a_failed_job(pool, worker_node, make_job):

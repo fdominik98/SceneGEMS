@@ -83,7 +83,7 @@ describe("trajectory generation entries", () => {
       steps: ["trajectory_generation"],
       input: { items: [scene] },
       domain: { colregs_constants: "colregs: 1\n" },
-      trajectories: { generator: "monitor_driven_rrt", params: { timeStep: 15, timeout: 300, maxIterations: 2000, includeMonitorResults: true }, timeout_s: 420, monitor: "post_hoc" },
+      trajectories: { generator: "monitor_driven_rrt", params: { timeStep: 15, timeout: 300, maxIterations: 2000, includeMonitorResults: true }, timeout_s: 300, monitor: "post_hoc" },
       policy: { keep_frames: true, seed: 9 },
     });
     expect(config.trajectories).not.toHaveProperty("timespan_s");

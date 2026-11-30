@@ -169,7 +169,7 @@ describe("coverage rows", () => {
   ];
 
   it("counts the classes per state", () => {
-    expect(countByState(classes)).toEqual({ all: 3, open: 1, complete: 1, abandoned: 1 });
+    expect(countByState(classes)).toEqual({ all: 3, open: 1, complete: 1, partial: 0, abandoned: 1 });
   });
 
   it("filters by state and by a part of the class id", () => {

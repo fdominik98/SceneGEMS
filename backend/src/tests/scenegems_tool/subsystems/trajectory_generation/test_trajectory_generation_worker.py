@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from concrete_level.trajectory_generation.monitor_guided_planner import STOPPED_BY_MAX_ITERATIONS, STOPPED_BY_SIGNAL
 from concrete_level.trajectory_generation.trajectory_data import MONITOR_FRAMES_KEY, TrajectoryData
 from scenegems_tool.gateway.frame_series import decode_frames, is_encoded
 from scenegems_tool.subsystems.trajectory_generation import trajectory_generation_worker
@@ -58,11 +59,20 @@ def test_the_straight_generator_returns_at_once_with_a_complete_plan():
 
 
 def test_the_search_is_repeatable_with_a_seed_and_records_it():
-    first = _run(_task(seed=21, maxIterations=40, includeMonitorResults=False))[1]
-    second = _run(_task(seed=21, maxIterations=40, includeMonitorResults=False))[1]
+    first = _run(_task(seed=21, includeMonitorResults=False))[1]
+    second = _run(_task(seed=21, includeMonitorResults=False))[1]
     assert first[0][1:] == (True, True, None)
     assert first[0][0]["random_seed"] == 21 and first[0][0]["algorithm_desc"] == "RRTStar_algo"
     assert first[0][0]["trajectories"] == second[0][0]["trajectories"]
+
+
+def test_a_plan_the_iteration_limit_cuts_short_is_valid_but_not_complete():
+    """The crossing's plan has 43 scenes; 40 seed steps end it before the own ship is back on its track."""
+    channel = RecordingChannel()
+    trajectory_generation_worker.run_trajectory_generation_worker(_task(seed=21, maxIterations=40, includeMonitorResults=False), channel)
+    [(result, _)] = channel.of(TRAJECTORY_RESULT_STREAM)
+    assert (result["valid"], result["complete"], result["stop-reason"]) == (True, False, "max_iterations")
+    assert len(result["trajectory-data"]["trajectories"]["scene_list"]) == 41
 
 
 def test_the_search_is_seeded_with_the_tasks_seed(monkeypatch):
@@ -82,8 +92,9 @@ class _Path(list):
 class _Search:
     """Stands in for MonitorGuidedPlanner at the end of a search."""
 
-    def __init__(self, plan=None, partial=None, first_failed_step=None):
+    def __init__(self, plan=None, partial=None, first_failed_step=None, plan_finished=True, stopped_by=None):
         self.plan, self.partial, self.iteration_count, self.first_failed_step = plan, partial, 7, first_failed_step
+        self.plan_finished, self.stopped_by = plan_finished, stopped_by
 
     def plan_trajectory(self):
         if self.plan is None:
@@ -100,10 +111,13 @@ class _Search:
 @pytest.mark.parametrize(
     "search, expected",
     [
-        (_Search(plan=_Path()), (True, True, None)),
-        (_Search(plan=_Path(), first_failed_step=25), (True, False, None)),  # a plan that still fails a COLREGS rule
-        (_Search(partial=_Path()), (True, False, None)),  # valid for the workbench, not complete
-        (_Search(), (False, False, "No trajectory could be planned: no complete plan")),
+        (_Search(plan=_Path()), (True, True, None, "finished")),
+        (_Search(plan=_Path(), first_failed_step=25), (True, False, None, "finished")),  # a plan that still fails a COLREGS rule
+        # The deadline cut the plan short: no rule fails on the scenes it has, yet it is no complete plan
+        (_Search(plan=_Path(), plan_finished=False, stopped_by=STOPPED_BY_SIGNAL), (True, False, None, "timeout")),
+        (_Search(plan=_Path(), plan_finished=False, stopped_by=STOPPED_BY_MAX_ITERATIONS), (True, False, None, "max_iterations")),
+        (_Search(partial=_Path()), (True, False, None, "error")),  # valid for the workbench, not complete
+        (_Search(), (False, False, "No trajectory could be planned: no complete plan", "error")),
     ],
 )
 def test_a_partial_path_is_valid_but_not_complete(search, expected, monkeypatch):
@@ -112,7 +126,18 @@ def test_a_partial_path_is_valid_but_not_complete(search, expected, monkeypatch)
     channel = RecordingChannel()
     trajectory_generation_worker._emit_result(channel, task, search, lambda trajectories, iteration: SimpleNamespace(trajectories=trajectories))
     [(payload, valid, complete, error)] = _results(channel)
-    assert (valid, complete, error) == expected
+    [(result, _)] = channel.of(TRAJECTORY_RESULT_STREAM)
+    assert (valid, complete, error, result["stop-reason"]) == expected
+
+
+def test_a_cancelled_search_says_so_and_not_timeout(monkeypatch):
+    monkeypatch.setattr(trajectory_generation_worker, "_trajectory_payload", lambda data, monitored: {"trajectories": data.trajectories})
+    task = SimpleNamespace(params=TrajectoryGenerationParams(include_monitor_results=False))
+    channel = RecordingChannel(cancelled=True)
+    search = _Search(plan=_Path(), plan_finished=False, stopped_by=STOPPED_BY_SIGNAL)
+    trajectory_generation_worker._emit_result(channel, task, search, lambda trajectories, iteration: SimpleNamespace(trajectories=trajectories))
+    [(result, _)] = channel.of(TRAJECTORY_RESULT_STREAM)
+    assert (result["complete"], result["stop-reason"]) == (False, "cancelled")
 
 
 def test_the_monitor_frames_of_a_plan_are_written_without_what_repeats_and_read_back_whole(monkeypatch):
@@ -141,9 +166,9 @@ def test_a_plan_without_a_monitored_path_carries_no_monitor_frames(monkeypatch):
     assert MONITOR_FRAMES_KEY not in trajectory_generation_worker._trajectory_payload(data, object())
 
 
-def test_previews_are_spaced_from_the_end_of_the_last_one(monkeypatch):
-    """Building a preview of a long path can take longer than the interval. Timed from its start, every
-    step then published one; the planner is told about a dropped preview so it can offer it again."""
+def test_previews_are_spaced_by_what_the_last_one_cost(monkeypatch):
+    """A preview of a long path takes seconds to build. The next one waits PREVIEW_COST_FACTOR times as long
+    (at least the interval); the planner asks before it builds one and is told about a dropped one, so it can offer it again."""
     clock = [100.0]
     captured = {}
 
@@ -151,8 +176,8 @@ def test_previews_are_spaced_from_the_end_of_the_last_one(monkeypatch):
         clock[0] += 5.0
         return {"trajectories": data}
 
-    def build_planner(task, scene, others, constants, observer, termination_signal):
-        captured["observer"] = observer
+    def build_planner(task, scene, others, constants, observer, termination_signal, preview_due=None):
+        captured["observer"], captured["preview_due"] = observer, preview_due
 
     monkeypatch.setattr(trajectory_generation_worker, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(trajectory_generation_worker, "_trajectory_payload", slow_payload)
@@ -161,11 +186,41 @@ def test_previews_are_spaced_from_the_end_of_the_last_one(monkeypatch):
     monkeypatch.setattr(trajectory_generation_worker, "_emit_result", lambda *args: None)
     channel = RecordingChannel()
     trajectory_generation_worker.run_trajectory_generation_worker(_task(seed=1), channel)
-    observer = captured["observer"]
+    observer, preview_due = captured["observer"], captured["preview_due"]
 
-    assert observer("path", None, 1) is True  # built from 100 to 105
+    assert preview_due() is True
+    assert observer("path", None, 1) is True  # built from 100 to 105: the next is due 9 x 5 s later, at 150
     clock[0] += 0.5
-    assert observer("path", None, 2) is False  # half a second after the last one was out
-    clock[0] += 0.6
+    assert (preview_due(), observer("path", None, 2)) == (False, False)
+    clock[0] = 149.9
+    assert preview_due() is False
+    clock[0] = 150.0
+    assert preview_due() is True
     assert observer("path", None, 3) is True
     assert [payload["trajectories"] for payload, _ in channel.of(TRAJECTORY_PREVIEW_STREAM)] == [("path", 1), ("path", 3)]
+
+
+def test_a_cheap_preview_is_followed_by_the_next_after_the_interval():
+    clock = [0.0]
+    pacer = trajectory_generation_worker.PreviewPacer(clock=lambda: clock[0])
+    assert pacer.due()
+    clock[0] = 0.05  # built and sent in 50 ms: 9 x 50 ms is less than the interval
+    pacer.sent()
+    clock[0] = 1.0
+    assert not pacer.due()
+    clock[0] = 1.05
+    assert pacer.due()
+
+
+def test_the_cost_of_a_preview_counts_from_when_the_planner_was_let_build_it():
+    clock = [10.0]
+    pacer = trajectory_generation_worker.PreviewPacer(clock=lambda: clock[0], min_interval=1.0, cost_factor=9.0)
+    assert pacer.due()  # the planner builds the path from here
+    clock[0] = 12.0
+    assert pacer.due()  # the observer asks again before it sends: the cost still counts from 10
+    clock[0] = 13.0
+    pacer.sent()  # 3 s in all: the next is due 27 s later
+    clock[0] = 39.9
+    assert not pacer.due()
+    clock[0] = 40.0
+    assert pacer.due()

@@ -239,6 +239,23 @@ def seed_goes_on(nodes: Sequence[SceneNode], latched: LatchedGiveWayStore, horiz
     return timestamp < latched.return_deadline()
 
 
+def seed_reached_its_end(nodes: Sequence[SceneNode], shapes: Optional[CorridorShapes], horizon: float) -> bool:
+    """Whether the path ends where the seed rules end it: every give-way ship back on its original
+    track, or ``horizon`` reached when no ship had to give way.
+
+    False for a path that a stop cut short (a deadline, a cancel, the iteration limit), and for one
+    that ended at the ships' ``return_deadline`` without them back on their tracks: neither is a
+    complete plan, whatever the monitor says of the scenes it has. The latched encounters are
+    replayed over the whole path, as ``extend_seed_nodes`` does before it goes on.
+    """
+    latched = LatchedGiveWayStore(shapes)
+    for node in nodes:
+        latched.update(node.monitored_scene_with_results)
+    if not latched.domains():
+        return nodes[-1].monitored_scene_with_results.timestamp >= horizon
+    return seed_maneuver_finished(nodes, latched)
+
+
 def corridor_shape_ladder(readily_apparent_angle: float) -> List[CorridorShape]:
     """Every shape a corridor may take, the one that loses the least progress first."""
     shapes = [CorridorShape(float(np.radians(angle)), factor) for angle in CORRIDOR_OUTBOUND_ANGLES_DEG for factor in CORRIDOR_WIDTH_FACTORS]

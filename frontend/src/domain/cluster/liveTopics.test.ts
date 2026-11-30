@@ -76,6 +76,7 @@ describe("live topic reducers", () => {
       fecs_open: 1,
       fecs_complete: 1,
       fecs_abandoned: 0,
+      fecs_partial: 0,
       quota: 15,
       complete: 10,
       dropped: 1,

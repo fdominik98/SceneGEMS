@@ -17,11 +17,17 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     original_headings_from_root,
     repair_window,
     search_seed_corridors,
+    seed_reached_its_end,
     window_rejoins,
 )
 from concrete_level.trajectory_generation.trajectory_builder import TrajectoryBuilder
 from concrete_level.trajectory_generation.trajectory_tree_builder import SceneNode, TrajectoryObjectiveSet, TrajectoryTreeBuilder, WindowRepairSpec
 from utils.colregs_approximations import COLREGSConstraints
+
+# What stopped a planning early (MonitorGuidedPlanner.stopped_by).
+STOPPED_BY_STOP = "stop"  # the planner's stop flag
+STOPPED_BY_MAX_ITERATIONS = "max_iterations"
+STOPPED_BY_SIGNAL = "signal"  # the termination signal: the caller's deadline or a cancel
 
 
 class MonitorGuidedPlanner:
@@ -58,7 +64,12 @@ class MonitorGuidedPlanner:
         direction_threshold: Optional[float] = None,
         best_random_nodes_k: Optional[int] = None,
         verbose: Optional[bool] = None,
+        preview_due: Optional[Callable[[], bool]] = None,
     ) -> None:
+        """``preview_due`` says whether the observer would take a preview now. When it says no, the
+        planner builds no preview at all: a preview of a long path costs as much as the path, and
+        building one for every seed step that the observer then drops made the planning quadratic.
+        """
         self.start_scene = start_scene
         self.other_trajectories = other_trajectories
         self.time_step = other_trajectories.time_step
@@ -80,6 +91,7 @@ class MonitorGuidedPlanner:
             self.VERBOSE = verbose
 
         self._observer = observer
+        self._preview_due = preview_due
         self._termination_signal = termination_signal
         self._max_iterations = max_iterations
 
@@ -90,6 +102,13 @@ class MonitorGuidedPlanner:
         # Index of the first scene of the planned path that still fails a COLREGS rule, None
         # for a clean plan (and before planning). A path is returned either way.
         self.first_failed_step: Optional[int] = None
+        # Whether the planned path reached its own end (every give-way vessel back on its track,
+        # or the look-out timespan with no give-way vessel): False before planning and for a path
+        # that a stop cut short, which is no complete plan even when no rule fails on it.
+        self.plan_finished = False
+        # What stopped the planning early: STOPPED_BY_STOP, STOPPED_BY_MAX_ITERATIONS or
+        # STOPPED_BY_SIGNAL (the termination signal: a deadline or a cancel); None while nothing did.
+        self.stopped_by: Optional[str] = None
         # The corridor shapes the seed search settled on, by give-way ship (none before
         # planning, and none for a ship whose corridor kept its default shape). The repair
         # and its costs use the same shapes, so they work on the corridor the seed follows.
@@ -111,13 +130,15 @@ class MonitorGuidedPlanner:
         return self._iteration_count
 
     def _should_stop(self) -> bool:
+        if self.stopped_by is not None:
+            return True
         if self.stop:
-            return True
-        if self._max_iterations is not None and self._iteration_count >= self._max_iterations:
-            return True
-        if self._termination_signal is not None and self._termination_signal():
-            return True
-        return False
+            self.stopped_by = STOPPED_BY_STOP
+        elif self._max_iterations is not None and self._iteration_count >= self._max_iterations:
+            self.stopped_by = STOPPED_BY_MAX_ITERATIONS
+        elif self._termination_signal is not None and self._termination_signal():
+            self.stopped_by = STOPPED_BY_SIGNAL
+        return self.stopped_by is not None
 
     def current_best_trajectories(self) -> Optional[Trajectories]:
         last_node = self.trajectory_tree_builder.get_best_leaf_global(self.trajectory_objective_set)
@@ -154,6 +175,7 @@ class MonitorGuidedPlanner:
             nodes = self._repair_until_clean(nodes, original_headings, horizon)
         self._install_path(nodes)
         self.first_failed_step = first_failure_index(nodes)
+        self.plan_finished = seed_reached_its_end(nodes, self.corridor_shapes, horizon)
         self._notify_observer()
         return self._trajectories_from_nodes(nodes)
 
@@ -172,11 +194,22 @@ class MonitorGuidedPlanner:
         it takes a fraction of a second, and without a preview from the repair an observer
         that drops previews arriving too fast was left with the first seed step. Such an
         observer returns False for a preview it dropped, so the caller can offer it again.
+        Nothing is built while no preview is due (``preview_due``): that is a dropped preview too.
         """
         if self._observer is None:
             return True
+        if not self._wants_preview():
+            return False
         try:
             return self._observer(self._trajectories_from_nodes(nodes), self._monitored_from_nodes(nodes), self._iteration_count) is not False
+        except Exception:
+            return True
+
+    def _wants_preview(self) -> bool:
+        if self._preview_due is None:
+            return True
+        try:
+            return bool(self._preview_due())
         except Exception:
             return True
 
@@ -438,6 +471,8 @@ class MonitorGuidedPlanner:
         if self._observer is None:
             return
         if self._iteration_count % self.ANIM_UPDATE_INTERVAL != 0:
+            return
+        if not self._wants_preview():
             return
         try:
             last_node = self.trajectory_tree_builder.get_best_leaf_global(self.trajectory_objective_set)

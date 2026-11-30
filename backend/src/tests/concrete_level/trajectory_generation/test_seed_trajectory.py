@@ -45,6 +45,7 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     seed_desired_heading,
     seed_goes_on,
     seed_maneuver_finished,
+    seed_reached_its_end,
     stand_on_bound_actors,
     window_rejoins,
 )
@@ -124,6 +125,30 @@ class TestSeedLength:
         monkeypatch.setattr(seed_trajectory, "seed_maneuver_finished", lambda nodes, latched: True)
         latched = SimpleNamespace(domains=lambda: {OWN_SHIP: object()}, return_deadline=lambda: 900.0)
         assert not seed_goes_on([SimpleNamespace(monitored_scene_with_results=SimpleNamespace(timestamp=30))], latched, horizon=3600.0)
+
+
+class TestSeedReachedItsEnd:
+    """A path is a whole plan only where the seed rules end it; a stop that cut it short leaves it unfinished."""
+
+    def test_a_seed_whose_give_way_ship_is_back_reached_its_end(self):
+        nodes = _seed(TestSeedLength.CROSSING_TARGET, 60.0)
+        assert seed_reached_its_end(nodes, None, 60.0)
+
+    def test_a_seed_cut_before_the_give_way_ship_is_back_did_not(self):
+        nodes = _seed(TestSeedLength.CROSSING_TARGET, 60.0)
+        assert not seed_reached_its_end(nodes[: len(nodes) // 2], None, 60.0)
+        assert not seed_reached_its_end(nodes[:-1], None, 60.0), "one step short of back on its track"
+
+    def test_a_seed_with_no_give_way_ship_reached_its_end_at_the_horizon_only(self):
+        nodes = _seed(TestSeedLength.PARALLEL_TARGET, 300.0)
+        assert seed_reached_its_end(nodes, None, 300.0)
+        assert not seed_reached_its_end(nodes[:-1], None, 300.0)
+
+    def test_a_seed_ended_by_the_return_deadline_did_not_reach_its_end(self, monkeypatch):
+        """The deadline ends a seed whose ships cannot get back: they are not back, so it is no complete plan."""
+        nodes = _seed(TestSeedLength.CROSSING_TARGET, 60.0)
+        monkeypatch.setattr(seed_trajectory, "seed_maneuver_finished", lambda nodes, latched: False)
+        assert not seed_reached_its_end(nodes, None, 60.0)
 
 
 class TestRepairHold:

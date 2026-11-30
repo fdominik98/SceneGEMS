@@ -25,7 +25,8 @@ export const campaignActualStateSchema = z.enum([
   "stopped",
   "completed",
 ]);
-export const classStateSchema = z.enum(["open", "complete", "abandoned"]);
+/** partial: every case of the FEC ended and fewer than its quota completed (a control node with tries per step); abandoned: the campaign stopped it. */
+export const classStateSchema = z.enum(["open", "complete", "partial", "abandoned"]);
 export const pipelineStageSchema = z.enum([
   "explore_design_space",
   "generate_scene",
@@ -279,9 +280,10 @@ export const classViewSchema = z.object({
   vessel_count: z.number().int(),
   obstacle_count: z.number().int(),
   quota: z.number().int(),
-  /** Both null when the failure budget is unlimited: the class is never abandoned. */
-  failure_budget: z.number().int().nullable(),
-  failure_budget_left: z.number().int().nullable(),
+  /** Both null when the failure budget is unlimited: the class is never abandoned. Both absent from a control node with a
+   * failure budget per step instead (config format 4): it replaces no case, so a FEC has no budget of cases. */
+  failure_budget: z.number().int().nullish(),
+  failure_budget_left: z.number().int().nullish(),
   complete: z.number().int(),
   dropped: z.number().int(),
   in_flight: z.number().int(),
@@ -296,6 +298,8 @@ export const campaignTotalsSchema = z.object({
   fecs_open: z.number().int(),
   fecs_complete: z.number().int(),
   fecs_abandoned: z.number().int(),
+  /** Absent from a control node without the partial state. */
+  fecs_partial: z.number().int().optional(),
   quota: z.number().int(),
   complete: z.number().int(),
   dropped: z.number().int(),

@@ -11,8 +11,14 @@ params.generator picks the generator: monitor_driven_rrt (the monitor-guided pla
 straight (every vessel straight on up to params.timespan, at once). The result's complete is
 true for a complete plan; a search that ends with its best partial path reports valid true
 and complete false.
+
+timeout_s is the step's time limit: the search gets it as its own deadline (or the earlier
+params.timeout) and stops there with its best plan, which comes back as the result (complete
+false when the deadline cut it, stop_reason timeout). The job waits REPLY_MARGIN_S longer than
+that for the result to arrive, so a long search is not lost to the job's own wait.
 """
 
+import dataclasses
 import threading
 from typing import Any, Dict, Mapping, Optional, Tuple
 
@@ -51,6 +57,9 @@ PARAM_KEYS = frozenset(
 # Keys of the old RRT search that the planner never read. Stored campaigns and workbench runs still
 # carry them, so they are accepted and dropped instead of rejected as unknown.
 RETIRED_PARAM_KEYS = frozenset({"goalSampleRate", "bestLeafSampleRate", "maxLeafs"})
+# Seconds the job waits for the result past the search's deadline: building and sending the result
+# of a long plan (82 MB with monitor results at 7,252 scenes) takes tens of seconds.
+REPLY_MARGIN_S = 120.0
 
 # scenario_content is a string (the EvaluationData JSON); a reference to a scene artifact resolves to its text.
 ARTIFACT_INPUT_FIELDS: Tuple[ArtifactField, ...] = (ArtifactField("scenario_content", ArtifactKind.SCENE, ArtifactContent.TEXT),)
@@ -62,7 +71,7 @@ class TrajectoryGenerationPayload(ProtocolModel):
     colregs_constraints_content: str  # COLREGS constants YAML
     params: Dict[str, Any] = Field(default_factory=dict)  # TrajectoryGenerationParams in wire form; search defaults when empty
     seed: Optional[int] = Field(default=None, ge=0, le=MAX_SEED)  # the request's seed, which fixes the search; one is drawn for the request when None
-    timeout_s: float = Field(default=1800.0, gt=0.0)  # how long the job waits for the result
+    timeout_s: float = Field(default=1800.0, gt=0.0)  # the step's time limit: the search stops there with its best plan
 
     @field_validator("params")
     @classmethod
@@ -86,6 +95,14 @@ def without_retired_params(params: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in params.items() if key not in RETIRED_PARAM_KEYS}
 
 
+def search_params(payload: TrajectoryGenerationPayload) -> TrajectoryGenerationParams:
+    """The search parameters with the search's deadline inside the step's time limit: params.timeout when it is
+    shorter, timeout_s otherwise. Without one the search ran until the job stopped waiting, and its plan was lost."""
+    params = TrajectoryGenerationParams.from_wire(payload.params)
+    limit = payload.timeout_s if params.timeout is None or not params.timeout > 0 else min(params.timeout, payload.timeout_s)
+    return dataclasses.replace(params, timeout=limit)
+
+
 def run(job: JobSpec, worker_node: WorkerNodeContext, report: JobReport, cancel: Optional[threading.Event] = None) -> JobResultData:
     payload = parse_payload(TrajectoryGenerationPayload, job)
     previews = 0
@@ -105,12 +122,12 @@ def run(job: JobSpec, worker_node: WorkerNodeContext, report: JobReport, cancel:
         params={
             "scenario-content": payload.scenario_content,
             "colregs-constraints-content": payload.colregs_constraints_content,
-            "params": TrajectoryGenerationParams.from_wire(payload.params).to_wire(),
+            "params": search_params(payload).to_wire(),
         },
         seed=payload.seed,
         streams=(TRAJECTORY_RESULT_STREAM, TRAJECTORY_PREVIEW_STREAM),
         is_result=lambda stream, message: stream == TRAJECTORY_RESULT_STREAM,
-        timeout_s=payload.timeout_s,
+        timeout_s=payload.timeout_s + REPLY_MARGIN_S,
         pool_description="trajectory generation pool",
         reply_description="trajectory generation result",
         progress=preview,
@@ -124,5 +141,6 @@ def run(job: JobSpec, worker_node: WorkerNodeContext, report: JobReport, cancel:
         "complete": bool(result.get("complete", False)),
         "trajectory_data": result.get("trajectory-data"),
         "error_message": result.get("error-message"),
+        "stop_reason": result.get("stop-reason"),  # finished, timeout, max_iterations, cancelled or error; None from an older pool
         "seed": reply.seed,
     }

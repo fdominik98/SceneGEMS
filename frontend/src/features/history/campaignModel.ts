@@ -302,11 +302,16 @@ export function classProgress(entry: Pick<ClassView, "state" | "complete" | "quo
   return entry.quota > 0 ? Math.min(1, entry.complete / entry.quota) : 0;
 }
 
-const STATE_ORDER: Record<ClassState, number> = { open: 0, abandoned: 1, complete: 2 };
+const STATE_ORDER: Record<ClassState, number> = { open: 0, abandoned: 1, partial: 2, complete: 3 };
 
-/** The failure budget a class has left; an unlimited one has the most. */
+/** The failure budget a class has left; an unlimited one (or none, with budgets per step) has the most. */
 function budgetLeft(entry: ClassView): number {
   return entry.failure_budget_left ?? Number.MAX_SAFE_INTEGER;
+}
+
+/** Whether any class has a failure budget of cases: a control node with failure budgets per step sends none. */
+export function hasClassBudgets(classes: readonly ClassView[]): boolean {
+  return classes.some((entry) => entry.failure_budget !== undefined);
 }
 
 export function filterAndSortClasses(classes: readonly ClassView[], filter: CoverageFilter, sort: CoverageSortKey, descending = false): ClassView[] {
@@ -332,7 +337,7 @@ export function filterAndSortClasses(classes: readonly ClassView[], filter: Cove
 }
 
 export function countByState(classes: readonly ClassView[]): Record<ClassFilter, number> {
-  const counts: Record<ClassFilter, number> = { all: classes.length, open: 0, complete: 0, abandoned: 0 };
+  const counts: Record<ClassFilter, number> = { all: classes.length, open: 0, complete: 0, partial: 0, abandoned: 0 };
   for (const entry of classes) {
     counts[entry.state] += 1;
   }

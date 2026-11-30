@@ -43,8 +43,7 @@ export function scenarioClassId(name: string): string {
   return `scenario/${name}`;
 }
 
-/** How long a trajectory job waits for its search beyond the search's own timeout (as `workbenchJobs.ts`). */
-const TRAJECTORY_REPLY_MARGIN_S = 120;
+/** The trajectory step's time limit when the search names none: the control node's default `trajectories.timeout_s`. */
 const DEFAULT_TRAJECTORY_TIMEOUT_S = 1800;
 
 /** The wire keys of the search the config takes (`campaign_config.SEARCH_PARAM_KEYS`); the generator and the timespan have fields of their own. */
@@ -174,7 +173,8 @@ export function trajectoriesSection(params: TrajectoryGenerationParamsWire, moni
   return {
     generator: "monitor_driven_rrt",
     params: search,
-    timeout_s: searchTimeout === null ? DEFAULT_TRAJECTORY_TIMEOUT_S : searchTimeout + TRAJECTORY_REPLY_MARGIN_S,
+    // The step's time limit is the search's timeout: the job stops the search there and waits a margin of its own for the result.
+    timeout_s: searchTimeout === null ? DEFAULT_TRAJECTORY_TIMEOUT_S : searchTimeout,
     monitor,
   };
 }
