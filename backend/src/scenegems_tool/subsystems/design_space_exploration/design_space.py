@@ -23,7 +23,7 @@ model as a functional scenario with the catalog's names, with its counts.
 import hashlib
 import re
 from functools import lru_cache
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from utils.file_system_utils import ASSET_FOLDER
 
@@ -131,7 +131,18 @@ def catalog_object_names(model: str) -> str:
 
 def exploration_hash(specification: str, scope: str) -> str:
     """The hash that pins what an exploration explores: the specification with LF line endings and the scope's entries."""
-    canonical = normalize_newlines(specification) + "\n\x00" + ",".join(parse_scope(scope))
+    return explorations_hash(specification, (scope,))
+
+
+def explorations_hash(specification: str, scopes: Sequence[str]) -> str:
+    """The hash that pins what the explorations of several scopes explore: the specification with LF line endings and each scope's entries, in order.
+
+    For one scope it is exploration_hash, so a campaign stored with one scope keeps its hash. The
+    order counts: it numbers the FECs found. Raises ScopeError for no scope or one that does not parse.
+    """
+    if not scopes:
+        raise ScopeError("an exploration explores at least one scope")
+    canonical = normalize_newlines(specification) + "\n\x00" + "\x00".join(",".join(parse_scope(scope)) for scope in scopes)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

@@ -8,10 +8,10 @@ description: >-
 steps: [scene_generation]
 scope:
   - patterns: ["*"]
-    quota: 1
 domain:
   enforce_low_tcpa: false
 scene_generation:
+  replicas: 1
   monitor: post_hoc
   timeout_s: 120
   failure_budget: 2

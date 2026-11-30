@@ -5,6 +5,7 @@ import pytest
 from scenegems_tool.assurance.campaign import ClassCatalog, campaign_config_from_dict
 from scenegems_tool.assurance.campaign.campaign_inputs import (
     InputContentError,
+    class_quota,
     input_of_class,
     input_source_of,
     item_class_id,
@@ -108,3 +109,35 @@ def test_an_items_source_as_a_case_stores_it():
     upload = _config(["trajectory_generation"], items=[_item()]).input.items[0]
     assert input_source_of(output) == {"campaign_id": "c-1", "case_id": 12, "step": "scene_generation"}
     assert input_source_of(upload) == {"file": "scene.json"}
+
+
+# Format 4: the first step's replicas are every class's quota
+
+
+def _format4(steps, items=(), scenarios=(), **sections):
+    return campaign_config_from_dict({"format": 4, "name": "inputs", "steps": steps, "input": {"items": list(items), "functional_scenarios": list(scenarios)}, **sections})
+
+
+def test_from_format_4_on_every_class_takes_the_first_steps_replicas_as_its_quota():
+    scenes = _format4(["scene_generation"], scene_generation={"replicas": 4})
+    assert class_quota(scenes, None) == 4 and class_quota(scenes, 9) == 4
+    trajectories = _format4(["trajectory_generation"], items=[_item(source={"campaign_id": "c-1", "task_id": 12, "step": "scene_generation"})], trajectories={"replicas": 3})
+    (item,) = trajectories.input.items
+    spec = item_class_spec(0, item, _bytes({"best_scene": scene(2)}), class_quota(trajectories, 1))
+    assert spec == ClassSpec("item/0", SHA, 2, 0, 3)
+    assert input_source_of(item) == {"campaign_id": "c-1", "task_id": 12, "step": "scene_generation"}
+
+
+def test_before_format_4_a_class_keeps_its_quota_and_an_item_one_case():
+    config = _config(["trajectory_generation"], items=[_item()])
+    assert class_quota(config, 5) == 5 and class_quota(config, 1) == 1
+    with pytest.raises(ValueError, match="a class needs a quota before format 4"):
+        class_quota(config, None)
+
+
+def test_a_format_4_scenario_given_as_content_takes_the_quota_it_is_given():
+    content = ClassCatalog.default().get(CLASS).read_content()
+    config = _format4(["scene_generation"], scenarios=[{"name": "mine", "ref": {"sha256": SHA, "size_bytes": len(content), "kind": "functional_scenario"}}], scene_generation={"replicas": 2})
+    (scenario,) = config.input.functional_scenarios
+    assert scenario.quota is None
+    assert scenario_class_spec(scenario, content.encode("utf-8"), class_quota(config, scenario.quota)).quota == 2

@@ -575,8 +575,12 @@ class PipelineEngine:
     def _stop_condition(self, session: Session, context: CampaignContext, now: datetime) -> Optional[str]:
         stop = context.config.policy.stop
         campaign_id = context.campaign_id
-        if stop.max_cases is not None and self.stores.cases.count_cases(campaign_id, session=session) >= stop.max_cases:
-            return f"{stop.max_cases} cases started (max_cases)"
+        # max_tasks counts the tasks of the first step (max_cases before format 4); until the task engine, each case is one
+        max_tasks = context.config.max_tasks
+        if max_tasks is not None and self.stores.cases.count_cases(campaign_id, session=session) >= max_tasks:
+            if context.config.has_step_tries:
+                return f"{max_tasks} tasks of the first step started (max_tasks)"
+            return f"{max_tasks} cases started (max_cases)"
         # failed verdicts of every monitored step count, scenes and trajectory sets too
         if stop.max_failed_verdicts is not None and self.stores.results.count_verdicts(campaign_id, VerdictState.FAILED, session=session) >= stop.max_failed_verdicts:
             return f"{stop.max_failed_verdicts} failed monitor result summaries (max_failed_verdicts)"
@@ -614,9 +618,9 @@ class PipelineEngine:
         caps = ClusterCaps(context.config.resources.queue_depth, self._stage_slots(context, worker_nodes))
         backpressure = Backpressure(caps, dict(queued), first_stage)
         room = min(backpressure.room_for_new_cases(), self.settings.max_new_cases_per_tick)
-        max_cases = context.config.policy.stop.max_cases
-        if max_cases is not None:
-            room = min(room, max_cases - self.stores.cases.count_cases(context.campaign_id, session=session))
+        max_tasks = context.config.max_tasks  # max_cases before format 4; each case is a task of the first step
+        if max_tasks is not None:
+            room = min(room, max_tasks - self.stores.cases.count_cases(context.campaign_id, session=session))
         if room <= 0:
             return
         planned = plan_new_cases(classes, next_case_indexes(session, context.campaign_id), room)

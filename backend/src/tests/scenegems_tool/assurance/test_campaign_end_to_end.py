@@ -43,8 +43,8 @@ format: 4
 name: local rehearsal, straight
 scope:
   - fecs: [{", ".join(STRAIGHT_CLASSES)}]
-    quota: {QUOTA}
 scene_generation:
+  replicas: {QUOTA}
   failure_budget: 8
 trajectories:
   generator: straight

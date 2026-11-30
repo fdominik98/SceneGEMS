@@ -10,10 +10,10 @@ description: >-
 steps: [design_space_exploration, scene_generation, trajectory_generation, simulation]
 design_space_exploration:
   # The specification is left out: the control node's default (backend/assets/design_space/) is explored.
-  scope: "TS = 2, StaticObstacle = 0"
+  scopes: ["TS = 2, StaticObstacle = 0"]
   max_fecs: 1000
   timeout_s: 600
-  quota: 1
+  replicas: 1
   failure_budget: 2
 domain:
   enforce_low_tcpa: false

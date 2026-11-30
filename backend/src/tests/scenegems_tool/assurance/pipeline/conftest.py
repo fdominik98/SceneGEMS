@@ -59,18 +59,22 @@ def format2_dict(steps, classes=(CLASS_A,), quota: int = 2, failure_budget: Unio
 FULL_CHAIN = ("scene_generation", "trajectory_generation", "simulation")
 
 
-def format4_dict(steps=FULL_CHAIN, classes=(CLASS_A,), quota: int = 2, budget: int = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
-    """A small format 4 campaign: each step with the failure budget given, straight trajectories; a campaign that starts after scene generation has no scope."""
+FIRST_STEP_SECTIONS = {"scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
+
+
+def format4_dict(steps=FULL_CHAIN, classes=(CLASS_A,), replicas: int = 2, budget: int = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
+    """A small format 4 campaign: the first step with the replicas given (each FEC's cases until the task engine), each step with the failure budget given, straight trajectories; a campaign that starts after scene generation has no scope."""
     config: Dict[str, Any] = {
         "name": "pipeline test",
         "format": 4,
         "steps": list(steps),
-        "scope": [{"fecs": list(classes), "quota": quota}],
+        "scope": [{"fecs": list(classes)}],
         "scene_generation": {"failure_budget": budget},
         "trajectories": {"generator": "straight", "timespan_s": 10, "failure_budget": budget},
         "execution": {"runs": runs or [{"monitor": "post_hoc"}], "failure_budget": budget},
         "policy": {"seed": 7},
     }
+    config[FIRST_STEP_SECTIONS[steps[0]]]["replicas"] = replicas
     if steps[0] != "scene_generation":
         del config["scope"]
     config.update(sections)

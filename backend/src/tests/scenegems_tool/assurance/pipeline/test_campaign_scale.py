@@ -22,11 +22,12 @@ TRIED[5] = CaseScript(retryable_failures={PipelineStage.SIMULATE: 1})
 
 
 def _format_4(config: dict) -> dict:
-    """The exit campaign in format 4: the same FECs and quotas, each step with two new tries instead of the FEC budgets."""
+    """The exit campaign in format 4: the same FECs, their quota as the scene generation's replicas, each step with two new tries instead of the FEC budgets."""
     config = dict(config, format=4, steps=["scene_generation", "trajectory_generation", "simulation"])
-    config["scope"] = [{"fecs": entry["classes"], "patterns": entry["patterns"], "quota": entry["quota"]} for entry in config["scope"]]
+    (quota,) = {entry["quota"] for entry in config["scope"]}  # every FEC's quota is the first step's replicas
+    config["scope"] = [{"fecs": entry["classes"], "patterns": entry["patterns"]} for entry in config["scope"]]
     config["domain"] = {name: value for name, value in config["domain"].items() if name != "scene_generation_timeout_s"}
-    config["scene_generation"] = {"failure_budget": 2}
+    config["scene_generation"] = {"failure_budget": 2, "replicas": quota}
     config["trajectories"] = {**config["trajectories"], "failure_budget": 2}
     config["execution"] = {**config["execution"], "failure_budget": 2}
     return config

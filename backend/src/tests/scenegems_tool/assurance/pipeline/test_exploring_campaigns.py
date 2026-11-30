@@ -219,9 +219,13 @@ def test_a_dropped_case_of_an_explored_fec_is_not_replaced(make_harness):
 
 
 def _format_4(config, budget: int = 2):
-    """An exploring config in format 4: the exploration's failure budget is its own tries."""
+    """An exploring config in format 4: the exploration's failure budget is its own tries, its one scope under scopes, its quota the exploration's replicas."""
     config = dict(config, format=4)
-    config["design_space_exploration"] = dict(config["design_space_exploration"], failure_budget=budget)
+    section = {key: value for key, value in config["design_space_exploration"].items() if key not in ("scope", "quota")}
+    section["scopes"] = [config["design_space_exploration"]["scope"]]
+    if "quota" in config["design_space_exploration"]:
+        section["replicas"] = config["design_space_exploration"]["quota"]
+    config["design_space_exploration"] = dict(section, failure_budget=budget)
     return config
 
 

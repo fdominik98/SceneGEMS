@@ -8,10 +8,10 @@ description: >-
 steps: [scene_generation, trajectory_generation, simulation]
 scope:
   - patterns: [2vessel_0obstacle_scenarios]
-    quota: 1
 domain:
   enforce_low_tcpa: true
 scene_generation:
+  replicas: 1
   monitor: post_hoc
   timeout_s: 60
   failure_budget: 2

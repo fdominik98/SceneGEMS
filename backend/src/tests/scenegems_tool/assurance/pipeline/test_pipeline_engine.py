@@ -524,7 +524,7 @@ def _tries(harness, case, stage):
 
 def test_a_scene_that_is_not_valid_starts_over_and_is_valid_on_try_1_with_the_strided_seed(make_harness):
     harness = make_harness(references=True, scripts={(CLASS_A, 0): CaseScript(scene_valid=False, tries={1: CaseScript()})})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 1}
     (case,) = _cases(harness, campaign)
@@ -545,7 +545,7 @@ def test_a_scene_that_is_not_valid_starts_over_and_is_valid_on_try_1_with_the_st
 
 def test_an_earlier_try_s_output_is_released_unless_the_campaign_keeps_everything(make_harness):
     harness = make_harness(references=True, scripts={(CLASS_A, 0): CaseScript(scene_valid=False, tries={1: CaseScript()})})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, policy={"seed": 7, "retention": "failures"}))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, policy={"seed": 7, "retention": "failures"}))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     (case,) = _cases(harness, campaign)
     assert _references(harness, ArtifactHolderKind.CASE, case.case_id) == ["scene"]
@@ -554,7 +554,7 @@ def test_an_earlier_try_s_output_is_released_unless_the_campaign_keeps_everythin
 
 def test_a_task_whose_every_try_fails_ends_its_case_which_is_not_replaced(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(retryable_failures={TRAJECTORIES: 3})})
-    campaign = create_campaign(harness.stores, format4_dict(quota=2, budget=2))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=2, budget=2))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"failed": 1, "complete": 1}
     failed, complete = _cases(harness, campaign)
@@ -573,7 +573,7 @@ def test_a_task_whose_every_try_fails_ends_its_case_which_is_not_replaced(make_h
 
 def test_a_scene_that_is_not_valid_on_its_last_try_drops_the_case(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(scene_valid=False)})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, budget=1))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, budget=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"dropped": 1}
     (case,) = _cases(harness, campaign)
@@ -584,7 +584,7 @@ def test_a_scene_that_is_not_valid_on_its_last_try_drops_the_case(make_harness):
 
 def test_simulation_and_monitor_tries_keep_their_payload_and_seed(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(retryable_failures={SIMULATE: 1, MONITOR: 2})})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, budget=2))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, budget=2))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 1}
     (case,) = _cases(harness, campaign)
@@ -600,7 +600,7 @@ def test_simulation_and_monitor_tries_keep_their_payload_and_seed(make_harness):
 
 def test_a_try_whose_worker_node_was_lost_starts_over(make_harness):
     harness = make_harness()
-    campaign = create_campaign(harness.stores, format4_dict(["scene_generation"], quota=1, budget=1))
+    campaign = create_campaign(harness.stores, format4_dict(["scene_generation"], replicas=1, budget=1))
     harness.settle()
     assert len(harness.executor.claim_all()) == 1  # leased and accepted, never reported: the worker node is gone
     harness.clock.advance(31)
@@ -614,7 +614,7 @@ def test_a_try_whose_worker_node_was_lost_starts_over(make_harness):
 
 def test_a_failure_a_new_try_cannot_change_starts_none(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(fail=SCENE)})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, budget=2))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, budget=2))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     (case,) = _cases(harness, campaign)
     ((pipeline_job, _),) = _tries(harness, case, SCENE)
@@ -623,7 +623,7 @@ def test_a_failure_a_new_try_cannot_change_starts_none(make_harness):
 
 
 def test_a_cancelled_try_starts_none(harness):
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, budget=2))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, budget=2))
     harness.settle()
     ((_, scene_job),) = _tries(harness, _cases(harness, campaign)[0], SCENE)
     harness.run(harness.plane.cancel(scene_job.job_id, "operator"))
@@ -635,7 +635,7 @@ def test_a_cancelled_try_starts_none(harness):
 
 def test_an_incomplete_trajectory_set_starts_over_and_is_kept_on_the_last_try_of_the_last_step(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(trajectories="partial")})
-    campaign = create_campaign(harness.stores, format4_dict(["scene_generation", "trajectory_generation"], quota=1, budget=1))
+    campaign = create_campaign(harness.stores, format4_dict(["scene_generation", "trajectory_generation"], replicas=1, budget=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 1}
     (case,) = _cases(harness, campaign)
@@ -647,7 +647,7 @@ def test_an_incomplete_trajectory_set_starts_over_and_is_kept_on_the_last_try_of
 
 def test_an_incomplete_trajectory_set_on_the_last_try_drops_the_case_when_a_simulation_follows(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(trajectories="partial")})
-    campaign = create_campaign(harness.stores, format4_dict(quota=1, budget=1))
+    campaign = create_campaign(harness.stores, format4_dict(replicas=1, budget=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     (case,) = _cases(harness, campaign)
     assert case.state == CaseState.DROPPED and case.reason.startswith("on try 2 of 2: the trajectory generator found no complete trajectories")
@@ -656,9 +656,9 @@ def test_an_incomplete_trajectory_set_on_the_last_try_drops_the_case_when_a_simu
 
 def test_a_format_3_campaign_retries_a_job_with_its_three_attempts_and_starts_no_try(make_harness):
     harness = make_harness(scripts={(CLASS_A, 0): CaseScript(retryable_failures={SCENE: 2})})
-    config = format4_dict(quota=1)
+    config = format4_dict(replicas=1)
     config.update(format=3, scene_generation={}, trajectories={"generator": "straight", "timespan_s": 10}, execution={"runs": [{"monitor": "post_hoc"}]})
-    config["scope"][0]["failure_budget"] = 2
+    config["scope"][0].update(quota=1, failure_budget=2)  # format 3 names the quota and the FEC budget format 4 replaces
     campaign = create_campaign(harness.stores, config)
     harness.drive(campaign.campaign_id)
     harness.clock.advance(5)
@@ -790,3 +790,12 @@ def test_a_failing_change_listener_does_not_stop_the_engine(harness):
     harness.engine.on_change = broken
     campaign = create_campaign(harness.stores, config_dict(classes=(CLASS_A,), quota=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+
+
+def test_from_format_4_on_max_tasks_drains_the_campaign_after_that_many_tasks_of_the_first_step(harness):
+    campaign = create_campaign(harness.stores, format4_dict(replicas=3, budget=0, policy={"seed": 7, "stop": {"max_tasks": 2}}))
+    paused = harness.drive(campaign.campaign_id)
+    assert (paused.desired_state, paused.actual_state, paused.state_reason) == (CampaignDesiredState.DRAINING, CampaignActualState.PAUSED, "drained")
+    assert len(_cases(harness, campaign)) == 2, "until the task engine each case is a task of the first step"
+    (note,) = harness.stores.campaigns.list_events(campaign.campaign_id, kinds=[CampaignEventKind.NOTE])
+    assert note.detail["stop_condition"] == "2 tasks of the first step started (max_tasks)"
