@@ -2,20 +2,24 @@ import { describe, expect, it } from "vitest";
 import {
   sampleCampaignDetail,
   sampleCampaignSummary,
-  sampleCase,
   sampleEvent,
   sampleJob,
   sampleLogLine,
   sampleControlNodeStatus,
   sampleWorkerNode,
   sampleRunRecord,
+  sampleTask,
+  sampleTaskDetail,
+  sampleTaskJob,
+  sampleTaskRunRecord,
+  sampleTaskVerdict,
   sampleVerdict,
 } from "../../test/fixtures/clusterViews";
 import {
   sampleCampaignRow,
   sampleFindings,
   sampleLiveRunRecord,
-  sampleMonitoredCase,
+  sampleMonitoredTask,
   samplePreSixCampaignRow,
   sampleSceneVerdict,
   sampleUploadedRef,
@@ -27,14 +31,14 @@ import {
   campaignDetailSchema,
   campaignEventSchema,
   campaignSummarySchema,
-  caseDetailSchema,
-  caseViewSchema,
   jobDetailSchema,
   jobViewSchema,
   controlNodeStatusSchema,
   workerNodeListSchema,
   workerNodeViewSchema,
   runRecordSchema,
+  taskDetailSchema,
+  taskViewSchema,
   verdictSchema,
 } from "./schemas";
 
@@ -110,52 +114,19 @@ describe("operator API schemas", () => {
     expect(campaignSummarySchema.safeParse({ ...sampleCampaignSummary, actual_state: "flying" }).success).toBe(false);
   });
 
-  it("parses a case with its jobs, run records and verdicts, and the case index when present", () => {
-    const detail = caseDetailSchema.parse({
-      ...sampleCase,
-      progress: { steps: {} },
-      jobs: [
-        {
-          stage: "generate_scene",
-          run_index: null,
-          repeat_index: null,
-          idempotency_key: "campaign:c1:case:5:generate_scene",
-          job_id: "job-1",
-          intent: false,
-          created_at: "2026-10-26T09:10:00+00:00",
-          submitted_at: "2026-10-26T09:10:01+00:00",
-          job: {
-            job_type: "scene_generation",
-            state: "succeeded",
-            priority: 100,
-            attempt: 1,
-            failed_attempts: 0,
-            max_attempts: 3,
-            lease_owner: null,
-            available_at: "2026-10-26T09:10:01+00:00",
-            started_at: "2026-10-26T09:10:02+00:00",
-            finished_at: "2026-10-26T09:11:00+00:00",
-            error: null,
-          },
-        },
-        {
-          stage: "simulate",
-          run_index: 0,
-          repeat_index: 0,
-          idempotency_key: "campaign:c1:case:5:simulate:0:0",
-          job_id: null,
-          intent: true,
-          created_at: "2026-10-26T09:12:00+00:00",
-          submitted_at: null,
-          job: null,
-        },
-      ],
-      run_records: [sampleRunRecord],
-      verdicts: [sampleVerdict],
-    });
+  it("parses a task with its jobs, run records, verdict and children, and the case index of an older verdict", () => {
+    const detail = taskDetailSchema.parse(
+      sampleTaskDetail({
+        jobs: [sampleTaskJob(), sampleTaskJob({ stage: "simulate", run_index: 0, repeat_index: 0, idempotency_key: "campaign:c1:task:5:simulate:0:0", job_id: null, intent: true, submitted_at: null, job: null, outcome: null })],
+        run_records: [sampleTaskRunRecord()],
+        verdict: sampleTaskVerdict(),
+        children: [sampleTask({ task_id: 9, parent_id: 5, step: "trajectory_generation", path: "2/0" })],
+      })
+    );
     expect(detail.jobs[1].job).toBeNull();
     expect(detail.run_records[0].artifacts.state_log).toBe("sha256:cccc");
-    expect(detail.verdicts[0].failed_rules).toEqual(["rule_8"]);
+    expect(detail.verdict?.failed_rules).toEqual(["rule_8"]);
+    expect(detail.children[0].parent_id).toBe(5);
     expect(verdictSchema.parse({ ...sampleVerdict, case_index: 2 }).case_index).toBe(2);
     expect(runRecordSchema.parse(sampleRunRecord).case_index).toBeUndefined();
   });
@@ -205,9 +176,9 @@ describe("Phase 6 views", () => {
     expect(runRecordSchema.parse(sampleRunRecord).trajectory_generator).toBe("straight");
   });
 
-  it("knows the monitor stages of a case", () => {
-    expect(caseViewSchema.parse(sampleMonitoredCase).stage).toBe("monitor_trajectories");
-    expect(caseViewSchema.parse({ ...sampleMonitoredCase, stage: "monitor_scene" }).stage).toBe("monitor_scene");
+  it("knows the monitor stages of a task", () => {
+    expect(taskViewSchema.parse(sampleMonitoredTask).stage).toBe("monitor_trajectories");
+    expect(taskViewSchema.parse({ ...sampleMonitoredTask, stage: "monitor_scene" }).stage).toBe("monitor_scene");
   });
 
   it("reads an artifact reference with and without a pointer", () => {

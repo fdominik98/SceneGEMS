@@ -10,6 +10,7 @@ import type {
   CampaignTotals,
   ClassState,
   ClassView,
+  StepCoverage,
 } from "../../domain/cluster/schemas";
 
 /**
@@ -101,6 +102,47 @@ export function campaignProgress(totals: Pick<CampaignTotals, "complete" | "quot
     inFlight: totals?.in_flight ?? 0,
     fraction: quota > 0 ? Math.min(1, Math.max(0, complete / quota)) : 0,
   };
+}
+
+/** The tasks of one step over every FEC of an entry, against the plan. */
+export interface StepTotal extends StepCoverage {
+  step: CampaignStep;
+}
+
+/**
+ * The tasks per step of an entry, added up over its FECs: planned, complete, lost, in flight, cancelled and not
+ * reached. Null when no FEC reports its steps (a control node before campaign tasks).
+ */
+export function stepTotals(fecs: readonly Pick<ClassView, "steps">[], steps: readonly CampaignStep[]): StepTotal[] | null {
+  if (!fecs.some((fec) => fec.steps !== undefined)) {
+    return null;
+  }
+  return steps.map((step) => {
+    const total: StepTotal = { step, planned: 0, complete: 0, lost: 0, in_flight: 0, cancelled: 0, not_reached: 0 };
+    for (const fec of fecs) {
+      const coverage = fec.steps?.[step];
+      if (coverage) {
+        total.planned += coverage.planned;
+        total.complete += coverage.complete;
+        total.lost += coverage.lost;
+        total.in_flight += coverage.in_flight;
+        total.cancelled += coverage.cancelled;
+        total.not_reached += coverage.not_reached;
+      }
+    }
+    return total;
+  });
+}
+
+/** What a step's tile says below its bar: the tasks in flight, lost, cancelled and not reached, leaving out what is zero. */
+export function stepTotalDetail(total: StepTotal): string {
+  const parts = [
+    total.in_flight > 0 ? `${total.in_flight} in flight` : null,
+    total.lost > 0 ? `${total.lost} dropped or failed` : null,
+    total.cancelled > 0 ? `${total.cancelled} cancelled` : null,
+    total.not_reached > 0 ? `${total.not_reached} not reached` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(", ") : total.planned > 0 ? "all complete" : "none planned";
 }
 
 // Controls

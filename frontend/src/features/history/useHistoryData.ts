@@ -1,16 +1,16 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { deleteCampaign, listHistory, listOutputs } from "../../domain/cluster/historyApi";
+import { deleteCampaign, getFindings, listHistory, listStepTasks, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import { CAMPAIGNS_TOPIC } from "../../domain/cluster/liveProtocol";
 import { campaignsReducer, type CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import type { ListPage, OperatorClient } from "../../domain/cluster/operatorApi";
-import type { CampaignRow, CampaignStep } from "../../domain/cluster/schemas";
+import { exportSizeSchema, type CampaignRow, type CampaignStep, type TaskState } from "../../domain/cluster/schemas";
 import { useLiveTopic } from "../../domain/cluster/useLiveTopic";
 import { retryUnlessUnreachable, useOperatorClient } from "../campaigns/useCampaignData";
 import { listQuery, type ListViewState } from "./campaignModel";
 import { liveNeedsRefetch, mergeLiveRows, OUTPUT_PAGE_SIZE } from "./historyModel";
 
-/** Queries of Campaign History: the entry list kept live, the outputs of a step and deleting an entry. */
+/** Queries of Campaign History: the entry list kept live, the tasks of a step, one task, a step's findings, the export's size and deleting an entry. */
 
 export const LIST_POLL_MS = 4_000;
 export const OUTPUTS_POLL_MS = 4_000;
@@ -85,13 +85,41 @@ export function useKnownEntryNames(): ReadonlyMap<string, string> {
   }, [queryClient, client]);
 }
 
-/** One page of a step's outputs, polled while the entry is not final. */
-export function useStepOutputs(campaignId: string, step: CampaignStep, page: number, running: boolean) {
+/** How a step's task table is narrowed and sorted; "any" leaves a filter out. */
+export interface StepTaskQuery {
+  state: TaskState | "any";
+  monitorResult: MonitorResultFilter | "any";
+  retried: boolean;
+  sort: TaskSort;
+  descending: boolean;
+}
+
+export const DEFAULT_STEP_TASK_QUERY: StepTaskQuery = { state: "any", monitorResult: "any", retried: false, sort: "path", descending: false };
+
+export function isDefaultTaskQuery(query: StepTaskQuery): boolean {
+  return query.state === "any" && query.monitorResult === "any" && !query.retried && query.sort === "path" && !query.descending;
+}
+
+/** The control node's filters of a step's tasks for a table's query and page. */
+export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: number) {
+  return {
+    step,
+    ...(query.state === "any" ? {} : { state: query.state }),
+    ...(query.monitorResult === "any" ? {} : { monitor_result: query.monitorResult }),
+    ...(query.retried ? { retried: true } : {}),
+    ...(query.sort === "path" && !query.descending ? {} : { sort: query.sort, order: query.descending ? ("desc" as const) : ("asc" as const) }),
+    limit: OUTPUT_PAGE_SIZE,
+    offset: page * OUTPUT_PAGE_SIZE,
+  };
+}
+
+/** One page of a step's tasks, narrowed and sorted, polled while the entry is not final. */
+export function useStepTasks(campaignId: string, step: CampaignStep, page: number, query: StepTaskQuery, running: boolean) {
   const client = useOperatorClient();
-  const filters = { step, limit: OUTPUT_PAGE_SIZE, offset: page * OUTPUT_PAGE_SIZE };
+  const filters = stepTaskFilters(step, query, page);
   return useQuery({
-    queryKey: ["history", client?.baseUrl, "outputs", campaignId, filters],
-    queryFn: ({ signal }) => listOutputs(client as OperatorClient, campaignId, filters, signal),
+    queryKey: ["history", client?.baseUrl, "tasks", campaignId, filters],
+    queryFn: ({ signal }) => listStepTasks(client as OperatorClient, campaignId, filters, signal),
     enabled: client !== null,
     refetchInterval: running ? OUTPUTS_POLL_MS : false,
     placeholderData: keepPreviousData,
@@ -99,26 +127,64 @@ export function useStepOutputs(campaignId: string, step: CampaignStep, page: num
   });
 }
 
-/** How many dropped and how many failed cases the failure reasons read at most: enough for the reasons that matter, one request each. */
-export const FAILURE_CASES_READ = 200;
+/** One task with its parents, tries, run records, verdict and children; polled while it is active. */
+export function useTask(campaignId: string, taskId: number) {
+  const client = useOperatorClient();
+  return useQuery({
+    queryKey: ["history", client?.baseUrl, "task", campaignId, taskId],
+    queryFn: ({ signal }) => (client as OperatorClient).getTask(campaignId, taskId, signal),
+    enabled: client !== null,
+    refetchInterval: (query) => (query.state.data?.state === "active" ? OUTPUTS_POLL_MS : false),
+    retry: retryUnlessUnreachable,
+  });
+}
+
+export const FINDINGS_POLL_MS = 10_000;
+
+/** The findings of an executed step (never the design space exploration, which has none), read again while the entry runs. */
+export function useStepFindings(campaignId: string, step: CampaignStep, running: boolean) {
+  const client = useOperatorClient();
+  return useQuery({
+    queryKey: ["history", client?.baseUrl, "findings", campaignId, step],
+    queryFn: ({ signal }) => getFindings(client as OperatorClient, campaignId, step, signal),
+    enabled: client !== null && step !== "design_space_exploration",
+    refetchInterval: running ? FINDINGS_POLL_MS : false,
+    placeholderData: keepPreviousData,
+    retry: retryUnlessUnreachable,
+  });
+}
+
+/** How many outputs an export of the entry would carry and how large they are; read when the export dialog opens. */
+export function useExportSize(campaignId: string, enabled: boolean) {
+  const client = useOperatorClient();
+  return useQuery({
+    queryKey: ["history", client?.baseUrl, "export-size", campaignId],
+    queryFn: async ({ signal }) => (await (client as OperatorClient).request("GET", `/cluster/campaigns/${encodeURIComponent(campaignId)}/export/size`, exportSizeSchema, { signal })).data,
+    enabled: client !== null && enabled,
+    retry: retryUnlessUnreachable,
+  });
+}
+
+/** How many dropped and how many failed tasks the failure reasons read at most: enough for the reasons that matter, one request each. */
+export const FAILURE_TASKS_READ = 200;
 export const FAILURES_POLL_MS = 10_000;
 
 /**
- * The dropped and the failed cases of an entry (the first `FAILURE_CASES_READ` of each), for the
- * reasons they share. Read only when the entry has such cases, again every few seconds while it runs.
+ * The dropped and the failed tasks of an entry (the first `FAILURE_TASKS_READ` of each), for the
+ * reasons they share. Read only when the entry has such tasks, again every few seconds while it runs.
  */
-export function useCaseFailures(campaignId: string, enabled: boolean, running: boolean) {
+export function useTaskFailures(campaignId: string, enabled: boolean, running: boolean) {
   const client = useOperatorClient();
   return useQuery({
     queryKey: ["history", client?.baseUrl, "failures", campaignId],
     queryFn: async ({ signal }) => {
       const target = client as OperatorClient;
       const [failed, dropped] = await Promise.all([
-        target.listCases(campaignId, { state: "failed", limit: FAILURE_CASES_READ }, signal),
-        target.listCases(campaignId, { state: "dropped", limit: FAILURE_CASES_READ }, signal),
+        target.listTasks(campaignId, { state: "failed", limit: FAILURE_TASKS_READ }, signal),
+        target.listTasks(campaignId, { state: "dropped", limit: FAILURE_TASKS_READ }, signal),
       ]);
-      const cases = [...failed.items, ...dropped.items];
-      return { cases, total: (failed.total ?? failed.items.length) + (dropped.total ?? dropped.items.length) };
+      const tasks = [...failed.items, ...dropped.items];
+      return { tasks, total: (failed.total ?? failed.items.length) + (dropped.total ?? dropped.items.length) };
     },
     enabled: client !== null && enabled,
     refetchInterval: running ? FAILURES_POLL_MS : false,
@@ -135,9 +201,7 @@ export function useDeleteEntry(campaignId: string, onDeleted: () => void) {
     mutationFn: () => deleteCampaign(client as OperatorClient, campaignId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["history", client?.baseUrl, "list"] });
-      // The Results section's entry picker lists the entries too (`features/results/useResultsData.ts`)
-      void queryClient.invalidateQueries({ queryKey: ["results", client?.baseUrl, "history"] });
-      queryClient.removeQueries({ queryKey: ["history", client?.baseUrl, "outputs", campaignId] });
+      queryClient.removeQueries({ queryKey: ["history", client?.baseUrl, "tasks", campaignId] });
       queryClient.removeQueries({ queryKey: ["campaigns", client?.baseUrl, "detail", campaignId] });
       onDeleted();
     },

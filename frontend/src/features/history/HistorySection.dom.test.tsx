@@ -4,15 +4,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../app/uiStore";
 import { resetLiveChannels } from "../../domain/cluster/liveChannels";
-import { useResultsStore } from "../../domain/cluster/resultsStore";
-import { sampleCampaignDetail, sampleCase, sampleClass } from "../../test/fixtures/clusterViews";
+import { sampleCampaignDetail, sampleClass, sampleTask, sampleTaskDetail, sampleTaskJob } from "../../test/fixtures/clusterViews";
 import {
   sampleCampaignRow,
+  sampleFindings,
   sampleHistoryRows,
   sampleMonitorVerdict,
   sampleRunningWorkbenchRow,
-  sampleSimulationOutput,
-  sampleTrajectoryOutput,
+  sampleSimulationTask,
+  sampleTrajectoryTask,
   sampleWorkbenchRow,
 } from "../../test/fixtures/historyViews";
 import { sampleCatalogStacks } from "../../test/fixtures/campaignCatalog";
@@ -33,10 +33,13 @@ interface Call {
 
 let calls: Call[] = [];
 let deleteStatus = 204;
+/** The tasks the tasks route lists for a step. */
 let outputs: Record<string, unknown>[] = [];
-/** The cases the cases route lists by state. */
-let failedCases: Record<string, unknown>[] = [];
-let droppedCases: Record<string, unknown>[] = [];
+/** The tasks the tasks route lists by state when no step is named. */
+let failedTasks: Record<string, unknown>[] = [];
+let droppedTasks: Record<string, unknown>[] = [];
+/** What the findings route answers; null answers 404. */
+let findings: Record<string, unknown> | null = null;
 /** What the detail route answers differently from the sample detail. */
 let detailOverride: Record<string, unknown> = {};
 /** What the config route answers; null answers 404. */
@@ -89,12 +92,21 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const row = sampleHistoryRows.find((entry) => entry.campaign_id === parts[2]);
     return row ? json(detailOf(row)) : json({ detail: "no such campaign" }, undefined, 404);
   }
-  if (parts[3] === "outputs") {
+  if (parts[3] === "tasks" && parts.length === 5) {
+    return json(sampleTaskDetail({ task_id: Number(parts[4]), state: "failed", reason: "on try 2 of 2: pHelmIvP did not acknowledge the tick", jobs: [sampleTaskJob()] }));
+  }
+  if (parts[3] === "tasks" && url.searchParams.has("step")) {
     return json(outputs, outputs.length);
   }
-  if (parts[3] === "cases" && parts.length === 4) {
-    const listed = url.searchParams.get("state") === "failed" ? failedCases : url.searchParams.get("state") === "dropped" ? droppedCases : [];
+  if (parts[3] === "tasks") {
+    const listed = url.searchParams.get("state") === "failed" ? failedTasks : url.searchParams.get("state") === "dropped" ? droppedTasks : [];
     return json(listed, listed.length);
+  }
+  if (parts[3] === "findings" && findings !== null) {
+    return json(findings);
+  }
+  if (parts[3] === "export" && parts[4] === "size") {
+    return json({ outputs: 3, artifacts: 3, stored_bytes: 2048, outputs_available: true });
   }
   if (parts[3] === "config" && entryConfig !== null) {
     return json({ current_version: 1, versions: [{ version: 1, config_hash: "a", created_at: "2026-10-28T10:00:00+00:00", config: entryConfig }] });
@@ -133,9 +145,10 @@ async function goLive(): Promise<MockWebSocket> {
 beforeEach(() => {
   calls = [];
   deleteStatus = 204;
-  outputs = [sampleTrajectoryOutput()];
-  failedCases = [];
-  droppedCases = [];
+  outputs = [sampleTrajectoryTask()];
+  failedTasks = [];
+  droppedTasks = [];
+  findings = null;
   detailOverride = {};
   entryConfig = null;
   stacksServed = true;
@@ -143,7 +156,7 @@ beforeEach(() => {
   MockWebSocket.reset();
   resetLiveChannels({ createSocket: MockWebSocket.factory });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
-  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, listView: INITIAL_LIST_VIEW });
+  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, taskId: null, listView: INITIAL_LIST_VIEW });
   useWorkbenchTargetStore.setState({ pending: {} });
   useUiStore.getState().setSection("history");
 });
@@ -244,13 +257,13 @@ describe("Campaign History in the DOM", () => {
     expect(within(output).getByText("failed")).toBeInTheDocument();
     expect(within(output).getByText("rule_15")).toBeInTheDocument();
     await user.click(within(output).getByRole("button", { name: "Open in workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.trajectoryGeneration).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", taskId: 6, step: "trajectory_generation" });
+    expect(useWorkbenchTargetStore.getState().pending.trajectoryGeneration).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", taskId: 6, taskPath: "0", step: "trajectory_generation" });
     expect(useUiStore.getState().section).toBe("workbench");
   });
 
   it("shows the monitor result summary: passed or failed, scenario types, roles of the vessels and failed rules", async () => {
     const user = userEvent.setup();
-    outputs = [sampleTrajectoryOutput({ verdict: sampleMonitorVerdict() })];
+    outputs = [sampleTrajectoryTask({ verdict: sampleMonitorVerdict() })];
     entryConfig = { trajectories: { monitor: "post_hoc" } };
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
@@ -279,7 +292,7 @@ describe("Campaign History in the DOM", () => {
   it("cuts a long list of failed rules short, and says when the roles were not recorded", async () => {
     const user = userEvent.setup();
     const rules = ["a", "b", "c", "d", "e"].map((name) => `os - ts1: Rule ${name}`);
-    outputs = [sampleTrajectoryOutput({ verdict: sampleMonitorVerdict({ failed_rules: rules, encounter_roles: null }) })];
+    outputs = [sampleTrajectoryTask({ verdict: sampleMonitorVerdict({ failed_rules: rules, encounter_roles: null }) })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     const output = (await screen.findByText("incomplete")).closest("tr") as HTMLElement;
@@ -291,7 +304,7 @@ describe("Campaign History in the DOM", () => {
 
   it("leaves the monitor result summary out of a step without a monitor", async () => {
     const user = userEvent.setup();
-    outputs = [sampleTrajectoryOutput({ verdict: null })];
+    outputs = [sampleTrajectoryTask({ verdict: null })];
     entryConfig = { trajectories: { monitor: "empty" } };
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
@@ -301,9 +314,9 @@ describe("Campaign History in the DOM", () => {
     expect(screen.getByRole("columnheader", { name: "Input from" })).toBeInTheDocument();
   });
 
-  it("says a case of a monitored step has no monitor result summary yet", async () => {
+  it("says a task of a monitored step has no monitor result summary yet", async () => {
     const user = userEvent.setup();
-    outputs = [sampleTrajectoryOutput({ state: "active", verdict: null })];
+    outputs = [sampleTrajectoryTask({ state: "active", verdict: null })];
     entryConfig = { trajectories: { monitor: "post_hoc" } };
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
@@ -331,7 +344,7 @@ describe("Campaign History in the DOM", () => {
 
   it("leaves out the column of the input's source when no output names one", async () => {
     const user = userEvent.setup();
-    outputs = [sampleTrajectoryOutput({ input_source: null })];
+    outputs = [sampleTrajectoryTask({ input_source: null })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     expect(await screen.findByText("incomplete")).toBeInTheDocument();
@@ -341,81 +354,154 @@ describe("Campaign History in the DOM", () => {
     expect(screen.queryByRole("columnheader", { name: "Output" })).not.toBeInTheDocument();
   });
 
-  it("folds the identical repeats of a run into one line, each still opening on the workbench", async () => {
+  it("lists a step's tasks with their path, seed, tries and runtime, and flags a retried one", async () => {
     const user = userEvent.setup();
-    const repeat = (index: number) => sampleSimulationOutput({ repeat_index: index, run_record_id: 30 + index, verdict: sampleMonitorVerdict() });
-    outputs = [repeat(0), repeat(1), repeat(2)];
+    outputs = [sampleSimulationTask({ repeats: 3, tries: 2, retried: true, runtime_s: 91.5, total_runtime_s: 70, verdict: sampleMonitorVerdict() })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Simulation" }));
-    const line = (await screen.findByText("run 1, 3 identical repeats")).closest("tr") as HTMLElement;
-    expect(screen.getAllByRole("row")).toHaveLength(2);
-    expect(screen.getByText(/1 to 3 of 3 runs, identical repeats on one line/)).toBeInTheDocument();
-    await user.click(within(line).getByRole("button", { name: "Open repeat 3 in the workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ campaignId: "wb2", taskId: 7, runRecordId: 32 });
-    act(() => useUiStore.getState().setSection("history"));
-    await user.click(within((await screen.findByText("run 1, 3 identical repeats")).closest("tr") as HTMLElement).getByRole("button", { name: "Open in workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ runRecordId: 30 });
+    const line = (await screen.findByRole("button", { name: "Open task run 1 of input item 0" })).closest("tr") as HTMLElement;
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["FEC", "Task", "Seed", "State", "Tries", "Runtime", "Monitor result summary", "Input from", "Actions"]);
+    expect(within(line).getByText("3 repeats")).toBeInTheDocument();
+    expect(within(line).getByText("2 tries")).toBeInTheDocument();
+    expect(within(line).getByText("1 min 32 s")).toBeInTheDocument();
+    expect(within(line).getByText("2 rules failed, first at 1 min 1 s")).toBeInTheDocument();
+    expect(screen.getByText(/1 to 1 of 1 task/)).toBeInTheDocument();
+    await user.click(within(line).getByRole("button", { name: "Open in workbench" }));
+    expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ campaignId: "wb2", taskId: 7, runRecordId: 11 });
   });
 
-  it("shows the summary of the judged repeat on a folded line, and says where a later repeat on its own was judged", async () => {
+  it("leaves the tries and the runtime out for a control node that sends neither", async () => {
     const user = userEvent.setup();
-    const other = "9".repeat(64);
-    outputs = [
-      // The control node gives the run's summary to the repeat it judged, the first
-      sampleSimulationOutput({ repeat_index: 0, run_record_id: 30, verdict: sampleMonitorVerdict() }),
-      sampleSimulationOutput({ repeat_index: 1, run_record_id: 31, verdict: null }),
-      // A repeat with another state log keeps its own line
-      sampleSimulationOutput({ repeat_index: 2, run_record_id: 32, verdict: null, artifact: { sha256: other, size_bytes: 10, kind: "trajectories", media_type: "application/json", pointer: null } }),
-    ];
+    const { tries: _tries, retried: _retried, runtime_s: _runtime, total_runtime_s: _total, ...older } = sampleTrajectoryTask();
+    void [_tries, _retried, _runtime, _total];
+    outputs = [older];
     renderSection();
-    await user.click(await screen.findByRole("button", { name: "Simulation" }));
-    const folded = (await screen.findByText("run 1, 2 identical repeats")).closest("tr") as HTMLElement;
-    expect(within(folded).getByText("2 rules failed, first at 1 min 1 s")).toBeInTheDocument();
-    const alone = screen.getByText("run 1, repeat 3").closest("tr") as HTMLElement;
-    expect(within(alone).getByText("judged on repeat 1 of the run")).toBeInTheDocument();
-    expect(within(alone).queryByText(/no monitor result summary/)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    expect(await screen.findByText("incomplete")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Tries" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Runtime" })).not.toBeInTheDocument();
   });
 
-  it("says why cases did not complete, the most frequent reason first", async () => {
+  it("narrows and sorts the tasks through the route, and says when no task fits", async () => {
+    const user = userEvent.setup();
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByText("incomplete");
+    const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
+    expect(taskReads()[0].query.get("sort")).toBeNull();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Monitor result" }), "failed");
+    await user.click(screen.getByRole("checkbox", { name: /Retried/ }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "runtime");
+    outputs = [];
+    await user.click(screen.getByRole("button", { name: "Ascending" }));
+    await waitFor(() => {
+      const last = taskReads().at(-1) as Call;
+      expect([last.query.get("monitor_result"), last.query.get("retried"), last.query.get("sort"), last.query.get("order")]).toEqual(["failed", "true", "runtime", "desc"]);
+    });
+    expect(await screen.findByText("No task of this step fits the filters.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    await waitFor(() => expect(taskReads().at(-1)?.query.get("monitor_result")).toBeNull());
+  });
+
+  it("sums a step up in a line of findings, and a failed rule narrows the tasks to the failed ones", async () => {
+    const user = userEvent.setup();
+    findings = sampleFindings({ tasks: { complete: 5, dropped: 1 }, tries: { count: 8, tasks_retried: 2 }, durations_s: { median: 12, p90: 90 } });
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    const line = await screen.findByLabelText("Findings of the step");
+    expect(line).toHaveTextContent("6 tasks (5 complete, 1 dropped); 2 tasks retried, 8 tries in all; a try runs 12 s (9 of 10 within 1 min 30 s); monitor: 3 passed, 2 failed");
+    await user.click(within(line).getAllByRole("button")[0]);
+    await waitFor(() => expect(calls.some((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.get("monitor_result") === "failed")).toBe(true));
+    expect(screen.getByRole("combobox", { name: "Monitor result" })).toHaveValue("failed");
+  });
+
+  it("opens a task from its step's table and comes back to the entry", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await user.click(await screen.findByRole("button", { name: "Open task 1 of input item 0" }));
+    expect(useHistoryStore.getState().taskId).toBe(6);
+    expect(await screen.findByRole("table", { name: "Tries of the task" })).toBeInTheDocument();
+    expect(calls.some((call) => call.path === "/cluster/campaigns/wb1/tasks/6")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Back to the entry" }));
+    expect(await screen.findByRole("tab", { name: "Trajectory generation" })).toBeInTheDocument();
+    expect(useHistoryStore.getState().taskId).toBeNull();
+  });
+
+  it("says why tasks did not complete, the most frequent reason first, and opens a task of a reason", async () => {
     const user = userEvent.setup();
     const JOB = "69c13761-fcca-4d38-b1ff-9696bbc441f4";
-    failedCases = [
-      { ...sampleCase, case_id: 21, state: "failed", stage: "simulate", reason: `simulate:0:0 job ${JOB} failed: pHelmIvP did not acknowledge the tick` },
-      { ...sampleCase, case_id: 22, state: "failed", stage: "simulate", reason: "simulate:0:1 job e67af559-5178-4024-ad10-eb559e9f57d5 failed: pHelmIvP did not acknowledge the tick" },
+    failedTasks = [
+      sampleTask({ task_id: 21, state: "failed", stage: "simulate", reason: `on try 2 of 2: simulate:0:0 job ${JOB} failed: pHelmIvP did not acknowledge the tick` }),
+      sampleTask({ task_id: 22, state: "failed", stage: "simulate", reason: "on try 2 of 2: simulate:0:1 job e67af559-5178-4024-ad10-eb559e9f57d5 failed: pHelmIvP did not acknowledge the tick" }),
     ];
-    droppedCases = [{ ...sampleCase, case_id: 23, state: "dropped", stage: "generate_scene", reason: "the scene generation found no valid scene" }];
+    droppedTasks = [sampleTask({ task_id: 23, state: "dropped", stage: "generate_scene", reason: "the scene generation found no valid scene" })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
-    const panel = await screen.findByRole("region", { name: "Why cases did not complete" });
+    const panel = await screen.findByRole("region", { name: "Why tasks did not complete" });
     const reasons = await within(panel).findAllByRole("listitem");
     expect(reasons).toHaveLength(2);
     expect(reasons[0]).toHaveTextContent("2 failed");
     expect(reasons[0]).toHaveTextContent("in simulation");
     expect(reasons[0]).toHaveTextContent("pHelmIvP did not acknowledge the tick");
     expect(reasons[0]).not.toHaveTextContent(JOB);
+    expect(reasons[0]).not.toHaveTextContent("on try");
     expect(reasons[1]).toHaveTextContent("1 dropped");
     expect(reasons[1]).toHaveTextContent("in scene generation");
-    expect(calls.filter((call) => call.path === "/cluster/campaigns/c1/cases").map((call) => call.query.get("state")).sort()).toEqual(["dropped", "failed"]);
-    // A case of the reason opens in Results, where its jobs and their errors are
-    await user.click(within(reasons[0]).getByRole("button", { name: "Open a case" }));
-    expect(useUiStore.getState().section).toBe("results");
-    expect(useResultsStore.getState()).toMatchObject({ campaignId: "c1", caseId: 21 });
+    expect(calls.filter((call) => call.path === "/cluster/campaigns/c1/tasks" && !call.query.has("step")).map((call) => call.query.get("state")).sort()).toEqual(["dropped", "failed"]);
+    // A task of the reason opens with its tries and their logs
+    await user.click(within(reasons[0]).getByRole("button", { name: "Open a task" }));
+    expect(useHistoryStore.getState().taskId).toBe(21);
+    expect(await screen.findByRole("status")).toHaveTextContent("on try 2 of 2: pHelmIvP did not acknowledge the tick");
   });
 
-  it("says that an entry which is still exploring has no cases to count yet", async () => {
+  it("counts the tasks of each step against the plan, and the FECs by how they ended", async () => {
     const user = userEvent.setup();
-    outputs = [];
-    // The control node counts the scenarios' FECs and cases: while the exploration runs there are none
+    const coverage = (planned: number, complete: number, lost: number, in_flight: number) => ({ planned, complete, lost, in_flight, cancelled: 0, not_reached: planned - complete - lost - in_flight });
     detailOverride = {
-      steps: ["design_space_exploration", "scene_generation"],
-      totals: { fecs: 0, fecs_open: 0, fecs_complete: 0, fecs_abandoned: 0, quota: 0, complete: 0, dropped: 0, in_flight: 0, verdicts: {} },
-      fecs: [sampleClass({ fec_id: "exploration", quota: 1, complete: 0, dropped: 0, in_flight: 1, vessel_count: 0, verdicts: {} })],
+      totals: { fecs: 2, fecs_open: 1, fecs_complete: 0, fecs_abandoned: 0, fecs_partial: 1, replicas: 4, complete: 5, dropped: 1, in_flight: 1, verdicts: { passed: 3, failed: 1 } },
+      fecs: [
+        sampleClass({ fec_id: "folder/a", quota: undefined, replicas: 2, steps: { scene_generation: coverage(2, 2, 0, 0), trajectory_generation: coverage(4, 2, 1, 1) } }),
+        sampleClass({ fec_id: "folder/b", quota: undefined, replicas: 2, state: "partial", steps: { scene_generation: coverage(2, 1, 0, 0), trajectory_generation: coverage(4, 0, 0, 0) } }),
+      ],
     };
     renderSection();
     await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
-    expect(await screen.findByText("The design space exploration is finding the FECs; their cases follow.")).toBeInTheDocument();
-    expect(screen.queryByText(/0 in flight/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Why cases did not complete" })).not.toBeInTheDocument();
+    const scenes = await screen.findByLabelText("Scene generation tasks");
+    expect(scenes).toHaveTextContent("3 of 4");
+    expect(scenes).toHaveTextContent("1 not reached");
+    const trajectories = screen.getByLabelText("Trajectory generation tasks");
+    expect(trajectories).toHaveTextContent("2 of 8");
+    expect(trajectories).toHaveTextContent("1 in flight, 1 dropped or failed, 4 not reached");
+    expect(screen.getByText("0 complete, 1 partial, 0 abandoned, 1 open")).toBeInTheDocument();
+    expect(screen.getByText("3 passed, 1 failed")).toBeInTheDocument();
+    // The coverage has a column per step
+    const coverageTable = screen.getByRole("region", { name: "Coverage per FEC" });
+    const row = within(coverageTable).getByText("a").closest("tr") as HTMLElement;
+    expect(within(row).getByText("1 lost")).toBeInTheDocument();
+    expect(within(coverageTable).getByRole("columnheader", { name: "Trajectory generation" })).toBeInTheDocument();
+  });
+
+  it("counts cases against the quota for a control node before campaign tasks", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
+    expect(await screen.findByText("Complete")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Scene generation tasks")).not.toBeInTheDocument();
+  });
+
+  it("exports an entry from its header", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await user.click(await screen.findByRole("button", { name: "Export..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Export Trajectory generation" });
+    expect(await within(dialog).findByText("3 outputs in 3 files, 2.0 KiB as stored")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Download" })).toHaveAttribute("href", expect.stringMatching(/\/cluster\/campaigns\/wb1\/export$/));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("offers a running campaign the controls that apply to it, and a finished one none", async () => {
@@ -441,7 +527,7 @@ describe("Campaign History in the DOM", () => {
 });
 
 describe("loading a campaign's config into the wizard", () => {
-  const loadButton = () => screen.findByRole("button", { name: "Load the config into the wizard" });
+  const loadButton = () => screen.findByRole("button", { name: "Load the config" });
 
   it("puts the config into the wizard as a draft and opens the Campaigns section", async () => {
     const user = userEvent.setup();

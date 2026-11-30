@@ -1,7 +1,6 @@
-import type { InputSource, OutputRow, OutputVerdict } from "../../domain/cluster/historyApi";
+import { pathLabel, type Findings, type InputSource, type OutputVerdict, type TaskRow } from "../../domain/cluster/historyApi";
 import type { CampaignsTopicState, CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
-import { splitFailedRule } from "../../domain/cluster/resultsApi";
 import {
   CAMPAIGN_STEPS,
   IMPLIED_STEPS,
@@ -11,7 +10,11 @@ import {
   type CampaignRowTotals,
   type CampaignStep,
   type CampaignSummary,
-  type CaseView,
+  type ClassView,
+  type ExportSize,
+  type FecFinder,
+  type TaskState,
+  type TaskView,
   type PipelineStage,
   type VerdictState,
   type VerdictStep,
@@ -21,11 +24,14 @@ import { formatDuration, plural } from "../campaigns/campaignFormat";
 import { isEncounter, type VesselRole } from "../workbench/monitor/encounterPairs";
 import { WORKBENCH_PAGE_OF_STEP, type WorkbenchTarget } from "../workbench/pages/workbenchTarget";
 import { isFinalState, newerSummary, type ListViewState, type Tone } from "./campaignModel";
+import { isExploredFec } from "../../domain/designSpace/explorationResult";
+import { splitFailedRule } from "./ruleOutcomes";
+import { formatBytes } from "./task/taskFormat";
 
 /**
  * What Campaign History shows, as pure functions: entry kinds, origins and steps, the row totals,
- * the filters the list route cannot apply, the live list updates, the outputs of a step with their
- * monitor result summary and the workbench target of an output.
+ * the filters the list route cannot apply, the live list updates, the tasks of a step with their
+ * outputs and monitor result summaries, and the workbench target of a task.
  */
 
 export const KIND_LABELS: Record<CampaignKind, string> = {
@@ -257,32 +263,36 @@ export function deleteRefusal(error: unknown): string {
   return describeOperatorError(error);
 }
 
-// Outputs of a step
+// The tasks of a step and their outputs
 
 export const OUTPUT_PAGE_SIZE = 20;
 
-/** The output exists, so it can be loaded on its workbench page. */
-export function canOpenOutput(row: OutputRow): boolean {
+/** The task has its output, so it can be loaded on its workbench page. */
+export function canOpenOutput(row: Pick<TaskRow, "artifact">): boolean {
   return row.artifact !== null;
 }
 
-/** The case is still working on this step's output: its job can be followed live. */
-export function isOutputRunning(row: OutputRow): boolean {
+/** The task is still working on its output: its job can be followed live. */
+export function isOutputRunning(row: Pick<TaskRow, "state" | "artifact">): boolean {
   return row.state === "active" && row.artifact === null;
 }
 
-/** The workbench target of an output: its page, case and step, the run record of a simulated run, and `live` to follow a running job. */
-export function outputTarget(campaignId: string, step: CampaignStep, row: OutputRow, live = false): WorkbenchTarget {
+/** The workbench target of a task: its page and step, the run record of a simulation task, and `live` to follow a running job. */
+export function outputTarget(campaignId: string, row: Pick<TaskRow, "task_id" | "path" | "step" | "run_record_id">, live = false): WorkbenchTarget {
   return {
-    page: WORKBENCH_PAGE_OF_STEP[step],
+    page: WORKBENCH_PAGE_OF_STEP[row.step],
     campaignId,
-    taskId: row.case_id, // a control node before campaign tasks: Campaign History reads tasks with its move to them
-    step,
-    ...(step === "simulation" && row.run_record_id !== null ? { runRecordId: row.run_record_id } : {}),
-    // An explored FEC is a row of the exploration case: the page loads the exploration and selects the FEC
-    ...(step === "design_space_exploration" ? { fecId: row.fec_id } : {}),
+    taskId: row.task_id,
+    taskPath: row.path,
+    step: row.step,
+    ...(row.step === "simulation" && row.run_record_id !== null ? { runRecordId: row.run_record_id } : {}),
     ...(live ? { live: true } : {}),
   };
+}
+
+/** The workbench target of an explored FEC: the exploration task that found it first, with the FEC selected. */
+export function exploredFecTarget(campaignId: string, fecId: string, finder: { task_id: number; path: string }): WorkbenchTarget {
+  return { page: "designSpaceExploration", campaignId, taskId: finder.task_id, taskPath: finder.path, step: "design_space_exploration", fecId };
 }
 
 export interface OutputFlag {
@@ -292,12 +302,12 @@ export interface OutputFlag {
 }
 
 /** The valid and complete flags of an output; a flag the control node leaves null is not shown. */
-export function outputFlags(row: OutputRow): OutputFlag[] {
+export function outputFlags(row: Pick<TaskRow, "valid" | "complete">): OutputFlag[] {
   const flags: OutputFlag[] = [];
   if (row.valid === true) {
-    flags.push({ label: "valid", tone: "ok", title: "The output exists and the case did not drop at this step." });
+    flags.push({ label: "valid", tone: "ok", title: "The output exists and the task did not drop." });
   } else if (row.valid === false) {
-    flags.push({ label: "not valid", tone: "bad", title: "The case dropped at this step, so a later step cannot use the output." });
+    flags.push({ label: "not valid", tone: "bad", title: "The task dropped, so a later step cannot use the output." });
   }
   if (row.complete === true) {
     flags.push({ label: "complete", tone: "ok", title: "A complete plan: it covers the planned stretch and fails no COLREGS rule." });
@@ -308,96 +318,61 @@ export function outputFlags(row: OutputRow): OutputFlag[] {
 }
 
 /** The flags of an output that say something is off: a valid and complete output, the usual case, has none. */
-export function outputProblemFlags(row: OutputRow): OutputFlag[] {
+export function outputProblemFlags(row: Pick<TaskRow, "valid" | "complete">): OutputFlag[] {
   return outputFlags(row).filter((flag) => flag.tone !== "ok");
 }
 
-/** One line of the outputs table: an output, or the repeats of one run that ended the same way. */
-export interface OutputGroup {
-  /** The first row stands for the group; more than one row are repeats of its run with the same state, flags and monitor result summary. */
-  rows: OutputRow[];
-}
-
-function repeatSignature(row: OutputRow): string {
-  // The state log decides, not the monitor result summary: a run's summary judges its first repeat and only that repeat's row has it
-  return JSON.stringify([row.case_id, row.run_index, row.state, row.reason, row.valid, row.complete, row.artifact?.sha256 ?? null, row.input_source]);
-}
-
 /**
- * The rows of a page with the repeats of a run folded into one line when they are the same run
- * again: the same state log and state, which a repeatable stack gives. Three repeats then read as
- * one result, not as three. Repeats whose state logs differ, and rows that are no repeats, keep a
- * line each.
+ * What a task is called in a step's table: its path counted from 1 ("3 / 1 / run 1"), with its FEC as the
+ * detail: a catalog FEC by its name and folder, a scenario given as content, an explored FEC, or the input
+ * item a task of a later start stands for.
  */
-export function groupRepeats(rows: readonly OutputRow[]): OutputGroup[] {
-  const groups: OutputGroup[] = [];
-  let signature: string | null = null;
-  for (const row of rows) {
-    const repeat = row.run_index !== null && row.repeat_index !== null;
-    const own = repeat ? repeatSignature(row) : null;
-    const last = groups[groups.length - 1];
-    if (own !== null && own === signature && last !== undefined) {
-      last.rows.push(row);
-    } else {
-      groups.push({ rows: [row] });
-    }
-    signature = own;
-  }
-  return groups;
-}
-
-/**
- * The row of a line whose monitor result summary the line shows: the repeat the run's summary
- * judged, which is the only one that carries it; the line's first row when none does.
- */
-export function judgedRow(group: OutputGroup): OutputRow {
-  return group.rows.find((row) => row.verdict !== null) ?? group.rows[0];
-}
-
-/** The run of a line: "run 1, repeat 2" for one row, "run 1, 3 identical repeats" for folded repeats; null for other steps. */
-export function groupRunLabel(group: OutputGroup): string | null {
-  const [first] = group.rows;
-  if (group.rows.length === 1 || first.run_index === null) {
-    return runLabel(first);
-  }
-  return `run ${first.run_index + 1}, ${group.rows.length} identical repeats`;
-}
-
-/**
- * What an output's case is called: a case of a catalog class (with its folder), a case of a
- * scenario given as content, or the input item a case of a later start stands for (one case each).
- * Cases are counted from 1 for people (the API's `case_index` from 0), as the workbench pages count them.
- */
-export function outputCaseLabel(row: Pick<OutputRow, "fec_id" | "case_index">): { title: string; detail: string | null } {
-  const number = row.case_index + 1;
+export function taskTitle(row: Pick<TaskRow, "fec_id" | "path" | "step">): { title: string; fec: string; detail: string | null } {
+  const title = pathLabel(row.path, row.step);
   const slash = row.fec_id.indexOf("/");
   const folder = slash === -1 ? "" : row.fec_id.slice(0, slash);
   const name = slash === -1 ? row.fec_id : row.fec_id.slice(slash + 1);
   if (folder === "item") {
-    return { title: `input item ${name}`, detail: null };
+    return { title, fec: `input item ${name}`, detail: null };
   }
   if (folder === "scenario") {
-    return { title: `case ${number} of ${name}`, detail: "scenario given as content" };
+    return { title, fec: name, detail: "scenario given as content" };
+  }
+  if (folder === "explored") {
+    return { title, fec: `FEC ${Number(name)}`, detail: "explored" };
   }
   const last = name.lastIndexOf("/");
-  return last === -1
-    ? { title: `case ${number} of ${name}`, detail: folder || null }
-    : { title: `case ${number} of ${name.slice(last + 1)}`, detail: `${folder}/${name.slice(0, last)}` };
+  return last === -1 ? { title, fec: name, detail: folder || null } : { title, fec: name.slice(last + 1), detail: `${folder}/${name.slice(0, last)}` };
 }
 
-/** The run and repeat of a simulated output, counted from 1, or null for other steps. */
-export function runLabel(row: Pick<OutputRow, "run_index" | "repeat_index">): string | null {
-  if (row.run_index === null) {
-    return null;
+/** A task's flags beside its state: it was retried, its monitor result is sensitive, or its run stopped early. */
+export function taskFlags(row: Pick<TaskRow, "retried" | "tries" | "verdict">): OutputFlag[] {
+  const flags: OutputFlag[] = [];
+  if (row.retried) {
+    flags.push({ label: `${row.tries ?? 2} tries`, tone: "warn", title: "The step's job started over: an earlier try failed, timed out or gave no usable result." });
   }
-  return row.repeat_index === null ? `run ${row.run_index + 1}` : `run ${row.run_index + 1}, repeat ${row.repeat_index + 1}`;
+  if (row.verdict?.sensitive) {
+    flags.push({ label: "sensitive", tone: "warn", title: "The run's stack is not calibrated on these images, or its result lies within the stack's deviation: a repeat may judge it the other way." });
+  }
+  if (row.verdict?.early_stop_time_s !== null && row.verdict?.early_stop_time_s !== undefined) {
+    flags.push({ label: "stopped early", tone: "info", title: `The live monitor stopped the run at ${formatDuration(row.verdict.early_stop_time_s)}.` });
+  }
+  return flags;
+}
+
+/** Seconds as a runtime cell: "4.2 s" below a minute, the duration words above; empty text for none. */
+export function runtimeText(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) {
+    return "";
+  }
+  return seconds < 60 ? `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s` : formatDuration(seconds);
 }
 
 export type SourceLabel =
   | { kind: "entry"; campaignId: string; text: string }
   | { kind: "text"; text: string };
 
-/** Where an output's input came from: a case of another entry (a link), an uploaded file, or an entry deleted since. */
+/** Where a task's input came from: a task of another entry (a link), an uploaded file, or an entry deleted since. */
 export function inputSourceLabel(source: InputSource | null): SourceLabel | null {
   if (source === null) {
     return null;
@@ -407,9 +382,9 @@ export function inputSourceLabel(source: InputSource | null): SourceLabel | null
   }
   if (source.campaign_id) {
     const step = source.step && source.step in STEP_LABELS ? ` (${STEP_LABELS[source.step as CampaignStep].toLowerCase()})` : "";
-    // The source names the case by its database id, not by its number in the entry: say so, or it reads as a case number
-    const caseText = source.case_id !== undefined ? `case id ${source.case_id}` : "an output";
-    return { kind: "entry", campaignId: source.campaign_id, text: `${caseText}${step}` };
+    // The source names the task (a case, before tasks) by its database id, not by its place in the entry: say so
+    const maker = source.task_id !== undefined ? `task id ${source.task_id}` : source.case_id !== undefined ? `case id ${source.case_id}` : "an output";
+    return { kind: "entry", campaignId: source.campaign_id, text: `${maker}${step}` };
   }
   return { kind: "text", text: "a deleted entry" };
 }
@@ -497,13 +472,13 @@ export function monitorSummary(verdict: OutputVerdict): MonitorSummary {
 }
 
 /** Whether the outputs show the summary: the step has a monitor configured, or (the config not read yet, or changed since) a row says a monitor judged it. */
-export function showsMonitorSummary(monitored: boolean | null, rows: readonly OutputRow[]): boolean {
+export function showsMonitorSummary(monitored: boolean | null, rows: readonly Pick<TaskRow, "verdict">[]): boolean {
   return monitored === true || rows.some((row) => row.verdict !== null && row.verdict.state !== "unmonitored");
 }
 
-// Why cases did not complete
+// Why tasks did not complete
 
-/** What a case was doing when it stopped, in the words of the steps. */
+/** What a task was doing when it stopped, in the words of the steps. */
 export const STAGE_LABELS: Record<PipelineStage, string> = {
   explore_design_space: "design space exploration",
   generate_scene: "scene generation",
@@ -516,30 +491,31 @@ export const STAGE_LABELS: Record<PipelineStage, string> = {
   verdict: "the verdict",
 };
 
-/** Cases that ended the same way: dropped or failed at one stage for one reason. */
+/** Tasks that ended the same way: dropped or failed at one stage for one reason. */
 export interface FailureGroup {
   state: "dropped" | "failed";
   stage: PipelineStage;
-  /** The reason without what differs from case to case (the job and its id). */
+  /** The reason without what differs from task to task (the job and its id, the try it happened on). */
   reason: string;
   count: number;
-  /** A case of the group, to open as an example. */
-  caseId: number;
+  /** A task of the group, to open as an example. */
+  taskId: number;
 }
 
 const JOB_PREFIX = /^[a-z_]+(?::\d+)*\s+job\s+[0-9a-f-]{36}\s+failed:\s*/i;
+const TRY_PREFIX = /^on try \d+ of \d+:\s*/i;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
-/** A case's reason as cases of the same cause share it: without the failed job's key and id. */
+/** A task's reason as tasks of the same cause share it: without the try it happened on and the failed job's key and id. */
 export function commonReason(reason: string | null): string {
-  const text = (reason ?? "").replace(JOB_PREFIX, "").replace(UUID, "...").replace(/\s+/g, " ").trim();
+  const text = (reason ?? "").replace(TRY_PREFIX, "").replace(JOB_PREFIX, "").replace(UUID, "...").replace(/\s+/g, " ").trim();
   return text === "" ? "no reason recorded" : text;
 }
 
-/** The dropped and failed cases by stage and reason, the most frequent first: what went wrong in an entry, in a few lines. */
-export function failureGroups(cases: readonly Pick<CaseView, "case_id" | "state" | "stage" | "reason">[]): FailureGroup[] {
+/** The dropped and failed tasks by stage and reason, the most frequent first: what went wrong in an entry, in a few lines. */
+export function failureGroups(tasks: readonly Pick<TaskView, "task_id" | "state" | "stage" | "reason">[]): FailureGroup[] {
   const groups = new Map<string, FailureGroup>();
-  for (const entry of cases) {
+  for (const entry of tasks) {
     if (entry.state !== "dropped" && entry.state !== "failed") {
       continue;
     }
@@ -549,14 +525,87 @@ export function failureGroups(cases: readonly Pick<CaseView, "case_id" | "state"
     if (group) {
       group.count += 1;
     } else {
-      groups.set(key, { state: entry.state, stage: entry.stage, reason, count: 1, caseId: entry.case_id });
+      groups.set(key, { state: entry.state, stage: entry.stage, reason, count: 1, taskId: entry.task_id });
     }
   }
-  // Failed before dropped at the same count: a failed job is a fault of the system, a dropped case an output that did not qualify
+  // Failed before dropped at the same count: a failed job is a fault of the system, a dropped task an output that did not qualify
   return [...groups.values()].sort((a, b) => b.count - a.count || (a.state === b.state ? 0 : a.state === "failed" ? -1 : 1));
 }
 
 /** The tab a detail opens on: the remembered step when the entry runs it, else the last executed step. */
 export function initialStep(steps: readonly CampaignStep[], remembered: CampaignStep | null): CampaignStep {
   return remembered && steps.includes(remembered) ? remembered : steps[steps.length - 1];
+}
+
+// What the step tables, the exploration tab and the export dialog say
+
+export const TASK_STATE_LABELS: Record<TaskState, string> = {
+  active: "in progress",
+  complete: "complete",
+  dropped: "dropped",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+export const TASK_STATE_TONES: Record<TaskState, Tone> = {
+  active: "info",
+  complete: "ok",
+  dropped: "warn",
+  failed: "bad",
+  cancelled: "idle",
+};
+
+/** The findings of a step in words: its tasks, the tries they took, how long a try runs and what the monitor found. */
+export function findingsParts(findings: Findings): string[] {
+  const states = findings.tasks ?? findings.cases ?? {};
+  const total = Object.values(states).reduce((sum, count) => sum + count, 0);
+  const parts = [`${plural(total, "task")}${total > 0 ? ` (${Object.entries(states).map(([state, count]) => `${count} ${state === "active" ? "in progress" : state}`).join(", ")})` : ""}`];
+  if (findings.tries && findings.tries.tasks_retried > 0) {
+    parts.push(`${plural(findings.tries.tasks_retried, "task")} retried, ${plural(findings.tries.count, "try", "tries")} in all`);
+  }
+  const { median, p90 } = findings.durations_s;
+  if (median !== null) {
+    parts.push(`a try runs ${runtimeText(median)}${p90 !== null ? ` (9 of 10 within ${runtimeText(p90)})` : ""}`);
+  }
+  if (findings.monitored) {
+    parts.push(`monitor: ${findings.verdicts.passed} passed, ${findings.verdicts.failed} failed${findings.verdicts.unmonitored > 0 ? `, ${findings.verdicts.unmonitored} not monitored` : ""}`);
+  } else {
+    parts.push("not monitored");
+  }
+  return parts;
+}
+
+/** The explored FECs among an entry's FECs, in the order of their numbers. */
+export function mergedFecs(fecs: readonly ClassView[]): ClassView[] {
+  return fecs.filter((fec) => isExploredFec(fec.fec_id)).sort((a, b) => a.fec_id.localeCompare(b.fec_id, undefined, { numeric: true }));
+}
+
+/** How many FECs each exploration task found, by task id: a FEC several tasks found counts for each of them. */
+export function fecsFoundByTask(fecs: readonly ClassView[]): Map<number, number> {
+  const found = new Map<number, number>();
+  for (const fec of fecs) {
+    for (const finder of fec.found_by ?? []) {
+      found.set(finder.task_id, (found.get(finder.task_id) ?? 0) + 1);
+    }
+  }
+  return found;
+}
+
+/** An exploration task that found a FEC, as people read it: its scope and replica counted from 1. */
+export function finderLabel(finder: Pick<FecFinder, "scope_index" | "replica_index">): string {
+  return `scope ${finder.scope_index + 1}, replica ${finder.replica_index + 1}`;
+}
+
+/** What the outputs checkbox says beside it: how many outputs the export would carry and how large they are as stored. */
+export function exportOutputsText(size: ExportSize | undefined): string {
+  if (!size) {
+    return "";
+  }
+  if (!size.outputs_available) {
+    return "this control node has no artifact store, so the export cannot carry them";
+  }
+  if (size.outputs === 0) {
+    return "the entry has none";
+  }
+  return `${plural(size.outputs, "output")} in ${plural(size.artifacts, "file")}, ${formatBytes(size.stored_bytes)} as stored`;
 }

@@ -1,4 +1,4 @@
-import { sampleCampaignSummary, sampleCase, sampleRunRecord, sampleTask, sampleVerdict } from "./clusterViews";
+import { sampleCampaignSummary, sampleRunRecord, sampleTask, sampleVerdict } from "./clusterViews";
 
 /**
  * Sample payloads of the Phase 6 operator API (design doc 6.5) for the packages that build on
@@ -83,64 +83,48 @@ export const SAMPLE_HISTORY_TOTAL = 3;
 /** A list row as the control node answered before Phase 6: none of the new fields. */
 export const samplePreSixCampaignRow = { ...sampleCampaignSummary };
 
-/** An output of the scene generation step: a valid scene whose monitor passed. */
-export function sampleSceneOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    case_id: 5,
-    case_index: 2,
-    fec_id: "class-a",
-    state: "complete",
-    reason: null,
-    artifact: sampleArtifactRef(),
-    valid: true,
-    complete: null,
-    run_index: null,
-    repeat_index: null,
-    run_record_id: null,
-    verdict: { state: "passed", failed_rules: [] },
-    input_source: null,
-    ...overrides,
-  };
+/** A task of the scene generation step: a valid scene whose monitor passed. */
+export function sampleSceneTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return sampleTaskRow({ task_id: 5, path: "2", replica_index: 2, verdict: { state: "passed", failed_rules: [] }, ...overrides });
 }
 
-/** An output of the trajectory generation step: an incomplete path (the step was last) that failed its monitor. */
-export function sampleTrajectoryOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    case_id: 6,
-    case_index: 0,
+/** A task of the trajectory generation step: an incomplete path (the step was last) that failed its monitor. */
+export function sampleTrajectoryTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return sampleTaskRow({
+    task_id: 6,
     fec_id: "item/0",
-    state: "complete",
-    reason: null,
+    step: "trajectory_generation",
+    path: "0",
+    replica_index: 0,
+    output_artifact: TRAJECTORY_DATA_SHA,
+    output_complete: false,
     artifact: sampleArtifactRef({ sha256: TRAJECTORY_DATA_SHA, kind: "trajectory_data", pointer: "/trajectories" }),
-    valid: true,
     complete: false,
-    run_index: null,
-    repeat_index: null,
-    run_record_id: null,
     verdict: { state: "failed", failed_rules: ["rule_15"] },
-    input_source: { campaign_id: "c1", case_id: 5, step: "scene_generation" },
+    input_source: { campaign_id: "c1", task_id: 5, step: "scene_generation" },
     ...overrides,
-  };
+  });
 }
 
-/** An output of the simulation step: one run, with its run record. */
-export function sampleSimulationOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    case_id: 7,
-    case_index: 0,
+/** A task of the simulation step: run 1 with its run record, one repeat. */
+export function sampleSimulationTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return sampleTaskRow({
+    task_id: 7,
     fec_id: "item/0",
-    state: "complete",
-    reason: null,
+    step: "simulation",
+    path: "0.0",
+    replica_index: 0,
+    run_index: 0,
+    output_artifact: null,
     artifact: sampleArtifactRef({ sha256: STATE_LOG_SHA, kind: "trajectories" }),
     valid: null,
     complete: true,
-    run_index: 0,
-    repeat_index: 0,
     run_record_id: 11,
+    repeats: 1,
     verdict: null,
     input_source: { file: "head_on.json" },
     ...overrides,
-  };
+  });
 }
 
 /** A verdict as a control node sends it with its monitor result summary: a crossing that failed, a head-on, a pair without an encounter and a vessel's own failed rule. */
@@ -162,35 +146,31 @@ export function sampleMonitorVerdict(overrides: Record<string, unknown> = {}): R
   };
 }
 
-/** A FEC a design space exploration found, as the outputs of the step list it: complete and valid, with its functional scenario and its counts. */
-export function sampleExploredOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    case_id: 4,
-    case_index: 0,
-    fec_id: "explored/00000",
-    state: "complete",
-    reason: null,
-    artifact: sampleArtifactRef({ kind: "functional_scenario", media_type: "text/plain" }),
-    valid: true,
-    complete: null,
-    run_index: null,
-    repeat_index: null,
-    run_record_id: null,
-    verdict: null,
-    input_source: null,
-    vessel_count: 2,
-    obstacle_count: 0,
+/** An exploration task: scope 1, replica 1, ended when its scope was exhausted. It has no output of its own. */
+export function sampleExplorationTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return sampleTaskRow({
+    task_id: 4,
+    fec_id: "exploration",
+    step: "design_space_exploration",
+    path: "0.0",
+    replica_index: 0,
+    scope_index: 0,
+    stage: "explore_design_space",
+    output_artifact: null,
+    artifact: null,
+    valid: null,
+    reason: "the scope is exhausted",
     ...overrides,
-  };
+  });
 }
 
-/** A case a step dropped (an invalid scene): no output. */
-export function sampleDroppedOutput(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return sampleSceneOutput({ case_id: 8, case_index: 3, state: "dropped", reason: "scene is not valid", artifact: null, valid: false, verdict: null, ...overrides });
+/** A task a step dropped (an invalid scene): no output. */
+export function sampleDroppedTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return sampleSceneTask({ task_id: 8, path: "3", replica_index: 3, state: "dropped", reason: "scene is not valid", output_artifact: null, artifact: null, valid: false, verdict: null, ...overrides });
 }
 
-export const sampleOutputRows = [sampleSceneOutput(), sampleDroppedOutput()];
-export const SAMPLE_OUTPUTS_TOTAL = 12;
+export const sampleTaskRows = [sampleSceneTask(), sampleDroppedTask()];
+export const SAMPLE_TASKS_TOTAL = 12;
 
 /** The findings of a monitored trajectory generation step. */
 export function sampleFindings(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -232,7 +212,7 @@ export const sampleLiveRunRecord = {
 };
 
 /** A case of a campaign that stopped after trajectory generation, with the new monitor stages. */
-export const sampleMonitoredCase = { ...sampleCase, stage: "monitor_trajectories", state: "active" };
+export const sampleMonitoredTask = sampleTask({ stage: "monitor_trajectories", state: "active" });
 
 /** The reference of an uploaded scene (`POST /cluster/artifacts?kind=scene`). */
 export const sampleUploadedRef = sampleArtifactRef({ sha256: SCENARIO_SHA, kind: "scene", size_bytes: 4096 });

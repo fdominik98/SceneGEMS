@@ -4,7 +4,7 @@ import type { CampaignStep } from "../../domain/cluster/schemas";
 import { INITIAL_LIST_VIEW, listViewReducer, type ListViewAction, type ListViewState } from "./campaignModel";
 
 /**
- * What Campaign History shows: the list, or one entry of a cluster with the step tab it shows.
+ * What Campaign History shows: the list, or one entry of a cluster with the step tab it shows, or one task of that entry.
  * Persisted per browser (`scenegems:history-view`), so a reload comes back to the same entry.
  * The list's filters and page are kept in memory only, so Back from an entry returns to the same view.
  * Other sections open an entry with `showHistoryEntry` (`showHistory.ts`).
@@ -16,6 +16,10 @@ export interface HistoryViewState {
   entryId: string | null;
   /** The step tab of the open entry. */
   step: CampaignStep | null;
+  /** The task of the open entry that is shown instead of the entry's page, or null. */
+  taskId: number | null;
+  openTask: (taskId: number) => void;
+  closeTask: () => void;
   openEntry: (clusterId: string | null, entryId: string) => void;
   closeEntry: () => void;
   setStep: (step: CampaignStep) => void;
@@ -30,8 +34,11 @@ export const useHistoryStore = create<HistoryViewState>()(
       clusterId: null,
       entryId: null,
       step: null,
-      openEntry: (clusterId, entryId) => set((state) => (state.clusterId === clusterId && state.entryId === entryId ? state : { clusterId, entryId, step: null })),
-      closeEntry: () => set({ entryId: null, step: null }),
+      taskId: null,
+      openTask: (taskId) => set({ taskId }),
+      closeTask: () => set({ taskId: null }),
+      openEntry: (clusterId, entryId) => set((state) => (state.clusterId === clusterId && state.entryId === entryId ? state : { clusterId, entryId, step: null, taskId: null })),
+      closeEntry: () => set({ entryId: null, step: null, taskId: null }),
       setStep: (step) => set({ step }),
       listView: INITIAL_LIST_VIEW,
       updateListView: (action) =>
@@ -43,7 +50,7 @@ export const useHistoryStore = create<HistoryViewState>()(
     {
       name: "scenegems:history-view",
       version: 1,
-      partialize: (state) => ({ clusterId: state.clusterId, entryId: state.entryId, step: state.step }),
+      partialize: (state) => ({ clusterId: state.clusterId, entryId: state.entryId, step: state.step, taskId: state.taskId }),
     }
   )
 );

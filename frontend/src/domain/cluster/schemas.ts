@@ -38,7 +38,7 @@ export const pipelineStageSchema = z.enum([
   "calibrate",
   "verdict",
 ]);
-export const caseStateSchema = z.enum(["active", "complete", "dropped", "failed", "cancelled"]);
+export const taskStateSchema = z.enum(["active", "complete", "dropped", "failed", "cancelled"]);
 export const verdictStateSchema = z.enum(["passed", "failed", "unmonitored"]);
 
 // Phase 6: partial campaigns (design doc 6.3). The chain a campaign runs a consecutive part of, in order.
@@ -59,7 +59,6 @@ export type CampaignDesiredState = z.infer<typeof campaignDesiredStateSchema>;
 export type CampaignActualState = z.infer<typeof campaignActualStateSchema>;
 export type ClassState = z.infer<typeof classStateSchema>;
 export type PipelineStage = z.infer<typeof pipelineStageSchema>;
-export type CaseState = z.infer<typeof caseStateSchema>;
 export type VerdictState = z.infer<typeof verdictStateSchema>;
 export type CampaignStep = z.infer<typeof campaignStepSchema>;
 export type VerdictStep = z.infer<typeof verdictStepSchema>;
@@ -348,28 +347,8 @@ export const campaignDetailSchema = campaignSummarySchema.extend({
   fecs: z.array(classViewSchema),
 });
 
-export const caseViewSchema = z.object({
-  case_id: z.number().int(),
-  campaign_id: z.string(),
-  fec_id: z.string(),
-  case_index: z.number().int(),
-  seed: z.number().int(),
-  config_version: z.number().int(),
-  stage: pipelineStageSchema,
-  state: caseStateSchema,
-  scene_artifact: z.string().nullable(),
-  trajectories_artifact: z.string().nullable(),
-  trajectories_complete: z.boolean().nullable(),
-  /** The artifact the case started from (a functional scenario or an item), null for a catalog class; an older control node leaves it out. */
-  input_artifact: z.string().nullish(),
-  input_source: z.record(z.string(), z.unknown()).nullish(),
-  reason: z.string().nullable(),
-  created_at: isoTime,
-  updated_at: isoTime,
-  finished_at: nullableTime,
-});
-
-export const caseJobSchema = z.object({
+/** A job of a task as the engine tracks it: its stage, its key and the job itself once it is submitted. */
+const pipelineJobSchema = z.object({
   stage: pipelineStageSchema,
   run_index: z.number().int().nullable(),
   repeat_index: z.number().int().nullable(),
@@ -397,8 +376,8 @@ export const caseJobSchema = z.object({
 
 export const runRecordSchema = z.object({
   run_record_id: z.number().int(),
-  case_id: z.number().int(),
-  /** The case's index in its class (P5.1); missing from control nodes before it. */
+  /** The case of a control node before campaign tasks; one with them names the task. */
+  case_id: z.number().int().optional(),
   case_index: z.number().int().optional(),
   campaign_id: z.string(),
   fec_id: z.string(),
@@ -427,8 +406,8 @@ export const runRecordSchema = z.object({
 
 export const verdictSchema = z.object({
   verdict_id: z.number().int(),
-  case_id: z.number().int(),
-  /** The case's index in its class (P5.1); missing from control nodes before it. */
+  /** The case of a control node before campaign tasks; one with them names the task. */
+  case_id: z.number().int().optional(),
   case_index: z.number().int().optional(),
   campaign_id: z.string(),
   fec_id: z.string(),
@@ -452,18 +431,6 @@ export const verdictSchema = z.object({
   encounters: z.record(z.string(), z.array(z.string())).nullable().optional(),
   created_at: isoTime,
 });
-
-export const caseDetailSchema = caseViewSchema.extend({
-  progress: jsonObject,
-  jobs: z.array(caseJobSchema),
-  run_records: z.array(runRecordSchema),
-  verdicts: z.array(verdictSchema),
-});
-
-// Tasks (a control node with campaign tasks): a FEC runs a tree of tasks, one per step and replica. They replace the cases:
-// the case schemas above stay for Results until Campaign History reads tasks.
-
-export const taskStateSchema = caseStateSchema;
 
 /**
  * A task: one replica of one step for one FEC. `path` names it within its FEC (`2/1/0.3`: scene replica 2, trajectories
@@ -509,7 +476,7 @@ export const jobExecutionSchema = z.object({
 });
 
 /** One try of a job of a task: try 0 and every new try the engine started, with how the engine judged it. */
-export const taskJobSchema = caseJobSchema.extend({
+export const taskJobSchema = pipelineJobSchema.extend({
   try_index: z.number().int(),
   outcome: z.string().nullable(),
   outcome_reason: z.string().nullable(),
@@ -542,6 +509,17 @@ export const taskDetailSchema = taskViewSchema.extend({
   children: z.array(taskViewSchema),
 });
 
+/** What an export of a campaign would carry of its outputs (`GET <id>/export/size`). */
+export const exportSizeSchema = z.object({
+  /** The outputs the campaign's tasks and runs hold. */
+  outputs: z.number().int(),
+  /** Their distinct files, and the bytes those take as stored. */
+  artifacts: z.number().int(),
+  stored_bytes: z.number().int(),
+  /** False for a control node without an artifact store: its export has no outputs. */
+  outputs_available: z.boolean(),
+});
+
 export const campaignEventSchema = z.object({
   event_id: z.number().int(),
   at: isoTime,
@@ -567,11 +545,8 @@ export type CampaignSummary = z.infer<typeof campaignSummarySchema>;
 export type ClassView = z.infer<typeof classViewSchema>;
 export type CampaignTotals = z.infer<typeof campaignTotalsSchema>;
 export type CampaignDetail = z.infer<typeof campaignDetailSchema>;
-export type CaseView = z.infer<typeof caseViewSchema>;
-export type CaseJob = z.infer<typeof caseJobSchema>;
 export type RunRecord = z.infer<typeof runRecordSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;
-export type CaseDetail = z.infer<typeof caseDetailSchema>;
 export type TaskState = z.infer<typeof taskStateSchema>;
 export type TaskView = z.infer<typeof taskViewSchema>;
 export type TaskJob = z.infer<typeof taskJobSchema>;
@@ -581,5 +556,6 @@ export type TaskVerdict = z.infer<typeof taskVerdictSchema>;
 export type TaskDetail = z.infer<typeof taskDetailSchema>;
 export type FecFinder = z.infer<typeof fecFinderSchema>;
 export type StepCoverage = z.infer<typeof stepCoverageSchema>;
+export type ExportSize = z.infer<typeof exportSizeSchema>;
 export type CampaignEvent = z.infer<typeof campaignEventSchema>;
 export type CampaignConfig = z.infer<typeof campaignConfigSchema>;

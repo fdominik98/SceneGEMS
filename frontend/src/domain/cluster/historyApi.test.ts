@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   SAMPLE_HISTORY_TOTAL,
-  SAMPLE_OUTPUTS_TOTAL,
-  sampleDroppedOutput,
+  sampleDroppedTask,
   sampleFindings,
   sampleHistoryRows,
   sampleMonitorVerdict,
   samplePreSixCampaignRow,
-  sampleOutputRows,
-  sampleSimulationOutput,
-  sampleTrajectoryOutput,
+  sampleSimulationTask,
+  sampleTaskRows,
+  sampleTrajectoryTask,
   sampleUnmonitoredFindings,
   sampleUploadedRef,
 } from "../../test/fixtures/historyViews";
@@ -18,8 +17,7 @@ import {
   findingsSchema,
   getFindings,
   listHistory,
-  listOutputs,
-  outputRowSchema,
+  taskRowSchema,
   uploadArtifact,
 } from "./historyApi";
 import { createOperatorClient, OperatorApiError } from "./operatorApi";
@@ -105,48 +103,33 @@ describe("deleteCampaign", () => {
   });
 });
 
-describe("outputs", () => {
-  it("parses the output of every step", () => {
-    for (const row of [...sampleOutputRows, sampleTrajectoryOutput(), sampleSimulationOutput()]) {
-      expect(outputRowSchema.safeParse(row).success).toBe(true);
+describe("the tasks of a step", () => {
+  it("parses the task of every step with what it made", () => {
+    for (const row of [...sampleTaskRows, sampleTrajectoryTask(), sampleSimulationTask()]) {
+      expect(taskRowSchema.safeParse(row).success).toBe(true);
     }
-    const trajectory = outputRowSchema.parse(sampleTrajectoryOutput());
+    const trajectory = taskRowSchema.parse(sampleTrajectoryTask());
     expect(trajectory.artifact?.pointer).toBe("/trajectories");
     expect(trajectory.complete).toBe(false);
     expect(trajectory.verdict).toEqual({ state: "failed", failed_rules: ["rule_15"] });
-    expect(trajectory.input_source).toEqual({ campaign_id: "c1", case_id: 5, step: "scene_generation" });
-    const run = outputRowSchema.parse(sampleSimulationOutput());
+    expect(trajectory.input_source).toEqual({ campaign_id: "c1", task_id: 5, step: "scene_generation" });
+    const run = taskRowSchema.parse(sampleSimulationTask());
     expect(run.run_record_id).toBe(11);
     expect(run.input_source?.file).toBe("head_on.json");
-    expect(outputRowSchema.parse(sampleDroppedOutput()).artifact).toBeNull();
+    expect(taskRowSchema.parse(sampleDroppedTask()).artifact).toBeNull();
   });
 
   it("parses a verdict's monitor result summary, which null and an older control node's leave out", () => {
-    const verdict = outputRowSchema.parse(sampleTrajectoryOutput({ verdict: sampleMonitorVerdict() })).verdict;
+    const verdict = taskRowSchema.parse(sampleTrajectoryTask({ verdict: sampleMonitorVerdict() })).verdict;
     expect(verdict?.first_failure_time_s).toBe(61);
     expect(verdict?.encounters?.["os - ts1"]).toEqual(["CROSSING_FROM_PORT", "OTHER"]);
     expect(verdict?.encounter_roles?.["os - ts1"].CROSSING_FROM_PORT).toEqual({ give_way: ["ts1"], stand_on: ["os"] });
-    const stored = outputRowSchema.parse(sampleTrajectoryOutput({ verdict: sampleMonitorVerdict({ first_failure_time_s: null, encounters: null, encounter_roles: null }) })).verdict;
+    const stored = taskRowSchema.parse(sampleTrajectoryTask({ verdict: sampleMonitorVerdict({ first_failure_time_s: null, encounters: null, encounter_roles: null }) })).verdict;
     expect([stored?.first_failure_time_s, stored?.encounters, stored?.encounter_roles]).toEqual([null, null, null]);
   });
 
-  it("pages with the step and filters and reads the total", async () => {
-    const { client, spy } = clientWith(async () => jsonResponse(sampleOutputRows, { headers: { "X-Total-Count": String(SAMPLE_OUTPUTS_TOTAL) } }));
-    const page = await listOutputs(client, "c 1", { step: "scene_generation", state: "complete", fec_id: "class-a", limit: 2, offset: 4 });
-    expect(page.total).toBe(SAMPLE_OUTPUTS_TOTAL);
-    expect(page.items).toHaveLength(2);
-    const url = new URL(spy.mock.calls[0][0]);
-    expect(url.pathname).toBe("/cluster/campaigns/c%201/outputs");
-    expect(url.searchParams.get("step")).toBe("scene_generation");
-    expect(url.searchParams.get("state")).toBe("complete");
-    expect(url.searchParams.get("fec_id")).toBe("class-a");
-    expect(url.searchParams.get("limit")).toBe("2");
-    expect(url.searchParams.get("offset")).toBe("4");
-  });
-
-  it("rejects an output row without its case", async () => {
-    const { client } = clientWith(async () => jsonResponse([{ ...sampleOutputRows[0], case_id: undefined }]));
-    expect(((await listOutputs(client, "c1", { step: "simulation" }).catch((caught: unknown) => caught)) as OperatorApiError).kind).toBe("schema");
+  it("rejects a row without its task", () => {
+    expect(taskRowSchema.safeParse({ ...sampleTaskRows[0], task_id: undefined }).success).toBe(false);
   });
 });
 

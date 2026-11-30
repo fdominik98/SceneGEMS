@@ -110,7 +110,7 @@ function subsystemNeed(stage: string, reason: string): RequiredCapability {
   return { jobType, components: [JOB_TYPE_COMPONENTS[jobType]], stage, reason };
 }
 
-/** The job types the campaign's cases run, in pipeline order, each with the components it needs and why; the runs give one need per distinct set of components. */
+/** The job types the campaign's tasks run, in pipeline order, each with the components it needs and why; the runs give one need per distinct set of components. */
 export function requiredCapabilities(config: Record<string, unknown>): RequiredCapability[] {
   const steps = stepsOf(config);
   const runs = steps.includes("simulation") ? runsOf(config) : [];
@@ -120,11 +120,11 @@ export function requiredCapabilities(config: Record<string, unknown>): RequiredC
     required.push(subsystemNeed("explore_design_space", "The design space exploration finds the FECs the campaign runs."));
   }
   if (steps.includes("scene_generation")) {
-    required.push(subsystemNeed("generate_scene", "Every case starts with a generated scene."));
+    required.push(subsystemNeed("generate_scene", "Every scene task generates a scene."));
   }
   if (steps.includes("trajectory_generation")) {
     required.push(
-      subsystemNeed("generate_trajectories", typeof generator === "string" ? `Every case plans its trajectories (${generatorName(generator)}).` : "Every case plans its trajectories.")
+      subsystemNeed("generate_trajectories", typeof generator === "string" ? `Every trajectory task plans its trajectories (${generatorName(generator)}).` : "Every trajectory task plans its trajectories.")
     );
   }
   const componentsOfRuns = runs.map((run) => runComponents(run));
@@ -241,7 +241,7 @@ export function slotsByJobType(workerNodes: readonly WorkerNodeView[], labels: R
 
 /**
  * The queue caps of full usage: each stage may hold as many queued jobs as the cluster has slots
- * for its job type, never fewer than the config's default. A new case starts only while every
+ * for its job type, never fewer than the config's default. A new task starts only while every
  * stage is below its cap, so with caps below the slot count a large cluster waits for work. The
  * simulate stage counts the slots of the simulation job types the runs use (the simulation).
  */

@@ -1,0 +1,58 @@
+import type { CampaignStep } from "../../domain/cluster/schemas";
+import { encounterTypeLabel } from "../../domain/simulation/encounterTypes";
+import { plural } from "../campaigns/campaignFormat";
+import { findingsParts } from "./historyModel";
+import { useStepFindings } from "./useHistoryData";
+
+/** How many failed rules and encounter types the line names; the rest are counted. */
+const RULES_SHOWN = 3;
+const TYPES_SHOWN = 4;
+
+export interface StepFindingsProps {
+  campaignId: string;
+  step: CampaignStep;
+  running: boolean;
+  /** Narrows the table to the tasks whose monitor result failed. */
+  onShowFailed?: () => void;
+}
+
+/**
+ * One line above a step's tasks: how many there are by state, how many were retried, how long a try
+ * runs, what the monitor found, the rules that failed most and the encounter types met. It takes
+ * the place of the Results section's findings panel.
+ */
+export function StepFindings({ campaignId, step, running, onShowFailed }: StepFindingsProps) {
+  const query = useStepFindings(campaignId, step, running);
+  const findings = query.data;
+  if (!findings) {
+    return null;
+  }
+  const rules = findings.failed_rules;
+  const types = Object.entries(findings.encounter_types ?? {});
+  return (
+    <div className="history-findings" aria-label="Findings of the step">
+      <p className="history-findings-line">{findingsParts(findings).join("; ")}</p>
+      {rules.length > 0 && (
+        <p className="history-findings-line">
+          <span className="meta">Failed most:</span>{" "}
+          {rules.slice(0, RULES_SHOWN).map((rule) => (
+            <button key={rule.rule} type="button" className="history-chip" onClick={onShowFailed} title="Show the tasks whose monitor result failed">
+              {rule.rule} ({rule.count})
+            </button>
+          ))}
+          {rules.length > RULES_SHOWN && <span className="meta"> and {plural(rules.length - RULES_SHOWN, "more rule")}</span>}
+        </p>
+      )}
+      {types.length > 0 && (
+        <p className="history-findings-line">
+          <span className="meta">Encounters:</span>{" "}
+          {types
+            .slice(0, TYPES_SHOWN)
+            .map(([type, count]) => `${encounterTypeLabel(type)} (${count})`)
+            .join(", ")}
+          {types.length > TYPES_SHOWN ? ` and ${types.length - TYPES_SHOWN} more` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
