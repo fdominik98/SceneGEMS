@@ -1,5 +1,5 @@
-import { formatIsoDateTime } from "../../domain/localDateTime";
-/** Formatting helpers of the Results section. */
+import { formatIsoDateTime } from "../../../domain/localDateTime";
+/** Formatting helpers of the task view. */
 
 /** Seconds as `12.5 s`, or `1 min 05 s` from a minute on; a dash for no value. */
 export function formatSeconds(value: number | null | undefined): string {
@@ -41,30 +41,6 @@ export function shortHash(value: string | null | undefined, length = 10): string
 /** An ISO time as `2026-10-26 09:00:05` in the browser's zone. */
 export function formatTime(iso: string | null | undefined): string {
   return formatIsoDateTime(iso, "-");
-}
-
-/** A pipeline stage as the page names it; the API calls the last stage, where the case has its monitor result summaries, `verdict`. */
-export function stageLabel(stage: string): string {
-  return stage === "verdict" ? "monitor result summary" : stage.replace("_", " ");
-}
-
-/** The last part of a class id (`folder/name`) with the folder kept short. */
-export function shortClassId(classId: string, maxLength = 42): string {
-  return classId.length <= maxLength ? classId : `...${classId.slice(classId.length - maxLength + 3)}`;
-}
-
-/** `repeat 2 of run 1` style label of a run and its repeat. */
-export function runLabel(runIndex: number | null, repeatIndex?: number | null): string {
-  if (runIndex === null) {
-    return "-";
-  }
-  // Counted from 1 for people, as Campaign History and the workbench count them.
-  return repeatIndex === null || repeatIndex === undefined ? `run ${runIndex + 1}` : `run ${runIndex + 1}, repeat ${repeatIndex + 1}`;
-}
-
-/** A case's number for people: its index in the class counted from 1. */
-export function caseNumber(caseIndex: number): number {
-  return caseIndex + 1;
 }
 
 /** A compact text of a record's stack (`kinematic usv_navigation`) from its JSON. */

@@ -1,45 +1,100 @@
-import { useState } from "react";
-import type { OutputRow } from "../../domain/cluster/historyApi";
+import type { TaskRow } from "../../domain/cluster/historyApi";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
+import type { ClassView } from "../../domain/cluster/schemas";
 import { plural } from "../campaigns/campaignFormat";
 import { useOperatorClient } from "../campaigns/useCampaignData";
 import { artifactText } from "../workbench/pages/inputSpecification";
 import { sendToScenePage } from "../workbench/pages/sceneSpecificationHandoff";
 import { openInWorkbench } from "../workbench/pages/workbenchTarget";
-import { EmptyState } from "./campaignParts";
-import { OUTPUT_PAGE_SIZE, outputTarget } from "./historyModel";
-import { useStepOutputs } from "./useHistoryData";
+import { EmptyState, ToneBadge } from "./campaignParts";
+import { exploredFecTarget, fecsFoundByTask, finderLabel, mergedFecs, outputTarget, runtimeText, TASK_STATE_LABELS, TASK_STATE_TONES } from "./historyModel";
+import { DEFAULT_STEP_TASK_QUERY, useStepTasks } from "./useHistoryData";
 
 const STEP = "design_space_exploration";
 
-function count(value: number | null | undefined): string {
-  return value === null || value === undefined ? "" : String(value);
+function ExplorationTasks({ campaignId, rows, found, onOpenTask }: { campaignId: string; rows: readonly TaskRow[]; found: Map<number, number>; onOpenTask: (taskId: number) => void }) {
+  const showTries = rows.some((row) => row.tries !== undefined);
+  return (
+    <div className="camp-table-wrap">
+      <table className="camp-table camp-table--dense" aria-label="Exploration tasks">
+        <thead>
+          <tr>
+            <th>Scope</th>
+            <th>Replica</th>
+            <th>Seed</th>
+            <th>State</th>
+            {showTries && <th>Tries</th>}
+            {showTries && <th>Runtime</th>}
+            <th>FECs found</th>
+            <th>
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.task_id}>
+              <td className="camp-num">{(row.scope_index ?? 0) + 1}</td>
+              <td className="camp-num">
+                <button type="button" className="camp-link" onClick={() => onOpenTask(row.task_id)} title={`Task ${row.task_id}: its tries and their logs`} aria-label={`Open exploration task scope ${(row.scope_index ?? 0) + 1}, replica ${row.replica_index + 1}`}>
+                  {row.replica_index + 1}
+                </button>
+              </td>
+              <td className="mono camp-num">{row.seed}</td>
+              <td>
+                <ToneBadge tone={TASK_STATE_TONES[row.state]}>{TASK_STATE_LABELS[row.state]}</ToneBadge>
+                {/* An exploration task's reason says why it stopped: its limit of FECs, its time limit or the end of its scope */}
+                {row.reason && <span className="camp-reason">{row.reason}</span>}
+              </td>
+              {showTries && <td className="camp-num">{row.tries ?? ""}</td>}
+              {showTries && <td className="camp-num">{runtimeText(row.runtime_s)}</td>}
+              <td className="camp-num">{row.state === "active" ? "" : (found.get(row.task_id) ?? 0)}</td>
+              <td className="history-cell-actions">
+                <button type="button" onClick={() => openInWorkbench(outputTarget(campaignId, row, row.state === "active"))} title="Show this exploration on the Design Space Exploration page">
+                  {row.state === "active" ? "Watch live" : "Open in workbench"}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export interface ExploredFecOutputsProps {
+  campaignId: string;
+  /** The entry's FECs: the explored ones name the exploration tasks that found them. */
+  fecs: readonly ClassView[];
+  running: boolean;
+  onOpenTask: (taskId: number) => void;
 }
 
 /**
- * The explored FECs of an entry that ran the design space exploration: per FEC its id, vessels and
- * obstacles, the way onto the exploration page (with the FEC selected) and onto the scene page (its
- * text in the specification editor). The step has no monitor, so there are no findings to show.
+ * The design space exploration of an entry: its exploration tasks (one per scope and replica, with
+ * seed, tries, the FECs each found and why it stopped) and the FECs they found merged into one
+ * list, each with the tasks that found it and the way onto the exploration page (the FEC selected)
+ * and the scene page (its text in the specification editor). The step has no monitor.
  */
-export function ExploredFecOutputs({ campaignId, running }: { campaignId: string; running: boolean }) {
+export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: ExploredFecOutputsProps) {
   const client = useOperatorClient();
-  const [page, setPage] = useState(0);
-  const query = useStepOutputs(campaignId, STEP, page, running);
-  const total = query.data?.total ?? null;
+  const query = useStepTasks(campaignId, STEP, 0, DEFAULT_STEP_TASK_QUERY, running);
   const rows = query.data?.items ?? [];
+  const merged = mergedFecs(fecs);
+  const found = fecsFoundByTask(fecs);
 
   if (query.isLoading) {
     return (
       <p className="meta" role="status">
-        Loading the FECs...
+        Loading the exploration...
       </p>
     );
   }
   if (query.error && !query.data) {
     const missing = query.error instanceof OperatorApiError && query.error.status === 404;
     return (
-      <EmptyState title={missing ? "This control node lists no outputs" : "The FECs did not load"} tone="error">
-        <p className="meta">{missing ? "Update the control node to browse the FECs of an exploration." : describeOperatorError(query.error)}</p>
+      <EmptyState title={missing ? "This control node lists no tasks" : "The exploration did not load"} tone="error">
+        <p className="meta">{missing ? "Update the control node to browse the tasks of an exploration." : describeOperatorError(query.error)}</p>
         <div>
           <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching}>
             Try again
@@ -48,75 +103,87 @@ export function ExploredFecOutputs({ campaignId, running }: { campaignId: string
       </EmptyState>
     );
   }
-  if (rows.length === 0) {
-    return (
-      <EmptyState title="No FECs yet">
-        <p className="meta">{running ? "They appear here once the exploration has ended." : "The exploration found no FEC."}</p>
-      </EmptyState>
-    );
-  }
 
-  const known = total ?? page * OUTPUT_PAGE_SIZE + rows.length;
-  const pages = Math.max(1, Math.ceil(known / OUTPUT_PAGE_SIZE));
-  const toScenePage = (row: OutputRow) => {
-    const artifact = row.artifact;
-    if (client === null || artifact === null) {
+  const total = query.data?.total ?? rows.length;
+  const toScenePage = (fec: ClassView) => {
+    if (client === null) {
       return;
     }
-    sendToScenePage({ label: row.fec_id, text: () => artifactText(client, artifact.sha256) });
+    sendToScenePage({ label: fec.fec_id, text: () => artifactText(client, fec.content_hash) });
   };
   return (
     <div className="history-outputs">
-      {query.error ? <p className="meta warning">The FECs may be stale: {describeOperatorError(query.error)}</p> : null}
-      <div className="camp-table-wrap">
-        <table className="camp-table camp-table--dense">
-          <thead>
-            <tr>
-              <th>FEC</th>
-              <th>Vessels</th>
-              <th>Obstacles</th>
-              <th>
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.fec_id}>
-                <td>
-                  <span className="camp-class-name mono">{row.fec_id}</span>
-                </td>
-                <td className="camp-num">{count(row.vessel_count)}</td>
-                <td className="camp-num">{count(row.obstacle_count)}</td>
-                <td className="history-cell-actions">
-                  <button type="button" onClick={() => openInWorkbench(outputTarget(campaignId, STEP, row))} title="Show the exploration on the Design Space Exploration page with this FEC selected">
-                    Open in workbench
-                  </button>
-                  <button type="button" disabled={row.artifact === null || client === null} onClick={() => toScenePage(row)} title="Put this FEC into the Scene Generation page's editor">
-                    To scene generation
-                  </button>
-                </td>
+      {query.error ? <p className="meta warning">The exploration may be stale: {describeOperatorError(query.error)}</p> : null}
+      {rows.length === 0 ? (
+        <p className="meta">{running ? "The exploration tasks appear here once they are planned." : "The entry has no exploration task."}</p>
+      ) : (
+        <>
+          <ExplorationTasks campaignId={campaignId} rows={rows} found={found} onOpenTask={onOpenTask} />
+          {total > rows.length && <p className="meta">The first {rows.length} of {plural(total, "exploration task")}.</p>}
+        </>
+      )}
+      <h4 className="history-step-title">FECs found: {merged.length}</h4>
+      {merged.length === 0 ? (
+        <EmptyState title="No FECs yet">
+          <p className="meta">{running ? "They appear here as exploration tasks end." : "The exploration found no FEC."}</p>
+        </EmptyState>
+      ) : (
+        <div className="camp-table-wrap camp-coverage-scroll">
+          <table className="camp-table camp-table--dense" aria-label="FECs found">
+            <thead>
+              <tr>
+                <th>FEC</th>
+                <th>Vessels</th>
+                <th>Obstacles</th>
+                <th title="The exploration tasks that found the FEC; the first one names it">Found by</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="camp-paging">
-        <span className="meta">
-          {page * OUTPUT_PAGE_SIZE + 1} to {page * OUTPUT_PAGE_SIZE + rows.length} of {plural(known, "FEC")}
-        </span>
-        <span className="camp-paging-controls">
-          <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          <span className="meta">
-            Page {page + 1} of {pages}
-          </span>
-          <button type="button" disabled={(page + 1) * OUTPUT_PAGE_SIZE >= known} onClick={() => setPage(page + 1)}>
-            Next
-          </button>
-        </span>
-      </div>
+            </thead>
+            <tbody>
+              {merged.map((fec) => {
+                const finders = fec.found_by ?? [];
+                return (
+                  <tr key={fec.fec_id}>
+                    <td>
+                      <span className="camp-class-name mono">{fec.fec_id}</span>
+                    </td>
+                    <td className="camp-num">{fec.vessel_count}</td>
+                    <td className="camp-num">{fec.obstacle_count}</td>
+                    <td>
+                      {finders.length === 0 ? (
+                        <span className="meta">not reported</span>
+                      ) : (
+                        <span className="history-flags">
+                          {finders.map((finder) => (
+                            <button key={finder.task_id} type="button" className="camp-link" onClick={() => onOpenTask(finder.task_id)} title={`Task ${finder.task_id}`}>
+                              {finderLabel(finder)}
+                            </button>
+                          ))}
+                        </span>
+                      )}
+                    </td>
+                    <td className="history-cell-actions">
+                      <button
+                        type="button"
+                        disabled={finders.length === 0}
+                        onClick={() => finders[0] && openInWorkbench(exploredFecTarget(campaignId, fec.fec_id, finders[0]))}
+                        title="Show the exploration on the Design Space Exploration page with this FEC selected"
+                      >
+                        Open in workbench
+                      </button>
+                      <button type="button" disabled={client === null} onClick={() => toScenePage(fec)} title="Put this FEC into the Scene Generation page's editor">
+                        To scene generation
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

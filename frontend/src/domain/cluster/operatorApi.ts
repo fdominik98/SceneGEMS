@@ -6,8 +6,6 @@ import {
   campaignSummarySchema,
   cancelJobResultSchema,
   startJobResultSchema,
-  caseDetailSchema,
-  caseViewSchema,
   classViewSchema,
   jobDetailSchema,
   jobViewSchema,
@@ -19,9 +17,7 @@ import {
   taskViewSchema,
   verdictSchema,
   type CampaignActualState,
-  type CaseState,
   type JobState,
-  type PipelineStage,
   type TaskState,
   type VerdictState,
   type VerdictStep,
@@ -98,14 +94,6 @@ export interface OperatorClientOptions {
 }
 
 export type CampaignControl = "start" | "resume" | "pause" | "drain" | "stop";
-
-export interface CaseFilters {
-  fec_id?: string;
-  state?: CaseState;
-  stage?: PipelineStage;
-  limit?: number;
-  offset?: number;
-}
 
 /** Without a step: every task of the campaign. `parent_id` 0 names the root tasks. */
 export interface TaskFilters {
@@ -390,15 +378,6 @@ export class OperatorClient {
     return this.list(`${this.campaignPath(campaignId)}/fecs`, classViewSchema, undefined, signal);
   }
 
-  listCases(campaignId: string, filters: CaseFilters = {}, signal?: AbortSignal) {
-    return this.list(`${this.campaignPath(campaignId)}/cases`, caseViewSchema, { ...filters }, signal);
-  }
-
-  getCase(campaignId: string, caseId: number, signal?: AbortSignal) {
-    return this.get(`${this.campaignPath(campaignId)}/cases/${caseId}`, caseDetailSchema, undefined, signal);
-  }
-
-  /** The campaign's tasks by FEC, step and path (a control node with campaign tasks; one before them answers 404). */
   listTasks(campaignId: string, filters: TaskFilters = {}, signal?: AbortSignal) {
     return this.list(`${this.campaignPath(campaignId)}/tasks`, taskViewSchema, { ...filters }, signal);
   }

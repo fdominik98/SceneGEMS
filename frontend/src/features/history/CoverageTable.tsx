@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ClassView } from "../../domain/cluster/schemas";
+import type { CampaignStep, ClassView } from "../../domain/cluster/schemas";
 import { isExplorationFec } from "../../domain/designSpace/explorationResult";
 import { plural, splitClassId } from "../campaigns/campaignFormat";
 import {
@@ -9,6 +9,7 @@ import {
   COVERAGE_PAGE,
   filterAndSortClasses,
   hasClassBudgets,
+  plannedOf,
   runIndexes,
   runVerdicts,
   type ClassFilter,
@@ -16,15 +17,16 @@ import {
   type Tone,
 } from "./campaignModel";
 import { ProgressBar, ToneBadge } from "./campaignParts";
+import { STEP_LABELS } from "./historyModel";
 
 const CLASS_STATE_TONE: Record<ClassView["state"], Tone> = { open: "info", complete: "ok", partial: "warn", abandoned: "bad" };
 const CLASS_STATE_LABEL: Record<ClassView["state"], string> = { open: "Open", complete: "Complete", partial: "Partial", abandoned: "Abandoned" };
 
 const COLUMNS: { key: CoverageSortKey; label: string; title: string }[] = [
   { key: "class", label: "FEC", title: "Catalog order" },
-  { key: "state", label: "State", title: "Open, complete, partial (every case ended, fewer than the quota complete) or abandoned" },
-  { key: "progress", label: "Complete of quota", title: "Cases with a monitor result summary for every run, against the quota" },
-  { key: "dropped", label: "Dropped", title: "Cases that could not be completed and count against the failure budget" },
+  { key: "state", label: "State", title: "Open, complete, partial (every task ended, fewer than planned complete) or abandoned" },
+  { key: "progress", label: "Complete of planned", title: "The complete tasks of every step, against the tasks the FEC's steps plan" },
+  { key: "dropped", label: "Lost", title: "Tasks that were dropped or failed after their last try" },
   { key: "budget", label: "Budget left", title: "Failure budget left before the FEC is abandoned" },
 ];
 
@@ -42,8 +44,26 @@ function Verdicts({ entry, run }: { entry: ClassView; run: number }) {
   );
 }
 
-/** The coverage of each class: state, quota and what is complete, dropped and in flight, the failure budget, and the verdicts per run. */
-export function CoverageTable({ classes, runNames }: { classes: readonly ClassView[]; runNames: readonly string[] }) {
+/** A FEC's tasks of one step against the plan: complete of planned, and what was lost or not reached. */
+function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
+  const coverage = entry.steps?.[step];
+  if (!coverage || coverage.planned === 0) {
+    return <td className="camp-num meta">none</td>;
+  }
+  return (
+    <td className="camp-num" title={`${coverage.planned} planned, ${coverage.complete} complete, ${coverage.lost} lost, ${coverage.in_flight} in flight, ${coverage.cancelled} cancelled, ${coverage.not_reached} not reached`}>
+      {coverage.complete} <span className="camp-num-of">of {coverage.planned}</span>
+      {coverage.lost > 0 && <span className="camp-step-note camp-num--warn">{coverage.lost} lost</span>}
+      {coverage.not_reached > 0 && <span className="camp-step-note">{coverage.not_reached} not reached</span>}
+    </td>
+  );
+}
+
+/**
+ * The coverage of each FEC: its state, the complete tasks against the planned ones, per step what is planned,
+ * complete, lost and not reached, what is in flight, and the monitor results per run.
+ */
+export function CoverageTable({ classes, runNames, steps = [] }: { classes: readonly ClassView[]; runNames: readonly string[]; steps?: readonly CampaignStep[] }) {
   const [state, setState] = useState<ClassFilter>("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<CoverageSortKey>("class");
@@ -67,6 +87,8 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
   // A control node with failure budgets per step sends no budget of cases per FEC: no column for it then
   const budgets = hasClassBudgets(classes);
   const columns = budgets ? COLUMNS : COLUMNS.filter((column) => column.key !== "budget");
+  // A control node before campaign tasks reports no steps per FEC: no columns for them then
+  const stepColumns = classes.some((entry) => entry.steps !== undefined) ? steps : [];
 
   return (
     <section className="panel camp-coverage" aria-label="Coverage per FEC">
@@ -98,7 +120,12 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                     </button>
                   </th>
                 ))}
-                <th title="Cases that were submitted and are not finished">In flight</th>
+                {stepColumns.map((step) => (
+                  <th key={step} title="The FEC's tasks of this step: complete of planned, lost and not reached">
+                    {STEP_LABELS[step]}
+                  </th>
+                ))}
+                <th title="Tasks that are being worked on">In flight</th>
                 {runs.map((run) => (
                   <th key={run} title="Monitor result summaries of this run by state">
                     {runNames[run] ?? `Run ${run}`}
@@ -132,10 +159,10 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                         tone={entry.state === "complete" ? "ok" : entry.state === "abandoned" ? "bad" : entry.state === "partial" ? "warn" : "info"}
                         label={
                           closedWithoutCases(entry) ? (
-                            "no cases needed"
+                            "no tasks needed"
                           ) : (
                             <>
-                              <strong>{entry.complete}</strong> of {entry.quota}
+                              <strong>{entry.complete}</strong> of {plannedOf(entry)}
                             </>
                           )
                         }
@@ -143,7 +170,7 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                     </td>
                     <td className={`camp-num${entry.dropped > 0 ? " camp-num--warn" : ""}`}>{entry.dropped}</td>
                     {!budgets ? null : entry.failure_budget === null || entry.failure_budget_left === null || entry.failure_budget === undefined || entry.failure_budget_left === undefined ? (
-                      <td className="camp-num" title="Never abandoned: dropped and failed cases are replaced until the quota is complete">
+                      <td className="camp-num" title="Never abandoned">
                         unlimited
                       </td>
                     ) : (
@@ -152,6 +179,9 @@ export function CoverageTable({ classes, runNames }: { classes: readonly ClassVi
                         {Math.max(0, entry.failure_budget_left)} <span className="camp-num-of">of {entry.failure_budget}</span>
                       </td>
                     )}
+                    {stepColumns.map((step) => (
+                      <StepCell key={step} entry={entry} step={step} />
+                    ))}
                     <td className="camp-num">{entry.in_flight}</td>
                     {runs.map((run) => (
                       <td key={run}>

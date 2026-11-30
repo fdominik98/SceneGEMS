@@ -177,24 +177,6 @@ export const sampleVerdict = {
   created_at: "2026-10-26T09:31:00+00:00",
 };
 
-export const sampleCase = {
-  case_id: 5,
-  campaign_id: "c1",
-  fec_id: "class-a",
-  case_index: 2,
-  seed: 42,
-  config_version: 1,
-  stage: "verdict",
-  state: "complete",
-  scene_artifact: "sha256:dddd",
-  trajectories_artifact: "sha256:eeee",
-  trajectories_complete: true,
-  reason: null,
-  created_at: "2026-10-26T09:10:00+00:00",
-  updated_at: "2026-10-26T09:31:00+00:00",
-  finished_at: "2026-10-26T09:31:00+00:00",
-};
-
 /** A task as `GET <campaign>/tasks` lists it: scene replica 2 of class-a by default. */
 export function sampleTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {

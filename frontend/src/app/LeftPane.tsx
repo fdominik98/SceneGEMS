@@ -127,17 +127,6 @@ function HistoryIcon(props: IconProps) {
   );
 }
 
-function ResultsIcon(props: IconProps) {
-  return (
-    <svg {...iconBaseProps(props)}>
-      <path d="M4 20h16" />
-      <rect x="6" y="11" width="3" height="7" />
-      <rect x="11" y="6" width="3" height="12" />
-      <rect x="16" y="13" width="3" height="5" />
-    </svg>
-  );
-}
-
 function DocumentationIcon(props: IconProps) {
   return (
     <svg {...iconBaseProps(props)}>
@@ -199,7 +188,6 @@ const CLUSTER_ITEMS: NavEntry<AppSection>[] = [
   { id: "capabilities", label: "Capabilities", hint: "What the system can run", Icon: CapabilitiesIcon },
   { id: "campaigns", label: "Campaigns", hint: "Define and start a campaign", Icon: CampaignsIcon },
   { id: "history", label: "Campaign History", hint: "Every campaign and run", Icon: HistoryIcon },
-  { id: "results", label: "Results", hint: "Review finished runs", Icon: ResultsIcon },
 ];
 
 /** A state as a colored dot. The words that go with it are beside it or in the tooltip of what carries it. */

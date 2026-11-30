@@ -75,4 +75,22 @@ describe("the coverage per FEC", () => {
     expect(screen.queryByRole("button", { name: /^Partial/ })).not.toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /Budget left/ })).toBeInTheDocument();
   });
+
+  it("shows per step what a FEC planned, completed, lost and did not reach", () => {
+    const coverage = (planned: number, complete: number, lost: number) => ({ planned, complete, lost, in_flight: 0, cancelled: 0, not_reached: planned - complete - lost });
+    const raw = { ...sampleClass({ fec_id: "folder/tree", quota: undefined, replicas: 2, complete: 3, steps: { scene_generation: coverage(2, 2, 0), simulation: coverage(4, 1, 1) } }) } as Record<string, unknown>;
+    delete raw.failure_budget;
+    delete raw.failure_budget_left;
+    render(<CoverageTable classes={[classViewSchema.parse(raw)]} runNames={[]} steps={["scene_generation", "trajectory_generation", "simulation"]} />);
+    const cells = within(rowOf("tree")).getAllByRole("cell").map((cell) => cell.textContent);
+    // FEC, state, complete of planned, lost, then a cell per step and the tasks in flight
+    expect(cells.slice(2, 8)).toEqual(["3 of 6", "1", "2 of 2", "none", "1 of 41 lost2 not reached", "2"]);
+    expect(screen.getByRole("columnheader", { name: "Simulation" })).toBeInTheDocument();
+  });
+
+  it("has no step columns for a control node that reports no steps per FEC", () => {
+    render(<CoverageTable classes={[fec({ fec_id: "folder/old" })]} runNames={[]} steps={["scene_generation"]} />);
+    expect(screen.queryByRole("columnheader", { name: "Scene generation" })).not.toBeInTheDocument();
+    expect(rowOf("old")).toHaveTextContent("3 of 10");
+  });
 });

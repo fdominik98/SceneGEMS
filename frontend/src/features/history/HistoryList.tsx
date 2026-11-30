@@ -196,7 +196,7 @@ export function HistoryList({ onOpen, clusterName, operatorUrl }: HistoryListPro
                 <th>Entry</th>
                 <th>Steps</th>
                 <th>State</th>
-                <th title="The cases by state, and the monitor result summaries of the last step a monitor judged">Cases and results</th>
+                <th title="The tasks by state, and the monitor result summaries of the last step a monitor judged">Tasks and results</th>
                 <th>Created</th>
                 <th>
                   <span className="sr-only">Actions</span>

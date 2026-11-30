@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { isLaterRepeat, type OutputRow } from "../../domain/cluster/historyApi";
+import type { TaskRow } from "../../domain/cluster/historyApi";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
-import type { CampaignStep, CaseState } from "../../domain/cluster/schemas";
+import type { CampaignStep } from "../../domain/cluster/schemas";
 import type { VesselRole } from "../workbench/monitor/encounterPairs";
 import { openInWorkbench } from "../workbench/pages/workbenchTarget";
 import { plural } from "../campaigns/campaignFormat";
@@ -9,41 +9,27 @@ import type { Tone } from "./campaignModel";
 import { EmptyState, ToneBadge } from "./campaignParts";
 import {
   canOpenOutput,
-  groupRepeats,
-  groupRunLabel,
   inputSourceLabel,
   isOutputRunning,
-  judgedRow,
   monitorSummary,
   OUTPUT_PAGE_SIZE,
-  outputCaseLabel,
   outputProblemFlags,
   outputTarget,
+  runtimeText,
   showsMonitorSummary,
   STEP_LABELS,
   STEP_OUTPUT_NOUNS,
+  TASK_STATE_LABELS,
+  TASK_STATE_TONES,
+  taskFlags,
+  taskTitle,
   type MonitorEncounter,
-  type OutputGroup,
 } from "./historyModel";
-import { useStepOutputs } from "./useHistoryData";
+import { OutputFilters } from "./OutputFilters";
+import { StepFindings } from "./StepFindings";
+import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, useStepTasks, type StepTaskQuery } from "./useHistoryData";
 
-const CASE_STATE_LABELS: Record<CaseState, string> = {
-  active: "in progress",
-  complete: "complete",
-  dropped: "dropped",
-  failed: "failed",
-  cancelled: "cancelled",
-};
-
-const CASE_STATE_TONES: Record<CaseState, Tone> = {
-  active: "info",
-  complete: "ok",
-  dropped: "warn",
-  failed: "bad",
-  cancelled: "idle",
-};
-
-/** How many failed rules a list shows; the rest are in the tooltip of its last line, and all of them in Results. */
+/** How many failed rules a list shows; the rest are in the tooltip of its last line, and all of them in the task's view. */
 const FAILED_RULES_SHOWN = 3;
 
 const ROLE_TONES: Record<VesselRole, Tone> = {
@@ -59,6 +45,8 @@ export interface StepOutputsProps {
   /** Whether the entry's config monitors the step; null while the config is not known. */
   monitored: boolean | null;
   onOpenEntry: (campaignId: string) => void;
+  /** Shows a task with its parents, tries, monitor result and children. */
+  onOpenTask: (taskId: number) => void;
 }
 
 function FailedRules({ rules }: { rules: readonly string[] }) {
@@ -101,15 +89,8 @@ function EncounterLine({ encounter }: { encounter: MonitorEncounter }) {
   );
 }
 
-/** The monitor result summary of an output, very brief: passed or failed and, per vessel pair, the encounter types, the vessels' roles and the rules that failed. */
-function MonitorSummaryCell({ row }: { row: OutputRow }) {
-  if (row.verdict === null && isLaterRepeat(row)) {
-    return (
-      <span className="meta" title="A run's monitor result summary judges its first repeat; the other repeats measure how repeatable the stack is.">
-        judged on repeat 1 of the run
-      </span>
-    );
-  }
+/** The monitor result summary of a task, very brief: passed or failed and, per vessel pair, the encounter types, the vessels' roles and the rules that failed. */
+export function MonitorSummaryCell({ row }: { row: Pick<TaskRow, "verdict" | "state"> }) {
   if (row.verdict === null) {
     return <span className="meta">{row.state === "active" ? "no monitor result summary yet" : "no monitor result summary"}</span>;
   }
@@ -136,40 +117,49 @@ function MonitorSummaryCell({ row }: { row: OutputRow }) {
   );
 }
 
-function OutputRowView({
+function TaskRowView({
   campaignId,
-  step,
-  group,
+  row,
   showMonitor,
   showSource,
+  showTries,
   onOpenEntry,
+  onOpenTask,
 }: {
   campaignId: string;
-  step: CampaignStep;
-  group: OutputGroup;
+  row: TaskRow;
   showMonitor: boolean;
   showSource: boolean;
+  showTries: boolean;
   onOpenEntry: (campaignId: string) => void;
+  onOpenTask: (taskId: number) => void;
 }) {
-  const [row, ...repeats] = group.rows;
-  const caseLabel = outputCaseLabel(row);
+  const name = taskTitle(row);
   const source = inputSourceLabel(row.input_source);
-  const run = groupRunLabel(group);
-  const flags = outputProblemFlags(row);
+  const flags = [...outputProblemFlags(row), ...taskFlags(row)];
   const running = isOutputRunning(row);
   const openable = canOpenOutput(row);
+  const step = row.step;
   return (
     <tr>
       <td>
         <span className="camp-class-name" title={row.fec_id}>
-          {caseLabel.title}
+          {name.fec}
         </span>
-        {caseLabel.detail && <span className="camp-class-folder">{caseLabel.detail}</span>}
-        {run && <span className="meta history-run">{run}</span>}
+        {name.detail && <span className="camp-class-folder">{name.detail}</span>}
+      </td>
+      <td>
+        <button type="button" className="camp-link" onClick={() => onOpenTask(row.task_id)} title={`Task ${row.task_id}: its parents, tries, monitor result and children`} aria-label={`Open task ${name.title} of ${name.fec}`}>
+          {name.title}
+        </button>
+        {row.repeats > 1 && <span className="meta history-run">{row.repeats} repeats</span>}
+      </td>
+      <td className="mono camp-num" title={row.try_seed !== undefined && row.try_seed !== null && row.try_seed !== row.seed ? `The task's seed; its newest try ran with ${row.try_seed}` : "The task's seed"}>
+        {row.seed}
       </td>
       <td>
         <span className="history-flags">
-          <ToneBadge tone={CASE_STATE_TONES[row.state]}>{CASE_STATE_LABELS[row.state]}</ToneBadge>
+          <ToneBadge tone={TASK_STATE_TONES[row.state]}>{TASK_STATE_LABELS[row.state]}</ToneBadge>
           {flags.map((flag) => (
             <ToneBadge key={flag.label} tone={flag.tone} title={flag.title}>
               {flag.label}
@@ -178,10 +168,20 @@ function OutputRowView({
         </span>
         {row.reason && <span className="camp-reason">{row.reason}</span>}
       </td>
+      {showTries && (
+        <>
+          <td className="camp-num">{row.tries ?? ""}</td>
+          <td
+            className="camp-num"
+            title={row.total_runtime_s !== null && row.total_runtime_s !== undefined ? `From its first start to its last end; the worker nodes spent ${runtimeText(row.total_runtime_s)} on its jobs` : undefined}
+          >
+            {runtimeText(row.runtime_s)}
+          </td>
+        </>
+      )}
       {showMonitor && (
         <td>
-          {/* Of folded repeats, the one the run's summary judged carries it */}
-          <MonitorSummaryCell row={judgedRow(group)} />
+          <MonitorSummaryCell row={row} />
         </td>
       )}
       {showSource && (
@@ -199,35 +199,18 @@ function OutputRowView({
       )}
       <td className="history-cell-actions">
         {running ? (
-          <button type="button" onClick={() => openInWorkbench(outputTarget(campaignId, step, row, true))} title={`Follow the running job on the ${STEP_LABELS[step].toLowerCase()} page`}>
+          <button type="button" onClick={() => openInWorkbench(outputTarget(campaignId, row, true))} title={`Follow the running job on the ${STEP_LABELS[step].toLowerCase()} page`}>
             Watch live
           </button>
         ) : (
           <button
             type="button"
             disabled={!openable}
-            onClick={() => openInWorkbench(outputTarget(campaignId, step, row))}
-            title={openable ? `Load this ${STEP_OUTPUT_NOUNS[step].one} on the ${STEP_LABELS[step].toLowerCase()} page` : "This case has no output for the step"}
+            onClick={() => openInWorkbench(outputTarget(campaignId, row))}
+            title={openable ? `Load this ${STEP_OUTPUT_NOUNS[step].one} on the ${STEP_LABELS[step].toLowerCase()} page` : "This task has no output"}
           >
             Open in workbench
           </button>
-        )}
-        {repeats.length > 0 && openable && (
-          <span className="history-repeats">
-            <span className="meta">or repeat</span>
-            {repeats.map((repeat) => (
-              <button
-                key={repeat.run_record_id ?? repeat.repeat_index}
-                type="button"
-                className="camp-link"
-                title={`Load repeat ${(repeat.repeat_index ?? 0) + 1} on the ${STEP_LABELS[step].toLowerCase()} page`}
-                aria-label={`Open repeat ${(repeat.repeat_index ?? 0) + 1} in the workbench`}
-                onClick={() => openInWorkbench(outputTarget(campaignId, step, repeat))}
-              >
-                {(repeat.repeat_index ?? 0) + 1}
-              </button>
-            ))}
-          </span>
         )}
       </td>
     </tr>
@@ -235,16 +218,28 @@ function OutputRowView({
 }
 
 /**
- * The outputs of one executed step, a page at a time: each with its state, what is off about it,
- * the monitor result summary of a monitored step and the way onto its workbench page. Repeats of a
- * run that ended the same way share a line, and a column with nothing to say is left out.
+ * The tasks of one executed step, a page at a time: a line of findings, a filter bar and one table
+ * with each task's FEC, path, seed, state and what is off about it, its tries and runtime, the
+ * monitor result summary of a monitored step and the way onto its workbench page. A column with
+ * nothing to say is left out.
  */
-export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry }: StepOutputsProps) {
+export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry, onOpenTask }: StepOutputsProps) {
   const [page, setPage] = useState(0);
-  const query = useStepOutputs(campaignId, step, page, running);
+  const [taskQuery, setTaskQuery] = useState<StepTaskQuery>(DEFAULT_STEP_TASK_QUERY);
+  const query = useStepTasks(campaignId, step, page, taskQuery, running);
   const total = query.data?.total ?? null;
   const rows = query.data?.items ?? [];
   const nouns = STEP_OUTPUT_NOUNS[step];
+  const narrow = (next: StepTaskQuery) => {
+    setTaskQuery(next);
+    setPage(0);
+  };
+  const head = (
+    <>
+      <StepFindings campaignId={campaignId} step={step} running={running} onShowFailed={() => narrow({ ...taskQuery, monitorResult: "failed" })} />
+      <OutputFilters query={taskQuery} onChange={narrow} monitored={monitored !== false} />
+    </>
+  );
 
   if (query.isLoading) {
     return <p className="meta" role="status">Loading the {nouns.many}...</p>;
@@ -252,8 +247,8 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry 
   if (query.error && !query.data) {
     const missing = query.error instanceof OperatorApiError && query.error.status === 404;
     return (
-      <EmptyState title={missing ? "This control node lists no outputs" : `The ${nouns.many} did not load`} tone="error">
-        <p className="meta">{missing ? "The outputs route is new in Phase 6; update the control node to browse the outputs of each step." : describeOperatorError(query.error)}</p>
+      <EmptyState title={missing ? "This control node lists no tasks" : `The ${nouns.many} did not load`} tone="error">
+        <p className="meta">{missing ? "Campaign History reads the tasks of each step; update the control node to browse them." : describeOperatorError(query.error)}</p>
         <div>
           <button type="button" onClick={() => void query.refetch()} disabled={query.isFetching}>
             Try again
@@ -269,10 +264,18 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry 
       </EmptyState>
     );
   }
+  if (rows.length === 0 && !isDefaultTaskQuery(taskQuery)) {
+    return (
+      <div className="history-outputs">
+        {head}
+        <p className="meta">No task of this step fits the filters.</p>
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
       <EmptyState title={`No ${nouns.many} yet`}>
-        <p className="meta">{running ? `They appear here as the cases reach ${STEP_LABELS[step].toLowerCase()}.` : `No case reached ${STEP_LABELS[step].toLowerCase()}.`}</p>
+        <p className="meta">{running ? `They appear here as tasks reach ${STEP_LABELS[step].toLowerCase()}.` : `No task reached ${STEP_LABELS[step].toLowerCase()}.`}</p>
       </EmptyState>
     );
   }
@@ -282,16 +285,22 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry 
   const showMonitor = showsMonitorSummary(monitored, rows);
   // An entry that starts from its own input has no source to name: the column would say "none" in every row
   const showSource = rows.some((row) => row.input_source !== null);
-  const groups = groupRepeats(rows);
+  // A control node without tries and runtimes in its task API sends none: the two columns would be empty
+  const showTries = rows.some((row) => row.tries !== undefined);
   return (
     <div className="history-outputs">
-      {query.error ? <p className="meta warning">The outputs may be stale: {describeOperatorError(query.error)}</p> : null}
+      {head}
+      {query.error ? <p className="meta warning">The tasks may be stale: {describeOperatorError(query.error)}</p> : null}
       <div className="camp-table-wrap">
         <table className="camp-table camp-table--dense">
           <thead>
             <tr>
-              <th>Case</th>
+              <th>FEC</th>
+              <th>Task</th>
+              <th>Seed</th>
               <th>State</th>
+              {showTries && <th>Tries</th>}
+              {showTries && <th>Runtime</th>}
               {showMonitor && <th>Monitor result summary</th>}
               {showSource && <th>Input from</th>}
               <th>
@@ -300,27 +309,15 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry 
             </tr>
           </thead>
           <tbody>
-            {groups.map((group) => {
-              const [row] = group.rows;
-              return (
-                <OutputRowView
-                  key={`${row.case_id}/${row.run_record_id ?? "-"}/${row.run_index ?? "-"}/${row.repeat_index ?? "-"}`}
-                  campaignId={campaignId}
-                  step={step}
-                  group={group}
-                  showMonitor={showMonitor}
-                  showSource={showSource}
-                  onOpenEntry={onOpenEntry}
-                />
-              );
-            })}
+            {rows.map((row) => (
+              <TaskRowView key={row.task_id} campaignId={campaignId} row={row} showMonitor={showMonitor} showSource={showSource} showTries={showTries} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
+            ))}
           </tbody>
         </table>
       </div>
       <div className="camp-paging">
         <span className="meta">
-          {page * OUTPUT_PAGE_SIZE + 1} to {page * OUTPUT_PAGE_SIZE + rows.length} of {plural(known, nouns.one, nouns.many)}
-          {groups.length < rows.length ? ", identical repeats on one line" : ""}
+          {page * OUTPUT_PAGE_SIZE + 1} to {page * OUTPUT_PAGE_SIZE + rows.length} of {plural(known, "task")}
         </span>
         <span className="camp-paging-controls">
           <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>

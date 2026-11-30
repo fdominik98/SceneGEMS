@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { outputRowSchema, outputVerdictSchema } from "../../domain/cluster/historyApi";
+import { outputVerdictSchema, taskRowSchema } from "../../domain/cluster/historyApi";
 import { campaignsReducer } from "../../domain/cluster/liveTopics";
 import { OperatorApiError } from "../../domain/cluster/operatorApi";
 import { campaignRowSchema } from "../../domain/cluster/schemas";
 import {
   sampleCampaignRow,
-  sampleDroppedOutput,
+  sampleDroppedTask,
   sampleMonitorVerdict,
   sampleRunningWorkbenchRow,
-  sampleSceneOutput,
-  sampleSimulationOutput,
-  sampleTrajectoryOutput,
+  sampleSceneTask,
+  sampleSimulationTask,
+  sampleTrajectoryTask,
   sampleWorkbenchRow,
   samplePreSixCampaignRow,
 } from "../../test/fixtures/historyViews";
@@ -18,6 +18,7 @@ import { INITIAL_LIST_VIEW } from "./campaignModel";
 import {
   canDelete,
   canOpenOutput,
+  exploredFecTarget,
   deleteRefusal,
   entryKind,
   entrySteps,
@@ -31,17 +32,18 @@ import {
   mergeLiveRows,
   monitorSummary,
   originLabel,
-  outputCaseLabel,
   outputFlags,
   outputTarget,
   rowTotalsSummary,
-  runLabel,
+  runtimeText,
   showsMonitorSummary,
   stepsLabel,
+  taskFlags,
+  taskTitle,
 } from "./historyModel";
 
 const row = (raw: Record<string, unknown>) => campaignRowSchema.parse(raw);
-const output = (raw: Record<string, unknown>) => outputRowSchema.parse(raw);
+const output = (raw: Record<string, unknown>) => taskRowSchema.parse(raw);
 const summaryOf = (overrides: Record<string, unknown> = {}) => monitorSummary(outputVerdictSchema.parse(sampleMonitorVerdict(overrides)));
 
 describe("the monitor result summary", () => {
@@ -125,9 +127,9 @@ describe("the monitor result summary", () => {
   });
 
   it("is shown for a monitored step, and otherwise only when a row says a monitor judged it", () => {
-    const judged = output(sampleSceneOutput());
-    const unjudged = output(sampleSceneOutput({ verdict: null }));
-    const unmonitored = output(sampleSceneOutput({ verdict: { state: "unmonitored", failed_rules: [] } }));
+    const judged = output(sampleSceneTask());
+    const unjudged = output(sampleSceneTask({ verdict: null }));
+    const unmonitored = output(sampleSceneTask({ verdict: { state: "unmonitored", failed_rules: [] } }));
     expect(showsMonitorSummary(true, [unjudged])).toBe(true);
     expect(showsMonitorSummary(false, [unjudged, unmonitored])).toBe(false);
     expect(showsMonitorSummary(null, [unjudged])).toBe(false);
@@ -210,38 +212,69 @@ describe("the live list", () => {
   });
 });
 
-describe("outputs of a step", () => {
-  it("targets the workbench page of the step, with the run record of a simulated run", () => {
-    expect(outputTarget("c1", "scene_generation", output(sampleSceneOutput()))).toEqual({ page: "sceneGeneration", campaignId: "c1", taskId: 5, step: "scene_generation" });
-    expect(outputTarget("wb2", "simulation", output(sampleSimulationOutput()))).toEqual({ page: "simulation", campaignId: "wb2", taskId: 7, step: "simulation", runRecordId: 11 });
-    expect(outputTarget("c1", "trajectory_generation", output(sampleTrajectoryOutput()), true)).toMatchObject({ page: "trajectoryGeneration", live: true });
+describe("the tasks of a step", () => {
+  it("targets the workbench page of the task's step, with the run record of a simulation task", () => {
+    expect(outputTarget("c1", output(sampleSceneTask()))).toEqual({ page: "sceneGeneration", campaignId: "c1", taskId: 5, taskPath: "2", step: "scene_generation" });
+    expect(outputTarget("wb2", output(sampleSimulationTask()))).toEqual({ page: "simulation", campaignId: "wb2", taskId: 7, taskPath: "0.0", step: "simulation", runRecordId: 11 });
+    expect(outputTarget("c1", output(sampleTrajectoryTask()), true)).toMatchObject({ page: "trajectoryGeneration", live: true });
   });
 
-  it("opens existing outputs and watches cases still working on the step", () => {
-    expect(canOpenOutput(output(sampleSceneOutput()))).toBe(true);
-    const working = output(sampleSceneOutput({ state: "active", artifact: null, valid: null, verdict: null }));
+  it("targets the exploration task that found an explored FEC, with the FEC selected", () => {
+    expect(exploredFecTarget("c1", "explored/00003", { task_id: 4, path: "0.1" })).toEqual({
+      page: "designSpaceExploration",
+      campaignId: "c1",
+      taskId: 4,
+      taskPath: "0.1",
+      step: "design_space_exploration",
+      fecId: "explored/00003",
+    });
+  });
+
+  it("opens existing outputs and watches tasks still working on the step", () => {
+    expect(canOpenOutput(output(sampleSceneTask()))).toBe(true);
+    const working = output(sampleSceneTask({ state: "active", artifact: null, valid: null, verdict: null }));
     expect(canOpenOutput(working)).toBe(false);
     expect(isOutputRunning(working)).toBe(true);
-    expect(isOutputRunning(output(sampleDroppedOutput()))).toBe(false);
+    expect(isOutputRunning(output(sampleDroppedTask()))).toBe(false);
   });
 
-  it("flags validity and incomplete paths, and counts runs from 1", () => {
-    expect(outputFlags(output(sampleTrajectoryOutput())).map((flag) => flag.label)).toEqual(["valid", "incomplete"]);
-    expect(outputFlags(output(sampleSimulationOutput())).map((flag) => flag.label)).toEqual(["complete"]);
-    expect(runLabel(output(sampleSimulationOutput()))).toBe("run 1, repeat 1");
-    expect(runLabel(output(sampleSceneOutput()))).toBeNull();
+  it("flags validity and incomplete paths", () => {
+    expect(outputFlags(output(sampleTrajectoryTask())).map((flag) => flag.label)).toEqual(["valid", "incomplete"]);
+    expect(outputFlags(output(sampleSimulationTask())).map((flag) => flag.label)).toEqual(["complete"]);
   });
 
-  it("names the case of an output by its class", () => {
-    expect(outputCaseLabel({ fec_id: "item/0", case_index: 0 })).toEqual({ title: "input item 0", detail: null });
-    // counted from 1 for people: case_index 0 is case 1
-    expect(outputCaseLabel({ fec_id: "scenario/my_head_on", case_index: 2 })).toEqual({ title: "case 3 of my_head_on", detail: "scenario given as content" });
-    expect(outputCaseLabel({ fec_id: "colregs/head_on", case_index: 0 })).toEqual({ title: "case 1 of head_on", detail: "colregs" });
-    expect(outputCaseLabel({ fec_id: "colregs/two/crossing", case_index: 1 })).toEqual({ title: "case 2 of crossing", detail: "colregs/two" });
-    expect(outputCaseLabel({ fec_id: "class-a", case_index: 3 })).toEqual({ title: "case 4 of class-a", detail: null });
+  it("names a task by its path counted from 1, with its FEC beside it", () => {
+    expect(taskTitle({ fec_id: "item/0", path: "0", step: "trajectory_generation" })).toEqual({ title: "1", fec: "input item 0", detail: null });
+    expect(taskTitle({ fec_id: "scenario/my_head_on", path: "2", step: "scene_generation" })).toEqual({ title: "3", fec: "my_head_on", detail: "scenario given as content" });
+    expect(taskTitle({ fec_id: "colregs/head_on", path: "2/1/0.3", step: "simulation" })).toEqual({ title: "3 / 2 / run 1, replica 4", fec: "head_on", detail: "colregs" });
+    expect(taskTitle({ fec_id: "colregs/two/crossing", path: "1/0", step: "trajectory_generation" })).toEqual({ title: "2 / 1", fec: "crossing", detail: "colregs/two" });
+    expect(taskTitle({ fec_id: "explored/00003", path: "0", step: "scene_generation" })).toEqual({ title: "1", fec: "FEC 3", detail: "explored" });
+    expect(taskTitle({ fec_id: "class-a", path: "3", step: "scene_generation" })).toEqual({ title: "4", fec: "class-a", detail: null });
+  });
+
+  it("flags a retried task, a sensitive monitor result and a run stopped early", () => {
+    expect(taskFlags(output(sampleSceneTask()))).toEqual([]);
+    expect(taskFlags(output(sampleSceneTask({ tries: 3, retried: true }))).map((flag) => flag.label)).toEqual(["3 tries"]);
+    const verdict = { ...sampleMonitorVerdict(), sensitive: true, early_stop_time_s: 42 };
+    expect(taskFlags(output(sampleSimulationTask({ verdict }))).map((flag) => flag.label)).toEqual(["sensitive", "stopped early"]);
+    // A control node without tries sends neither field
+    const { tries: _tries, retried: _retried, ...older } = sampleSceneTask();
+    void _tries;
+    void _retried;
+    expect(taskFlags(output(older))).toEqual([]);
+  });
+
+  it("writes a runtime in seconds below a minute and as a duration above", () => {
+    expect(runtimeText(4.24)).toBe("4.2 s");
+    expect(runtimeText(28)).toBe("28 s");
+    expect(runtimeText(90)).toBe("1 min 30 s");
+    expect(runtimeText(null)).toBe("");
+    expect(runtimeText(undefined)).toBe("");
   });
 
   it("names where the input came from", () => {
+    expect(inputSourceLabel({ campaign_id: "c1", task_id: 5, step: "scene_generation" })).toEqual({ kind: "entry", campaignId: "c1", text: "task id 5 (scene generation)" });
+    // A config of before tasks names the case that made the input
     expect(inputSourceLabel({ campaign_id: "c1", case_id: 5, step: "scene_generation" })).toEqual({ kind: "entry", campaignId: "c1", text: "case id 5 (scene generation)" });
     expect(inputSourceLabel({ file: "head_on.json" })).toEqual({ kind: "text", text: "file head_on.json" });
     expect(inputSourceLabel({})).toEqual({ kind: "text", text: "a deleted entry" });

@@ -12,7 +12,6 @@ import { CampaignsSection } from "../features/campaigns/CampaignsSection";
 import { CapabilitiesSection } from "../features/capabilities/CapabilitiesSection";
 import { DomainSection } from "../features/domain/DomainSection";
 import { HistorySection } from "../features/history/HistorySection";
-import { ResultsSection } from "../features/results/ResultsSection";
 
 const APP_TITLE = "SceneGEMS";
 const NARROW_QUERY = "(max-width: 800px)";
@@ -78,7 +77,6 @@ export function AppShell() {
         {section === "capabilities" && <CapabilitiesSection />}
         {section === "campaigns" && <CampaignsSection />}
         {section === "history" && <HistorySection />}
-        {section === "results" && <ResultsSection />}
       </div>
       <div ref={setErrorSlot} className="app-error-slot" />
     </div>

@@ -25,7 +25,7 @@ export function ToneBadge({ tone, children, title }: { tone: Tone; children: Rea
   );
 }
 
-/** A bar of complete cases against the quota, with the numbers beside it. */
+/** A bar of what is complete against what is planned, with the numbers beside it. */
 export function ProgressBar({
   fraction,
   label,

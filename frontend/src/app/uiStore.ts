@@ -23,7 +23,7 @@ export type SceneViewMode = "cartesian" | "nautical";
 /** Scene generation right pane: the specification editor or the monitor preview of the displayed scene. */
 export type SceneGenerationPaneView = "specification" | "monitor";
 /** Top-level sections of the left pane. */
-export type AppSection = "workbench" | "cluster" | "domain" | "capabilities" | "campaigns" | "history" | "results";
+export type AppSection = "workbench" | "cluster" | "domain" | "capabilities" | "campaigns" | "history";
 /** Views inside the workbench section (its sub-navigation). */
 export type WorkbenchView =
   | "designSpaceExploration"
@@ -32,7 +32,7 @@ export type WorkbenchView =
   | "sceneGeneration"
   | "trajectoryGeneration";
 
-export const APP_SECTIONS: readonly AppSection[] = ["workbench", "cluster", "domain", "capabilities", "campaigns", "history", "results"];
+export const APP_SECTIONS: readonly AppSection[] = ["workbench", "cluster", "domain", "capabilities", "campaigns", "history"];
 export const WORKBENCH_VIEWS: readonly WorkbenchView[] = [
   "designSpaceExploration",
   "sceneGeneration",
@@ -46,6 +46,9 @@ export const LEGACY_CONNECTIONS_VIEW = "waraps";
 
 /** The History section's id before v6, when the page was named Observe. */
 export const LEGACY_OBSERVE_SECTION = "observe";
+
+/** The Results section's id before v9, when Campaign History took it in. */
+export const LEGACY_RESULTS_SECTION = "results";
 
 /** The workbench view of the domain configuration before v7, when it was the workbench's and not the cluster's. */
 export const LEGACY_DOMAIN_CONFIG_VIEW = "domainConfig";
@@ -194,7 +197,7 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: "scenegems:ui",
-      version: 8,
+      version: 9,
       // v2: the monitor tab moved to the Connections page (the control panel mode it touched is gone).
       // v3: persist monitor section collapse and preview/simulation column visibility.
       // v4: sections; the workbench view moved here from its own "active-view" key.
@@ -202,10 +205,11 @@ export const useUiStore = create<UiState>()(
       // v6: the section "observe" is "history" (Campaign History).
       // v7: the domain configuration is the cluster's section "domain", no longer the workbench view "domainConfig".
       // v8: the scene page has no Single and Batch tabs any more (the FECs selected decide); the tab is dropped.
+      // v9: the section "results" is gone; Campaign History shows what it showed.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as {
           sceneGenerationTab?: unknown;
-          section?: AppSection | typeof LEGACY_OBSERVE_SECTION;
+          section?: AppSection | typeof LEGACY_OBSERVE_SECTION | typeof LEGACY_RESULTS_SECTION;
           workbenchView?: WorkbenchView | typeof LEGACY_CONNECTIONS_VIEW | typeof LEGACY_DOMAIN_CONFIG_VIEW;
         };
         if (version < 4) {
@@ -226,6 +230,9 @@ export const useUiStore = create<UiState>()(
         }
         if (version < 8) {
           delete state.sceneGenerationTab;
+        }
+        if (version < 9 && state.section === LEGACY_RESULTS_SECTION) {
+          state.section = "history";
         }
         return state as UiState;
       },

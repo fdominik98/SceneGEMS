@@ -4,7 +4,6 @@ import {
   artifactRefSchema,
   campaignRowSchema,
   campaignStepSchema,
-  caseStateSchema,
   taskViewSchema,
   verdictStateSchema,
   type ArtifactRef,
@@ -12,13 +11,12 @@ import {
   type CampaignKind,
   type CampaignOrigin,
   type CampaignStep,
-  type CaseState,
   type TaskState,
 } from "./schemas";
 
 /**
  * The Phase 6 routes of Campaign History (design doc 6.5): the entry list with its filters and
- * row fields, deleting an entry, the outputs of a step, the findings of a step, and the upload
+ * row fields, deleting an entry, the tasks of a step, the findings of a step, and the upload
  * of a file as an artifact. The campaign list, verdicts (`step` filter) and run records
  * (`source`) are served by `OperatorClient` and `schemas.ts`; this module reuses that client and its
  * `OperatorApiError`, and adds no second one. A control node without Phase 6 answers the older list rows
@@ -51,9 +49,9 @@ export async function deleteCampaign(client: OperatorClient, campaignId: string)
   await client.request("DELETE", campaignPath(campaignId), z.null());
 }
 
-// Outputs of a step
+// What a task's verdict and input look like
 
-/** Where an output's input came from, as the control node reports it; both forms may be absent once the source entry was deleted. */
+/** Where a task's input came from, as the control node reports it; both forms may be absent once the source entry was deleted. */
 export const inputSourceSchema = z.object({
   campaign_id: z.string().optional(),
   /** The task that made the input (a control node with campaign tasks; config format 4). */
@@ -81,59 +79,10 @@ export const outputVerdictSchema = z.object({
     .optional(),
 });
 
-/** One output of a step: a scene, a trajectory set or a simulated run, with the verdict of the step when it was monitored. */
-export const outputRowSchema = z.object({
-  case_id: z.number().int(),
-  case_index: z.number().int(),
-  fec_id: z.string(),
-  state: caseStateSchema,
-  reason: z.string().nullable(),
-  /** The output: a scene, trajectory data with its pointer, or the run's trajectories. Null while the step has not produced it. */
-  artifact: artifactRefSchema.nullable(),
-  valid: z.boolean().nullable(),
-  complete: z.boolean().nullable(),
-  run_index: z.number().int().nullable(),
-  repeat_index: z.number().int().nullable(),
-  run_record_id: z.number().int().nullable(),
-  verdict: outputVerdictSchema.nullable(),
-  input_source: inputSourceSchema.nullable(),
-  /** An explored FEC's vessels and static obstacles (rows of the design space exploration only; other steps leave them out). */
-  vessel_count: z.number().int().nullable().optional(),
-  obstacle_count: z.number().int().nullable().optional(),
-});
-
 export type InputSource = z.infer<typeof inputSourceSchema>;
 export type OutputVerdict = z.infer<typeof outputVerdictSchema>;
-export type OutputRow = z.infer<typeof outputRowSchema>;
 
-/**
- * Whether an output is a repeat of a simulated run after the first. A run's verdict judges its first
- * repeat (the others measure how repeatable the stack is), so the control node gives it to that
- * repeat's row only and a later repeat has none of its own. A control node of before this showed
- * the first repeat's verdict on every repeat.
- */
-export function isLaterRepeat(row: Pick<OutputRow, "repeat_index">): boolean {
-  return row.repeat_index !== null && row.repeat_index > 0;
-}
-
-export interface OutputFilters {
-  step: CampaignStep;
-  state?: CaseState;
-  fec_id?: string;
-  limit?: number;
-  offset?: number;
-}
-
-/** The outputs of one step, a page at a time (`total` is `X-Total-Count`). */
-export async function listOutputs(client: Pick<OperatorClient, "request">, campaignId: string, filters: OutputFilters, signal?: AbortSignal) {
-  const { data, total } = await client.request("GET", `${campaignPath(campaignId)}/outputs`, outputRowSchema.array(), {
-    query: { ...filters },
-    signal,
-  });
-  return { items: data, total } satisfies ListPage<OutputRow>;
-}
-
-// Tasks of a step (a control node with campaign tasks; they take the outputs' place)
+// Tasks of a step
 
 /** A task's verdict in a step's task list: the output verdict, and from a control node with tries and runtimes its monitor, sensitivity, early stop and margin. */
 export const taskRowVerdictSchema = outputVerdictSchema.extend({

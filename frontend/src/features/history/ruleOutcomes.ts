@@ -44,3 +44,15 @@ export function ruleOutcomeRows(outcomes: Record<string, unknown>): RuleOutcomeR
   const order = { failed: 0, undecided: 1, passed: 2 };
   return rows.sort((a, b) => order[a.outcome] - order[b.outcome] || a.relation.localeCompare(b.relation) || a.rule.localeCompare(b.rule));
 }
+
+/** A relation reads `os - ts1` (the backend; `OS_0 - TS_1` in older verdicts) or `0->1`; a rule such as "Rule 16" or "Rule 17 - Stand-On" is not one. */
+const RELATION_TEXT = /^(?!Rule\b|Suggestion\b)[^:]+?(?: - |->)[^:]+$/;
+
+/** A verdict's failed rule text is `<relation>: <rule>`; the rule name itself can hold a colon, so it splits on the first `: ` after a relation. */
+export function splitFailedRule(text: string): { relation: string | null; rule: string } {
+  const at = text.indexOf(": ");
+  if (at <= 0 || !RELATION_TEXT.test(text.slice(0, at))) {
+    return { relation: null, rule: text };
+  }
+  return { relation: text.slice(0, at), rule: text.slice(at + 2) };
+}

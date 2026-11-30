@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { Disclosure } from "../../components/Disclosure";
-import { isExploredFec } from "../../domain/designSpace/explorationResult";
 import { describeOperatorError } from "../../domain/cluster/operatorApi";
 import type { CampaignDetail as CampaignDetailView, CampaignStep } from "../../domain/cluster/schemas";
-import { showCampaignResults } from "../results/showResults";
 import { formatDateTime, plural, runDuration } from "../campaigns/campaignFormat";
-import { baseSeed, campaignProgress, isFinalState, runNames, stepMonitored } from "./campaignModel";
+import { baseSeed, campaignProgress, isFinalState, runNames, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
 import { EmptyState, ProgressBar, StateBadge, Tile, ToneBadge } from "./campaignParts";
 import { ConfigPanel, type ConfigVersion } from "./ConfigPanel";
 import { ControlsBar } from "./ControlsBar";
@@ -13,6 +11,7 @@ import { CoverageTable } from "./CoverageTable";
 import { DeleteEntry } from "./DeleteEntry";
 import { EventsFeed } from "./EventsFeed";
 import { ExploredFecOutputs } from "./ExploredFecOutputs";
+import { ExportDialog } from "./ExportDialog";
 import { FailureReasons } from "./FailureReasons";
 import { entryKind, entrySteps, initialStep, KIND_LABELS, originLabel, STEP_LABELS, STEP_OUTPUT_NOUNS, stepsRangeLabel } from "./historyModel";
 import { MadeFrom } from "./historyParts";
@@ -49,64 +48,53 @@ export function RunDuration({ startedAt, finishedAt, prefix = "" }: { startedAt:
   );
 }
 
-function Totals({ detail }: { detail: CampaignDetailView }) {
-  const progress = campaignProgress(detail.totals);
+function Totals({ detail, steps }: { detail: CampaignDetailView; steps: readonly CampaignStep[] }) {
   const { totals } = detail;
   const verdicts = totals.verdicts;
   const failed = verdicts.failed ?? 0;
-  // A campaign that only explores the design space: its FECs are closed complete at once, with no cases to count
-  const exploredOnly = detail.steps?.length === 1 && detail.steps[0] === "design_space_exploration";
-  if (exploredOnly) {
-    const explored = detail.fecs.filter((entry) => isExploredFec(entry.fec_id)).length;
-    return (
-      <div className="stat-tiles camp-tiles">
-        <Tile label="Explored FECs" value={explored} detail="The campaign runs no step after the exploration, so they need no cases." />
-      </div>
-    );
-  }
-  // The totals count the scenarios' cases, not the exploration's own: until it found its FECs there is nothing to count
-  const exploring = detail.steps?.[0] === "design_space_exploration" && !isFinalState(detail.actual_state) && !detail.fecs.some((entry) => isExploredFec(entry.fec_id));
+  const perStep = stepTotals(detail.fecs, steps);
+  // A control node before campaign tasks counts cases against the FECs' quotas
+  const progress = campaignProgress(totals);
+  const partial = totals.fecs_partial ?? 0;
   return (
-    <>
-      <div className="stat-tiles camp-tiles">
+    <div className="stat-tiles camp-tiles">
+      {perStep === null ? (
         <div className="stat-tile camp-tile-wide">
-          <span className="stat-tile-label">Complete cases</span>
+          <span className="stat-tile-label">Complete</span>
           <span className="stat-tile-value">
             {progress.complete} <span className="camp-tile-of">of {progress.quota}</span>
           </span>
           <ProgressBar fraction={progress.fraction} tone={detail.actual_state === "completed" ? "ok" : "info"} />
-          {exploring ? (
-            <span className="stat-tile-detail">The design space exploration is finding the FECs; their cases follow.</span>
-          ) : (
-            <span className="stat-tile-detail">
-              {progress.inFlight} in flight
-              {/* The control node's count holds the dropped and the failed cases */}
-              {progress.dropped > 0 ? `, ${progress.dropped} dropped or failed (they count against the failure budgets)` : ""}
+          <span className="stat-tile-detail">
+            {progress.inFlight} in flight
+            {progress.dropped > 0 ? `, ${progress.dropped} dropped or failed` : ""}
+          </span>
+        </div>
+      ) : (
+        perStep.map((total) => (
+          <div key={total.step} className="stat-tile" aria-label={`${STEP_LABELS[total.step]} tasks`}>
+            <span className="stat-tile-label">{STEP_LABELS[total.step]} tasks</span>
+            <span className="stat-tile-value">
+              {total.complete} <span className="camp-tile-of">of {total.planned}</span>
             </span>
-          )}
-        </div>
-        <Tile
-          label="Monitor result summaries"
-          value={Object.values(verdicts).reduce((sum, count) => sum + count, 0)}
-          detail={`${verdicts.passed ?? 0} passed, ${failed} failed`}
-          tone={failed > 0 ? "warn" : undefined}
-        />
-        {totals.fecs_abandoned > 0 && <Tile label="Abandoned FECs" value={totals.fecs_abandoned} detail="out of failure budget" tone="bad" />}
-      </div>
-      <Disclosure id="campaign:more-numbers" variant="link" headingLevel={null} title="More numbers" openTitle="Fewer numbers">
-        <div className="stat-tiles camp-tiles">
-          <Tile label="In flight" value={progress.inFlight} detail="cases being worked on" />
-          <Tile label="Dropped or failed" value={progress.dropped} detail="count against the failure budgets" tone={progress.dropped > 0 ? "warn" : undefined} />
-          <Tile
-            label="FECs"
-            value={totals.fecs}
-            detail={`${totals.fecs_open} open, ${totals.fecs_complete} complete, ${totals.fecs_abandoned} abandoned`}
-            tone={totals.fecs_abandoned > 0 ? "bad" : undefined}
-          />
-          <Tile label="Unmonitored runs" value={verdicts.unmonitored ?? 0} detail="runs without a monitor result summary" />
-        </div>
-      </Disclosure>
-    </>
+            <ProgressBar fraction={total.planned > 0 ? Math.min(1, total.complete / total.planned) : 0} tone={total.lost > 0 ? "warn" : total.complete >= total.planned && total.planned > 0 ? "ok" : "info"} />
+            <span className="stat-tile-detail">{stepTotalDetail(total)}</span>
+          </div>
+        ))
+      )}
+      <Tile
+        label="FECs"
+        value={totals.fecs}
+        detail={`${totals.fecs_complete} complete, ${partial} partial, ${totals.fecs_abandoned} abandoned${totals.fecs_open > 0 ? `, ${totals.fecs_open} open` : ""}`}
+        tone={totals.fecs_abandoned > 0 ? "bad" : partial > 0 ? "warn" : undefined}
+      />
+      <Tile
+        label="Monitor results"
+        value={Object.values(verdicts).reduce((sum, count) => sum + count, 0)}
+        detail={`${verdicts.passed ?? 0} passed, ${failed} failed${(verdicts.unmonitored ?? 0) > 0 ? `, ${verdicts.unmonitored} not monitored` : ""}`}
+        tone={failed > 0 ? "warn" : undefined}
+      />
+    </div>
   );
 }
 
@@ -138,16 +126,19 @@ export interface EntryDetailProps {
   onStep: (step: CampaignStep) => void;
   onBack: () => void;
   onOpenEntry: (campaignId: string) => void;
+  /** Shows one task of the entry. */
+  onOpenTask: (taskId: number) => void;
 }
 
 /**
- * One entry of Campaign History, what matters first: its name and state with the way to its
- * results, the controls that apply to a campaign now, the numbers, why cases did not complete, a
- * tab per executed step with its outputs, and for campaigns the coverage per class, the activity
- * log and the config. Who made the entry, its input, seed, id and times are under Entry details.
+ * One entry of Campaign History, what matters first: its name and state with the export, the
+ * controls that apply to a campaign now, the tasks per step and the FECs, why tasks did not
+ * complete, a tab per executed step with its tasks, and for campaigns the coverage per FEC and
+ * step, the activity log and the config. Who made the entry, its input, seed, id and times are under Entry details.
  * The numbers follow `campaign:<id>`.
  */
-export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, onOpenEntry }: EntryDetailProps) {
+export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, onOpenEntry, onOpenTask }: EntryDetailProps) {
+  const [exporting, setExporting] = useState(false);
   const feed = useCampaignFeed(campaignId);
   const events = useCampaignEvents(campaignId, feed.lastEventId, feed.pushedEvents, feed.source === "poll");
   const config = useCampaignConfig(campaignId);
@@ -230,8 +221,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
           </p>
         )}
         <div className="camp-results-link">
-          <button type="button" className="primary-btn accent" onClick={() => showCampaignResults(campaignId)} title="Findings, monitor result summaries, cases and recorded runs are in the Results section">
-            Open the results
+          <button type="button" className="primary-btn accent" onClick={() => setExporting(true)} title="Download the entry as a ZIP archive: its config, tables of its tasks, tries and monitor results, and its outputs on request">
+            Export...
           </button>
           {isCampaign && (
             <button
@@ -240,11 +231,12 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
               title={loadBlocker ?? "Start a new campaign from this config in the Campaigns section: run it again, or adjust it first"}
               onClick={() => currentConfig && loadVersion(currentConfig)}
             >
-              Load the config into the wizard
+              Load the config
             </button>
           )}
           {final && <DeleteEntry entry={detail} onDeleted={onBack} />}
         </div>
+        {exporting && <ExportDialog campaignId={campaignId} name={detail.name} running={!final} onClose={() => setExporting(false)} />}
         <Disclosure id="campaign:details" variant="link" headingLevel={null} title="Entry details" openTitle="Hide entry details" hint="origin, input, seed, id, times">
           <dl className="camp-facts">
             <div>
@@ -269,7 +261,7 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
                       : "not reported"}
               </dd>
             </div>
-            <div title="Case k of every FEC runs with this seed + k in every step">
+            <div title="Every task takes its seed from this one, its FEC and its path; a new try derives its own from the task's">
               <dt>Base seed</dt>
               <dd className="mono">{seed ?? (config.isLoading ? "loading" : "not reported")}</dd>
             </div>
@@ -309,22 +301,22 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
       </div>
       {feed.error && <p className="meta warning">The numbers may be stale: {describeOperatorError(feed.error)}</p>}
       {isCampaign && <ControlsBar campaign={detail} onChanged={feed.applySummary} startBlocker={startBlocker} />}
-      <Totals detail={detail} />
-      <FailureReasons campaignId={campaignId} count={detail.totals.dropped} running={!final} />
-      <section className="panel history-steps" aria-label="Outputs per step">
+      <Totals detail={detail} steps={steps} />
+      <FailureReasons campaignId={campaignId} count={detail.totals.dropped} running={!final} onOpenTask={onOpenTask} />
+      <section className="panel history-steps" aria-label="Tasks per step">
         <StepTabs steps={steps} step={step} onSelect={onStep} />
         <div id="history-step-panel" role="tabpanel" aria-labelledby={`history-tab-${step}`}>
           <h4 className="history-step-title">
-            {STEP_LABELS[step]}: {STEP_OUTPUT_NOUNS[step].many}
+            {STEP_LABELS[step]}: {step === "design_space_exploration" ? "exploration tasks" : `tasks and their ${STEP_OUTPUT_NOUNS[step].many}`}
           </h4>
           {step === "design_space_exploration" ? (
-            <ExploredFecOutputs key={step} campaignId={campaignId} running={!final} />
+            <ExploredFecOutputs key={step} campaignId={campaignId} fecs={detail.fecs} running={!final} onOpenTask={onOpenTask} />
           ) : (
-            <StepOutputs key={step} campaignId={campaignId} step={step} running={!final} monitored={stepMonitored(config.data, step)} onOpenEntry={onOpenEntry} />
+            <StepOutputs key={step} campaignId={campaignId} step={step} running={!final} monitored={stepMonitored(config.data, step)} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
           )}
         </div>
       </section>
-      {isCampaign && <CoverageTable classes={detail.fecs} runNames={names} />}
+      {isCampaign && <CoverageTable classes={detail.fecs} runNames={names} steps={steps} />}
       <Disclosure id="campaign:events" title="Activity log" hint={`${events.length} ${events.length === 1 ? "event" : "events"}${feed.source === "live" ? ", live" : ""}`} headingLevel={3}>
         <EventsFeed events={events} live={feed.source === "live"} />
       </Disclosure>

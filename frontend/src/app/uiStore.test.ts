@@ -66,7 +66,7 @@ describe("uiStore sections", () => {
   });
 
   it("leaves other sections alone when migrating to v6", () => {
-    expect(migrate({ section: "results", workbenchView: "trajectoryGeneration" }, 5)).toEqual({ section: "results", workbenchView: "trajectoryGeneration" });
+    expect(migrate({ section: "campaigns", workbenchView: "trajectoryGeneration" }, 5)).toEqual({ section: "campaigns", workbenchView: "trajectoryGeneration" });
     expect(migrate({ section: "history" }, 5).section).toBe("history");
   });
 
@@ -76,7 +76,7 @@ describe("uiStore sections", () => {
 
   it("moves the domain configuration out of the workbench into the cluster's section in v7", () => {
     expect(migrate({ section: "workbench", workbenchView: "domainConfig" }, 6)).toEqual({ section: "domain", workbenchView: "sceneGeneration" });
-    expect(migrate({ section: "results", workbenchView: "domainConfig" }, 6)).toEqual({ section: "results", workbenchView: "sceneGeneration" });
+    expect(migrate({ section: "campaigns", workbenchView: "domainConfig" }, 6)).toEqual({ section: "campaigns", workbenchView: "sceneGeneration" });
     expect(migrate({ section: "workbench", workbenchView: "simulation" }, 6)).toEqual({ section: "workbench", workbenchView: "simulation" });
     expect(ui.WORKBENCH_VIEWS as readonly string[]).not.toContain("domainConfig");
     expect(ui.APP_SECTIONS).toContain("domain");
@@ -89,6 +89,13 @@ describe("uiStore sections", () => {
       sceneGenerationLivePreview: false,
     });
     expect(migrate({ section: "workbench", sceneGenerationTab: "single" }, 3)).not.toHaveProperty("sceneGenerationTab");
+  });
+
+  it("opens Campaign History for a stored Results section in v9", () => {
+    expect(migrate({ section: "results", workbenchView: "simulation" }, 8)).toEqual({ section: "history", workbenchView: "simulation" });
+    expect(migrate({ section: "results" }, 5).section).toBe("history");
+    expect(migrate({ section: "campaigns" }, 8).section).toBe("campaigns");
+    expect(ui.APP_SECTIONS as readonly string[]).not.toContain("results");
   });
 
   it("lists history among the sections and not observe", () => {
@@ -114,7 +121,7 @@ describe("uiStore sections", () => {
     const persisted = partialize(ui.useUiStore.getState()) as Record<string, unknown>;
     expect(persisted.section).toBe("history");
     expect(persisted.workbenchView).toBe("trajectoryGeneration");
-    expect(ui.useUiStore.persist.getOptions().version).toBe(8);
+    expect(ui.useUiStore.persist.getOptions().version).toBe(9);
     expect(persisted).not.toHaveProperty("sceneGenerationTab");
   });
 });

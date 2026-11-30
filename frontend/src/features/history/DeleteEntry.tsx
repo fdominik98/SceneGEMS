@@ -26,7 +26,7 @@ export function DeleteEntry({ entry, onDeleted = () => {}, compact = false }: De
           type="button"
           className="history-delete-btn"
           disabled={!allowed || mutation.isPending}
-          title={allowed ? "Delete the entry, its cases and outputs" : "Only a finished entry can be deleted: stop it first"}
+          title={allowed ? "Delete the entry, its tasks and outputs" : "Only a finished entry can be deleted: stop it first"}
           onClick={() => {
             mutation.reset();
             setConfirming(true);
