@@ -26,4 +26,5 @@ There is nothing to start or stop: every run is recorded as an entry of [Campaig
 | The canvas | Canvas toolbar, **Export**, **Screenshot (image)** | PNG, in the colors of the current mode |
 | The frames as a table | Canvas toolbar, **Export**, **Table (CSV)** | CSV |
 | The frames as map data | Canvas toolbar, **Export**, **Map data (GeoJSON)** | GeoJSON |
-| The monitor result summaries of an entry | [Results](./results), the table's download | CSV |
+| A whole entry: config, tasks, tries, run records, monitor results, and its outputs on request | [Campaign History](./campaign-history), **Export...** in the entry's header | ZIP of YAML, CSV and gzip files |
+| One output of a task | [Campaign History](./campaign-history), the task's view, **Download** | The file as stored |

@@ -33,8 +33,7 @@ A mark at the right of an item tells what it holds now:
 - **Domain Configuration**: the COLREGS constants, vessel types and obstacle types of the cluster ([Domain Configuration](./domain-configuration.md)).
 - **Capabilities**: what the system can run ([Capabilities](./capabilities.md)).
 - **Campaigns**: define and start a campaign ([Campaigns](./campaigns.md)).
-- **Campaign History**: every campaign and workbench run, with its outputs ([Campaign History](./campaign-history.md)).
-- **Results**: the findings of an entry ([Results](./results.md)).
+- **Campaign History**: every campaign and workbench run, with its tasks, outputs and monitor results ([Campaign History](./campaign-history.md)).
 
 ## Footer
 

@@ -26,7 +26,7 @@ The page remembers the selection in this browser. A remembered FEC that the cont
 |----------|------------------------------------|------------------------|
 | No FEC | The editor | Generates one scene of the editor's text |
 | One FEC | That FEC, read only | Generates one scene of that FEC, under its id |
-| Several FECs | How many are selected | Generates a batch: a scene of each FEC, as one entry with a case per FEC |
+| Several FECs | How many are selected | Generates a batch: a scene of each FEC, as one entry with a scene task per FEC |
 
 **No FEC selected: the editor.** A CodeMirror editor with Refinery `.problem` language support holds the specification you write. **Files and editor tools** loads a file from your computer, exports the text, or opens it in [Refinery](https://refinery.services/) (copies the specification to the clipboard). Anything that puts a text into the editor from outside clears the selection, so that the editor shows it: loading a file, a FEC sent from the [Design Space Exploration](./design-space-exploration) page or from Campaign History (it arrives under a label such as `explored/00003`), and **Exploration page** on the bottom panel's Input row.
 
@@ -48,7 +48,7 @@ The header holds the step's status and the run button. The status says whether t
 
 | Row | Control | Description |
 |-----|---------|-------------|
-| Header | Generate scene / Generate N scenes | Runs the scene generation as a workbench entry on the active cluster (see [Workbench pages and entries](./workbench-pages)): **Generate scene** for the editor's text or the one FEC selected, **Generate N scenes** for N selected FECs. A batch is one entry with a case per FEC, submitted at once, so every free slot is used and the rest wait in the queue. Requires the cluster's domain configuration, a FEC and a machine that offers scene generation; a button that is off says in its tooltip what is missing |
+| Header | Generate scene / Generate N scenes | Runs the scene generation as a workbench entry on the active cluster (see [Workbench pages and entries](./workbench-pages)): **Generate scene** for the editor's text or the one FEC selected, **Generate N scenes** for N selected FECs. A batch is one entry with a scene task per FEC, submitted at once, so every free slot is used and the rest wait in the queue. Requires the cluster's domain configuration, a FEC and a machine that offers scene generation; a button that is off says in its tooltip what is missing |
 | Header | Stop | Stops the generation and its entry |
 | Input | FEC or Batch | What the run takes: the label of the editor's text ("written in the editor", "none chosen"), the id of the one FEC selected, or "N FECs selected". **Show the specification** brings the pane back from the monitor preview. **Exploration page** puts the FEC the [Design Space Exploration](./design-space-exploration) page has selected (or its first) into the editor and clears the selection; it is off while that page shows none |
 | Setup | Seed | The base seed of the entry; empty for a random one |
@@ -61,4 +61,4 @@ The header holds the step's status and the run button. The status says whether t
 
 The panel says what the cluster offers (slots on machines, free) and which entry the page shows. Without a machine that runs scene generation, it says why and generation stays off. A generated scene is judged by the scene monitor when a machine offers monitoring; its monitor result summaries are shown with the scene.
 
-Clicking a valid batch result shows that case of the batch entry.
+Clicking a valid batch result shows that task of the batch entry.

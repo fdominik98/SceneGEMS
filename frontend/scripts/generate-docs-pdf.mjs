@@ -26,7 +26,6 @@ const DOC_IDS = [
   'campaigns',
   'campaign-wizard',
   'campaign-history',
-  'results',
   'scene-canvas',
   'control-panel',
   'monitoring',

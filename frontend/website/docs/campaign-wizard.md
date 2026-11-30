@@ -27,20 +27,20 @@ Ticking several values of a filter shows the presets with any of them (Steps and
 
 | Shipped preset | What it runs |
 |----------------|--------------|
-| Smoke test: one case per two-vessel FEC | The whole chain once per two-vessel FEC without obstacles, kinematic replay: the check after a deployment |
-| Two-vessel encounters on the kinematic layer | Five cases of each two-vessel FEC, with and without an obstacle |
-| Three-vessel encounters on the kinematic layer | Three cases of each three-vessel FEC |
-| Four-vessel encounters on the kinematic layer | One case of each four-vessel FEC, with longer timeouts |
-| USV Navigation against the planned trajectories | Two runs per case: the planned trajectories replayed, and USV Navigation steering the own ship |
+| Smoke test: one scene per two-vessel FEC | The whole chain once per two-vessel FEC without obstacles, kinematic replay: the check after a deployment |
+| Two-vessel encounters on the kinematic layer | Five scenes of each two-vessel FEC, with and without an obstacle |
+| Three-vessel encounters on the kinematic layer | Three scenes of each three-vessel FEC |
+| Four-vessel encounters on the kinematic layer | One scene of each four-vessel FEC, with longer timeouts |
+| USV Navigation against the planned trajectories | Two runs per trajectory set: the planned trajectories replayed, and USV Navigation steering the own ship |
 | ArduPilot SITL replay of two-vessel encounters | The planned trajectories replayed on ArduPilot SITL |
-| ArduPilot SITL repeatability: three repeats per case | Three SITL repeats per case, so calibration measures their deviation |
+| ArduPilot SITL repeatability: three repeats per run | Three SITL repeats of each run, so calibration measures their deviation |
 | Gazebo replay of two-vessel encounters | The planned trajectories replayed on SITL against a Gazebo world |
 | Scene generation over the whole catalog | One scene per functional scenario, judged as a single scene |
 | Trajectory planning check without simulation | Scene and trajectory generation with the planned trajectories judged |
 | Simulate saved trajectories: kinematic and ArduPilot SITL | Simulation only; pick the trajectories on the Input page |
-| USV Navigation on straight trajectories with low TCPA | One case per two-vessel FEC without obstacles, low TCPA enforced and straight trajectories, USV Navigation steering the own ship, with the post hoc monitor after every step |
-| Design space exploration: every three-vessel FEC, one case each | Explores `TS = 2, StaticObstacle = 0` with the control node's default specification, then scene generation, trajectory generation and a kinematic replay with the post hoc monitor, one case of each FEC found |
-| MOOS-IvP against the planned trajectories | Two runs per two-vessel case: the planned trajectories replayed, and MOOS-IvP's helm steering the own ship with its COLREGS behaviour. Needs a worker node with the MOOS-IvP layer |
+| USV Navigation on straight trajectories with low TCPA | One scene per two-vessel FEC without obstacles, low TCPA enforced and straight trajectories, USV Navigation steering the own ship, with the post hoc monitor after every step |
+| Design space exploration: every three-vessel FEC, one scene each | Explores `TS = 2, StaticObstacle = 0` with the control node's default specification, then scene generation, trajectory generation and a kinematic replay with the post hoc monitor, one case of each FEC found |
+| MOOS-IvP against the planned trajectories | Two runs per two-vessel trajectory set: the planned trajectories replayed, and MOOS-IvP's helm steering the own ship with its COLREGS behaviour. Needs a worker node with the MOOS-IvP layer |
 
 **Save this draft as a preset** stores the current draft on the control node under a name, with a description; tick **Replace a saved preset of the same name** to overwrite one. A preset keeps the steps, scope, domain, trajectories, runs, resources and policy, but no input: uploaded files and picked outputs belong to one campaign, so you pick them again each time. A saved preset can be deleted; the shipped ones cannot.
 

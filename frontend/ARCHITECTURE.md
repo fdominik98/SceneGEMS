@@ -12,7 +12,7 @@ src/
                  cluster list, the operator API client, the live channel client and stores
   features/      React UI by section: workbench/ (cluster, connection, controls, metrics, monitor,
                  pages, scene), encounter/ (the encounter view of a recorded or live run), domain/,
-                 cluster/ (with instances/), capabilities/, campaigns/, history/, results/
+                 cluster/ (with instances/), capabilities/, campaigns/, history/ (with task/)
   language/      Lezer grammar for .problem files
 ```
 
@@ -46,13 +46,13 @@ control panel.
 Things that mean the same look the same:
 
 - A point in time is written by `domain/localDateTime.ts` everywhere (`2026-11-12 13:08:05`, local, 24 hours;
-  `formatDateTime` of the campaigns and `formatTime` of the results both use it, and so do the entry names of
+  `formatDateTime` of the campaigns and `formatTime` of the task view both use it, and so do the entry names of
   the workbench runs). A table that is short of room cuts it to the minute.
 - A job type's name comes from `domain/cluster/jobTypeLabels.ts` (the Cluster page's slots, the wizard's
   resources, the workbench's notices).
 - An entry's kind and state are `ToneBadge` and `StateBadge` of `features/history/campaignParts.tsx`, in
-  Campaign History and in Results alike.
-- The parts of a page, one shown at a time, are underlined tabs (`cap-tab`, `results-step`, `history-tab`
+  Campaign History.
+- The parts of a page, one shown at a time, are underlined tabs (`cap-tab`, `history-tab`
   styled together in `components.css`; `scene-gen-tab` and `ce-tab` are the same look). Two views of the same
   content are a joined switch (`pg-switch`, `wiz-switch`, `cap-views`), a filter is a pill (`camp-chip`).
 - A file is opened from a button with the browser's own file field hidden (`UploadControl` of the wizard
@@ -131,11 +131,11 @@ export from the monitoring panel and the canvas's Export menu.
 
 ## Sections
 
-The left pane has seven sections: Workbench (with the views Design Space Exploration, Scene Generation,
+The left pane has six sections: Workbench (with the views Design Space Exploration, Scene Generation,
 Trajectory Generation, Simulation and Connections), Cluster, Domain Configuration (section id `domain`),
-Capabilities, Campaigns, Campaign History (section id `history`) and Results. `uiStore` keeps
-`section` and `workbenchView` (persisted, v7: the old workbench view `domainConfig` becomes the
-section `domain`). Other sections
+Capabilities, Campaigns and Campaign History (section id `history`). `uiStore` keeps
+`section` and `workbenchView` (persisted; v7: the old workbench view `domainConfig` becomes the
+section `domain`; v9: the former section `results` becomes `history`, which took Results in). Other sections
 open an output on a workbench page through `openInWorkbench(target)` in
 `features/workbench/pages/workbenchTarget.ts`, which shows the page and queues the target for it
 (`takeTarget(page)`). The workbench stays mounted while another section is shown, so its gateway socket and state carry on.
@@ -144,8 +144,8 @@ The workbench pages (design doc 6.6, `features/workbench/pages/`): Design Space 
 Generation and Simulation each hold `{input, loaded}` in a persisted page store (`pageStore.ts`): the
 input (from the previous page's output, a Campaign History output or a file, `PageInputPanel`) and
 the target of the latest loaded entry. Every run is a one-step workbench entry (`entryConfig.ts`
-builds its format 3 config; `WorkbenchJobDriver` creates it with `kind: "workbench"` and the page
-as origin, follows its case with `entryFollower.ts`, then loads its output). `entryLoader.ts` fetches
+builds its format 4 config, one step with one replica and no new try; `WorkbenchJobDriver` creates it with `kind: "workbench"` and the page
+as origin, follows the task of its step with `entryFollower.ts`, then loads its output). `entryLoader.ts` fetches
 a target's output from the control node; a 404 clears the page. The shown page takes queued targets with
 `useTargetConsumer`, and every page fetches its loaded entry again on start (`useLoadedRefresh`). The left
 pane is 280px with a plain-language hint per destination (one line, also the item's tooltip), an icon rail of 72px when collapsed (the
@@ -197,13 +197,13 @@ Stores: `useExplorationPageStore` (in `PAGE_STORES`), `useExplorationInputStore`
 `useExplorationStore` (not persisted: progress, result, FECs, texts, selection).
 `WorkbenchJobDriver.exploreDesignSpace` creates the entry from `designSpaceEntryConfig`
 (`steps: [design_space_exploration]` and the `design_space_exploration` section, no scope and no input)
-with origin `design_space_exploration`, waits for the case of the FEC `exploration`, follows its
-`explore_design_space` job's status and progress, and loads `listOutputs(step=design_space_exploration)`
-with the job's result; it asks for no findings, since no monitor judges this step. A target of the page
-names the exploration case and optionally a FEC (`fecId`). A found FEC reaches the scene page through
+with origin `design_space_exploration`, waits for the task of the FEC `exploration`, follows its
+`explore_design_space` job's status and progress, and loads the job's result, or the entry's FECs when
+the job is gone (`entryLoader.exploredFecsOfTask`); it asks for no findings, since no monitor judges this step. A target of the page
+names the exploration task and optionally a FEC (`fecId`). A found FEC reaches the scene page through
 `pages/sceneSpecificationHandoff.ts` (`sendToScenePage({label, text})`): from "Next: Scene Generation",
-from the scene page's "Exploration page" button and from Campaign History. A scene of a case whose FEC
-is `explored/<index>` finds its functional scenario through the case's `input_artifact`
+from the scene page's "Exploration page" button and from Campaign History. A scene of a task whose FEC
+is `explored/<index>` finds its functional scenario through the task's `input_artifact`
 (`pages/inputSpecification.ts`).
 
 A config or an entry that names no steps means scene generation, trajectory generation and simulation
@@ -235,13 +235,13 @@ checkbox per FEC (`controls/CatalogFecList.tsx`, texts read lazily and cached in
 in view, the previewed and the selected FEC). What a run does follows from the selection
 (`batchGenerationStore.selectedClassIds`, persisted as `scenegems:scene-generation-selection`; `sceneSelectionMode`):
 none generates the editor's text, one a single scene of that FEC under its id (the single path, its text from the
-cache), several a batch with a case per FEC (`runBatchGeneration.ts`, results in `SceneBatchResults.tsx`). The pane
+cache), several a batch with a scene task per FEC (`runBatchGeneration.ts`, results in `SceneBatchResults.tsx`). The pane
 (`SceneGenerationSidebar.tsx`) shows the editor only while nothing is selected, the one selected FEC read only with
 "Edit a copy", and a preview of any row; each with the Graph and Text switch and `ModelGraph`. Every text put into the
 editor from outside (a file, `sendToScenePage`, a loaded scene's scenario) clears the selection. When it loads a
-generated scene, `pages/inputSpecification.ts` reads the scene's functional scenario (the case's `input_artifact`,
+generated scene, `pages/inputSpecification.ts` reads the scene's functional scenario (the task's `input_artifact`,
 or the catalog class), and `controls/sceneSelection.placeOfInput` selects it when its label is a catalog FEC and
-puts it into the editor otherwise; showing a batch row's case keeps the selection. The wizard's
+puts it into the editor otherwise; showing a batch row's task keeps the selection. The wizard's
 `PresetBar` starts a draft from a campaign preset (`presetDraft.ts`: `draftFromConfig`, the inverse
 of `configBuilder.ts`) and saves the draft as one without its input (`presetConfigOf`).
 
@@ -265,10 +265,10 @@ filters and the grouping are kept per browser and per catalog.
 
 The wizard has a page per step the campaign runs (Design space exploration, Scene generation, Trajectory generation, Simulation), each
 with that step's monitor where it has one. The exploration page (`wizard/ExplorationStep.tsx`) has the specification editor and
-the scope field of the workbench page, the limits, and the cases and failure budget every explored FEC gets; a campaign that
+the scopes (one or more, where the workbench page has one), the limits and the replicas of the exploration; a campaign that
 explores names no catalog FECs and no input (`configBuilder.ts` writes the `design_space_exploration` section instead, and
 `presetDraft.ts` reads it back, filling a preset's missing specification from the control node's default), and the review says the
-cases per explored FEC, since the FECs are not known before the exploration ran. Above the pages, the campaign map (`wizard/CampaignMap.tsx`, React Flow) draws the
+tasks per explored FEC, since the FECs are not known before the exploration ran. Above the pages, the campaign map (`wizard/CampaignMap.tsx`, React Flow) draws the
 draft: the chain from the input to the review with a box per simulation run in a frame, the steps not run as
 dashed boxes, and a row of the settings of the whole campaign. `campaignMapModel.ts` (pure) builds the boxes,
 their facts, the problem counts the stepper used and the layout; each box opens its page (a run's box scrolls to
@@ -283,11 +283,23 @@ option's hint only when it is chosen.
 workbench runs) from `listHistory` (`domain/cluster/historyApi.ts`), kept live by the `campaigns`
 topic (`campaignsReducer` in `liveTopics.ts`: pushed rows patch the page, a new, deleted or
 filtered-out entry has the page read again; polling while the topic is not live). An entry's page
-follows `campaign:<id>` (`useCampaignFeed.ts`) and has a tab per executed step with its outputs
-(`listOutputs`; the exploration's tab, `ExploredFecOutputs.tsx`, lists the FECs it found, and the coverage
-table names the `exploration` FEC as the exploration itself and the FECs that need no cases); "Open in workbench" and "Watch live" call `openInWorkbench(outputTarget(...))`.
-`historyStore.ts` keeps the open entry and step per browser; other sections open an entry with
-`showHistoryEntry(id)`. The Campaigns section is the wizard only.
+follows `campaign:<id>` (`useCampaignFeed.ts`). It shows a tile per step with its tasks complete of planned
+(`campaignModel.stepTotals` over the FECs' `steps`), why tasks did not complete (`FailureReasons.tsx`), a tab
+per executed step and the coverage per FEC with a column per step. A step's tab (`StepOutputs.tsx`) reads
+`listStepTasks` through `useStepTasks`: a findings line (`StepFindings.tsx`), a filter bar
+(`OutputFilters.tsx`; state, monitor result, retried, sort and order all go to the control node) and one table of
+tasks with seed, state and flags, tries, runtime and the monitor result summary. The exploration's tab
+(`ExploredFecOutputs.tsx`) lists the exploration tasks and the FECs they found, merged, each with the tasks
+that found it (`found_by` of the entry's FECs). "Open in workbench" and "Watch live" call
+`openInWorkbench(outputTarget(...))`. A task opens on `task/TaskView.tsx` (`historyStore.taskId`): its parents,
+one line per try of its jobs with the job's log (`task/TaskTries.tsx`), its monitor result with every rule's
+outcome (`task/VerdictCard.tsx`), its outputs with downloads and its children by state. "Export..." in the
+header (`ExportDialog.tsx` in `components/DialogLayer.tsx`) reads `GET <id>/export/size` and offers a plain
+link to `GET <id>/export`, so the browser streams the ZIP archive to disk. Pure helpers are in
+`historyModel.ts`, `campaignModel.ts` and `task/taskModel.ts`: a component file exports components only
+(eslint's react-refresh rule). `historyStore.ts` keeps the open entry, step and task per browser; other
+sections open an entry with `showHistoryEntry(id)`. The Campaigns section is the wizard only. The former
+Results section, `resultsStore.ts`, `resultsApi.ts` and the case schemas are gone.
 
 `features/cluster/instances/` is the instance browser of a worker node (pools and leased jobs, from
 `domain/cluster/observableInstances.ts`) with the viewers; a worker node card's "Instances" opens it.

@@ -18,8 +18,8 @@ The console has no backend of its own. It works on the cluster selected in the l
 - Generating scenes from them, one at a time or as a batch, and planning trajectories for the scenes
 - Simulating the trajectories as a job on the cluster: unattended, or attended with a real vessel or Mission Planner in the loop
 - Following a run on the encounter canvas or the nautical map, with a card per vessel pair, a rule timeline and charts of the distance, DCPA, TCPA and DS index
-- Defining campaigns that run these steps on many cases, and following them in Campaign History
-- Reviewing the monitor's findings in Results
+- Defining campaigns that run these steps as many tasks per FEC, and following them in Campaign History
+- Reviewing the monitor's findings and exporting an entry in Campaign History
 - Seeing what the cluster's machines run, and what the system can run
 - Exporting scenes, trajectories and frames
 - Working in dark or light mode

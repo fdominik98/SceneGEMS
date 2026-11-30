@@ -82,8 +82,8 @@ The fields of `task.params`, next to `request-id` and `seed`. Nothing is drawn a
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `payload.trajectories` | object[] | yes | The repeats of one case on one stack, at least two, each inline or a reference to an artifact |
-| `payload.reference` | string | yes | The name of the reference scenario or case |
+| `payload.trajectories` | object[] | yes | The repeats of one run on one stack, at least two, each inline or a reference to an artifact |
+| `payload.reference` | string | yes | The name of the reference scenario or run |
 | `payload.stack` | object | no | A free description of the stack and the release, returned as given |
 | `payload.timeout_s` | number | no | The comparison's time limit in seconds. 600 when left out. |
 

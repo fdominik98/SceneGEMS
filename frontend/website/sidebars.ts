@@ -29,7 +29,6 @@ const sidebars: SidebarsConfig = {
         'campaigns',
         'campaign-wizard',
         'campaign-history',
-        'results',
       ],
     },
     {
