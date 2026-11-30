@@ -16,6 +16,6 @@ A recommended end-to-end flow for exploring a maritime scenario:
 7. **Connections** (runs with a real vessel, ArduPilot SITL or Gazebo): set the reference area, and for a real vessel the MQTT broker its agent is on; the control node's broker is the default
 8. **Monitor & analyze**: Use the playback bar and the rule timeline under the canvas, the Layers menu on the canvas, and the monitoring panel's Live data and Charts tabs
 9. **Come back to any output**: Campaign History lists every run; Open in workbench shows an output on its page, and any page can take a history output as its input
-10. **Review and export**: Open the results of an entry in Results, export frames as JSON, CSV or GeoJSON, or capture screenshots for reports
+10. **Review and export**: Open the entry in Campaign History for its tasks and monitor results, export it as a ZIP archive, export frames as JSON, CSV or GeoJSON, or capture screenshots for reports
 
-For batch evaluation, select several FECs in the list of Scene Generation: they run as one entry with a case per FEC, and valid results export as a ZIP archive. For campaign runs that come up again and again, a campaign can explore the design space itself and run the later steps on every FEC it finds. Start the campaign wizard from one of the control node's [campaign presets](./campaign-wizard.md#presets).
+For batch evaluation, select several FECs in the list of Scene Generation: they run as one entry with a scene task per FEC, and valid results export as a ZIP archive. For campaign runs that come up again and again, a campaign can explore the design space itself and run the later steps on every FEC it finds. Start the campaign wizard from one of the control node's [campaign presets](./campaign-wizard.md#presets).

@@ -52,6 +52,8 @@ The pool has a fixed number of places (`pool-size` in the direct execution info)
 
 Every task has a seed, and every response says which. A request that names no seed gets one drawn by the subsystem, between 0 and 2147483647. With the same inputs and the same seed a request gives the same result, wherever a subsystem draws at random.
 
+A campaign sends one request for each try of a task. A job of a campaign has one attempt: a task that failed, timed out or gave no usable result starts over as a new job, whose request carries the try's seed (a generation step counts its seed up by 1048576 per try; a simulation and a monitor keep theirs) and the step's time limit. A campaign names the scenario of a request `<FEC>#<task path>`, such as `colregs/head_on#2/1/0.3`.
+
 ## Liveness
 
 A requester counts a subsystem as gone when its last heartbeat is older than 5 seconds. The worker node daemon waits for a heartbeat before it sends a request, and fails a job as retryable when the heartbeat stops while the task runs.

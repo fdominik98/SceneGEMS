@@ -5,7 +5,23 @@ title: Campaign History
 
 # Campaign History
 
-Campaign History lists every entry of the selected cluster, ongoing and finished: the campaigns made in the wizard or on the command line, and every run of the workbench (design space exploration, scene generation, trajectory generation, simulation). Each entry runs one or more consecutive steps of the chain design space exploration, scene generation, trajectory generation, simulation, and every step's outputs can be opened on the workbench page of its subsystem.
+Campaign History lists every entry of the selected cluster, ongoing and finished: the campaigns made in the wizard or on the command line, and every run of the workbench (design space exploration, scene generation, trajectory generation, simulation). Each entry runs one or more consecutive steps of the chain design space exploration, scene generation, trajectory generation, simulation. The page shows what each step made, what its monitor found and how the work went, and every output can be opened on the workbench page of its subsystem. It took in the former Results page.
+
+## Tasks
+
+An entry works in **tasks**. A task is one replica of one step for one FEC (functional equivalence class): a scene to generate, a trajectory set to plan, a run to simulate. The tasks of a FEC form a tree: a scene task that succeeds starts the trajectory tasks of its scene, and a trajectory task that succeeds starts the simulation tasks of its trajectories, as many as the step's replicas ask for (see [the campaign wizard](./campaign-wizard.md)).
+
+A task is named by its path in that tree, counted from 1:
+
+| Path | Meaning |
+|------|---------|
+| `3` | Scene replica 3 of the FEC |
+| `3 / 1` | Trajectory replica 1 of scene 3 |
+| `3 / 1 / run 2` | Run 2 on the trajectories of `3 / 1` |
+| `3 / 1 / run 2, replica 4` | Replica 4 of that run |
+| `scope 1, replica 2` | An exploration task: replica 2 of scope 1 |
+
+A task that fails, times out or gives no usable result starts over with a new **try**, up to the step's failure budget. A task whose last try fails ends **failed** (a job failed) or **dropped** (the step gave no output a later step can use), and its children are never started.
 
 ## The list
 
@@ -16,7 +32,7 @@ Each row shows:
 | Entry | The name, the kind (campaign or workbench run) and, for a campaign, where it was made (the wizard or the command line). A workbench run comes from the page of the step its **Steps** column names, so the row does not repeat it; the kind's tooltip has it. An entry an earlier release recorded from a live session on the control node says "live session", and entries made before Campaign History existed say "not recorded" |
 | Steps | The steps the entry runs: one step by its name, more as the stretch of the chain they cover ("Scene generation to simulation"); the tooltip lists them |
 | State | Created, running, paused, draining, stalled, stopped or completed, with what it is asked to become when that differs |
-| Cases and results | Cases by state, and the monitor result summaries of the last step a monitor judged (the earlier steps' are in the tooltip) |
+| Tasks and results | Tasks by state, and the monitor result summaries of the last step a monitor judged (the earlier steps' are in the tooltip) |
 | Created | When the entry was made, in your local time to the minute (the tooltip has the seconds). Every page writes a time the same way: `2026-11-12 13:08` |
 
 Filter the list by kind, by state, by step and by a part of the name. The kind, state and name filters are applied by the control node; the step filter narrows the page that is shown. The list follows the control node's live channel (the badge says **live**); when the channel does not deliver, it is read every 4 seconds (**polling**).
@@ -25,23 +41,77 @@ Filter the list by kind, by state, by step and by a part of the name. The kind, 
 
 ### Deleting an entry
 
-**Delete** on a finished entry (stopped or completed) asks for a confirmation, then removes the entry with its cases and outputs. Outputs another entry took as its input stay; that entry's link then reads "a deleted entry". A running entry cannot be deleted: stop it first.
+**Delete** on a finished entry (stopped or completed) asks for a confirmation, then removes the entry with its tasks and outputs. Outputs another entry took as its input stay; that entry's link then reads "a deleted entry". A running entry cannot be deleted: stop it first.
 
 ## An entry
 
 Clicking a row opens the entry:
 
-- **Header**: the name, the kind, the state, the steps, how long it ran and, when it took its input from other entries, links to them. **Open the results** shows its findings in Results; **Load the config into the wizard** (campaigns only) starts a new campaign from its config, see below; **Delete** removes a finished entry. **Entry details** has who made it, what it was made from, its input, the base seed, the id and the times.
+- **Header**: the name, the kind, the state, the steps, how long it ran and, when it took its input from other entries, links to them. **Export...** downloads the entry, see below; **Load the config** (campaigns only) starts a new campaign from its config, see below; **Delete** removes a finished entry. **Entry details** has who made it, what it was made from, its input, the base seed, the id and the times.
 - **Controls** (campaigns only): the controls that apply to the campaign now, each with what it does: Pause, Drain and Stop while it runs, Resume and Stop while it is paused or draining, Start before it started. A finished campaign has none, so the bar is not shown. A stop is confirmed and cannot be undone.
-- **Numbers**: complete cases against the quota, cases in flight, cases dropped or failed, and the monitor result summaries. The cases are those of the scenarios: the design space exploration's own run is not counted, here or in the list, so an entry that is still exploring has no cases yet and says so.
-- **Why cases did not complete**: shown when cases were dropped or failed. It groups them by the step they stopped at and the reason they share, the most frequent first, so one line says what many rows of the outputs say one by one: "12 failed in trajectory generation" with the error, "8 dropped in scene generation" because no valid scene was found. **Open a case** shows one case of the reason in Results, with its jobs and their errors. It reads at most 200 dropped and 200 failed cases.
-- **Outputs per step**: a tab per executed step with its outputs, a page of 20 at a time.
-- **Coverage** (campaigns only): the FECs (functional equivalence classes) with their progress, failure budgets and monitor result summaries per run. A campaign that explores lists `exploration`, labeled as the design space exploration itself, and then the FECs it found as `explored/<index>`. A campaign that only explores shows a tile with the number of explored FECs and says they need no cases.
+- **Tiles**: for each step the complete tasks against the planned ones, with the tasks in flight, dropped or failed, cancelled and not reached. A task is **not reached** when its parent did not succeed, so it was never started. Beside them are the FECs by how they ended (complete, partial, abandoned, still open) and the monitor results (passed and failed).
+- **Why tasks did not complete**: shown when tasks were dropped or failed. It groups them by the stage they stopped at and the reason they share, the most frequent first, so one line says what many rows of the tables say one by one: "12 failed in trajectory generation" with the error, "8 dropped in scene generation" because no valid scene was found. **Open a task** shows one task of the reason with its tries and their logs. It reads at most 200 dropped and 200 failed tasks.
+- **A tab per executed step** with the step's tasks, see below.
+- **Coverage per FEC** (campaigns only): each FEC with its state, its complete tasks against the planned ones, the lost ones, and per step the tasks complete of planned, lost and not reached, then the monitor results per run. A FEC is **complete** when every planned task completed, **partial** when every task ended and some were lost, and **abandoned** when the campaign was stopped before its tasks ended. A campaign that explores lists `exploration`, labeled as the design space exploration itself, and then the FECs it found as `explored/<index>`.
 - **Activity log** and **Config**: the entry's events and its config versions as YAML.
+
+### The tasks of a step
+
+The tab of a step starts with one line of findings: the tasks by state, how many were retried and how many tries they took in all, how long a try runs (the median, and the time nine of ten tries stay within), and what the monitor found (passed, failed, not monitored). Under it are the rules that failed most, and the encounter types the vessel pairs met in. A click on a failed rule narrows the table to the tasks whose monitor result failed.
+
+The filter bar narrows the table by state and by monitor result (passed, failed, not monitored, none yet), keeps only the retried tasks, and sorts by task, runtime, tries, first failure or monitor result, ascending or descending. The control node applies filters and order, so they work over every page. **Show all** clears them.
+
+The table shows 20 tasks a page:
+
+| Column | Description |
+|--------|-------------|
+| FEC | The FEC of the task: a catalog FEC by its name with its folder under it, an explored FEC as "FEC 3", a scenario given as content, or the input item of an entry that started at a later step |
+| Task | The task's path, a link to the task's own view. A simulation task whose run was repeated says how many repeats it has |
+| Seed | The seed the task was planned with. The tooltip has the seed of its newest try when that differs |
+| State | In progress, complete, dropped, failed or cancelled, with the reason, and flags for what is off: **not valid** (the step gave no usable output), **incomplete** (the best trajectory set the planner found: it ends early or still fails a COLREGS rule), **N tries** (the step's job started over), **sensitive** (a repeat of the run may be judged the other way) and **stopped early** (the live monitor ended the run) |
+| Tries | How many tries of the step's own job exist |
+| Runtime | From the first start to the last end of the task's own jobs. The tooltip has what the worker nodes spent on all its jobs |
+| Monitor result summary | Only for a step with a monitor configured: whether the monitor passed or failed the output and, per vessel pair, the scenario type, each vessel's role (give-way or stand-on) and the rules that failed. Pairs that never met in an encounter are only counted, and a list longer than three failed rules is cut short: the task's view has them all. The monitor judges the first repeat of a simulated run; the other repeats measure how repeatable the stack is |
+| Input from | The task of another entry the input came from (a link), the uploaded file, or "a deleted entry". The column is left out when no task of the page names a source |
+
+**Open in workbench** loads the output on its page: a scene on Scene Generation, a trajectory set on Trajectory Generation, a simulated run on Simulation. A run is shown at once as its state log recorded it; the monitor's judgment of it is a job on a worker node that takes a while, and the page says how far it is and adds the judgment when it is there. A task still working on the step shows **Watch live** instead, which opens the page following the running job.
+
+### One task
+
+A click on a task's path opens its view. **Back to the entry** returns to the entry.
+
+- **Header**: the FEC, the step and the path, the state, and the task's parents from the first step on, each a link to its own view. A dropped or failed task says why. Below are the FEC's id, the seed, the task's id, the config version, the times and where its input came from.
+- **Tries**: one line for each try of each of the task's jobs (the step's own job, and the monitor's when the step is monitored): the stage, the try, when it started, how long it ran, how it ended with the reason, the worker node, the try's seed and its time limit. **Log** shows the last lines the control node kept for the job; it keeps 200 lines in memory, so a restart of the control node clears them.
+- **Monitor result**: whether the task passed, the monitor, the time of the first failure, and a table of every rule per vessel pair with when it first failed or passed, failed rules first.
+- **Outputs**: the task's scene or trajectory data, or for a simulation task each repeat's run record with its stack, seed, steps, worker node and durations and its artifacts (state log first). Every file has a **Download** button. **Open in workbench** loads the output on its page.
+- **Children**: the tasks of the next step that this task started, by state, each a link.
+
+### The exploration tab
+
+The tab of the design space exploration has two tables. The first lists the **exploration tasks**, one per scope and replica, with the seed, the state and why the task stopped (its scope was exhausted, or it reached its limit of FECs or its time limit), its tries, its runtime and how many FECs it found. The second lists the **FECs found**, merged over all exploration tasks: a FEC that several tasks found is one FEC, and **Found by** names every task that found it.
+
+**Open in workbench** on a task shows that exploration on the Design Space Exploration page; on a FEC it shows the exploration of the first task that found it, with the FEC selected. **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `explored/00003`. The step has no monitor, so there are no findings.
+
+### Exporting an entry
+
+**Export...** in the header downloads the entry as a ZIP archive. The browser saves it as it arrives, so a large archive never has to fit into memory. The archive always holds:
+
+| File | Content |
+|------|---------|
+| `config.yaml`, `config_v<n>.yaml` | The config the entry runs with, and every earlier version |
+| `summary.md` | The entry in words: steps, state, times, tasks per step, monitor results |
+| `fecs.csv` | A row per FEC with its state and its tasks per step |
+| `tasks.csv` | A row per task: FEC, step, path, parent, seed, state, reason, tries, runtime, monitor result |
+| `tries.csv` | A row each time a worker node took up a try of a job: stage, try, outcome, reason, worker node, start, end, seed, time limit |
+| `run_records.csv` | A row per simulated run and repeat |
+| `monitor_results.csv`, `rule_outcomes.csv` | A row per monitor result, and a row per rule and vessel pair of each |
+| `events.csv` | The activity log |
+
+Tick **With the outputs** to add every scene, trajectory set and run artifact under `outputs/<FEC>/<task path>/` (a run's repeats under `repeat_<n>/`), with `outputs.csv` listing them. The dialog says how many outputs that is and how large they are as stored. The outputs are gzip files as the control node keeps them. An entry that still runs exports what exists at that moment.
 
 ### Loading a campaign's config into the wizard
 
-**Load the config into the wizard** in a campaign's header puts the config the campaign runs with into the [campaign wizard](./campaign-wizard.md) as its draft and opens the Campaigns page, to run the campaign again or to adjust it first. The wizard asks before it replaces a draft that has entries, and says above its pages which campaign and config version the draft came from. To start from an earlier version, choose it under **Config** and use **Load version N into the wizard** there. Nothing changes in the entry itself: creating the draft makes a new campaign.
+**Load the config** in a campaign's header puts the config the campaign runs with into the [campaign wizard](./campaign-wizard.md) as its draft and opens the Campaigns page, to run the campaign again or to adjust it first. The wizard asks before it replaces a draft that has entries, and says above its pages which campaign and config version the draft came from. To start from an earlier version, choose it under **Config** and use **Load version N into the wizard** there. Nothing changes in the entry itself: creating the draft makes a new campaign.
 
 The draft holds what the config says, written the way the wizard writes it:
 
@@ -49,20 +119,10 @@ The draft holds what the config says, written the way the wizard writes it:
 - Domain contents equal to the cluster's domain configuration become "the cluster's configuration", so a later change of the cluster's configuration applies. Contents that differ stay the campaign's own.
 - The new campaign uses every machine of the cluster, with the queue caps sized to the cluster as it is now. The wizard has no setting for machines, labels or priority; when the loaded config named any, the notice says so.
 - A run whose stack this control node does not offer needs another stack on the Simulation page; the notice counts such runs.
+- A config of an earlier format had a quota of cases per FEC: it becomes the replicas of the scene generation step.
 
 The button waits for the control node's stack catalog and domain configuration, which it needs to read the config. Workbench runs have no such button: run them again on their workbench page.
 
-### Outputs of the exploration
+## Entries of an older control node
 
-The tab of the design space exploration lists the explored FECs with their vessel and obstacle counts, a page of 20 at a time. The step has no monitor, so there are no findings. **Open in workbench** shows the exploration on the Design Space Exploration page with that FEC selected, and **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `explored/00003`. While the exploration runs, the tab says the FECs appear once it has ended.
-
-### Outputs of a step
-
-| Column | Description |
-|--------|-------------|
-| Case | The case, its FEC, and the run and repeat of a simulated run. Repeats of a run that are the same run again (the same state log and state, as a repeatable stack gives) share one line, "run 1, 3 identical repeats" |
-| State | In progress, complete, dropped, failed or cancelled, with the reason, and a flag for what is off about the output: **not valid** (the case dropped at this step) or **incomplete** (the best trajectory set the planner found: it ends early or still fails a COLREGS rule). A valid and complete output has no flag |
-| Monitor result summary | Only for a step with a monitor configured: whether the monitor passed or failed the output and, per vessel pair, the scenario type, each vessel's role (give-way or stand-on) and the rules that failed. Pairs that never met in an encounter are only counted, and a list longer than three failed rules is cut short: Results has them all. A summary written before the roles were recorded says "roles not recorded". The monitor judges the first repeat of a simulated run, and the other repeats measure how repeatable the stack is: a line of folded repeats shows that summary, and a later repeat on a line of its own says "judged on repeat 1 of the run" |
-| Input from | The case of another entry the input came from (a link), the uploaded file, or "a deleted entry". The column is left out when no output of the page names a source |
-
-**Open in workbench** loads the output on its page: a scene on Scene Generation, a trajectory set on Trajectory Generation, a simulated run on Simulation. A run is shown at once as its state log recorded it; the monitor's judgment of it is a job on a worker node that takes a while, and the page says how far it is and adds the judgment when it is there. A line of folded repeats opens its first repeat, and the numbers under the button the others. A case still working on the step shows **Watch live** instead, which opens the page following the running job.
+A control node of before tasks counts cases against a quota per FEC. Its entries show one tile with the complete cases of the quota, and the coverage has no columns per step. Its task tables cannot be read: update the control node to browse them.
