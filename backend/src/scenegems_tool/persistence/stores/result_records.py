@@ -6,11 +6,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from scenegems_tool.persistence.schema import (
     CampaignClassState,
-    CaseState,
     MonitorImplementation,
     RunRecordRow,
     RunSource,
     StepKind,
+    TaskState,
+    TaskStep,
     TrajectoryGeneratorImplementation,
     VerdictRow,
     VerdictState,
@@ -19,7 +20,7 @@ from scenegems_tool.persistence.schema import (
 
 @dataclass(frozen=True)
 class NewRunRecord:
-    case_id: int
+    task_id: int
     run_index: int
     trajectory_generator: Optional[TrajectoryGeneratorImplementation]  # None for trajectories from an input item or a live session
     trajectories_complete: bool
@@ -42,7 +43,7 @@ class NewRunRecord:
 @dataclass(frozen=True)
 class RunRecord:
     run_record_id: int
-    case_id: int
+    task_id: int
     campaign_id: str
     class_id: str
     run_index: int
@@ -62,14 +63,15 @@ class RunRecord:
     fingerprints: Dict[str, str]
     durations_s: Dict[str, float]
     created_at: datetime
-    case_index: Optional[int] = None  # the case's index in its class, joined in by the store
+    path: Optional[str] = None  # the task's path in its FEC, joined in by the store
     source: RunSource = RunSource.JOB
+    replica_index: Optional[int] = None  # the task's replica index, joined in by the store
 
     @classmethod
-    def from_row(cls, row: RunRecordRow, case_index: Optional[int] = None) -> "RunRecord":
+    def from_row(cls, row: RunRecordRow, path: Optional[str] = None, replica_index: Optional[int] = None) -> "RunRecord":
         return cls(
             run_record_id=row.id,
-            case_id=row.case_id,
+            task_id=row.task_id,
             campaign_id=row.campaign_id,
             class_id=row.class_id,
             run_index=row.run_index,
@@ -89,14 +91,15 @@ class RunRecord:
             fingerprints=dict(row.fingerprints),
             durations_s=dict(row.durations_s),
             created_at=row.created_at,
-            case_index=case_index,
+            path=path,
             source=row.source,
+            replica_index=replica_index,
         )
 
 
 @dataclass(frozen=True)
 class NewVerdict:
-    case_id: int
+    task_id: int
     run_index: int
     state: VerdictState
     monitor: MonitorImplementation
@@ -107,7 +110,7 @@ class NewVerdict:
     sensitive: bool = False
     early_stop_time_s: Optional[float] = None
     run_record_id: Optional[int] = None
-    step: StepKind = StepKind.SIMULATION  # the scene and trajectory steps have run index 0
+    step: StepKind = StepKind.SIMULATION  # the scene and trajectory tasks have run index 0
     encounters: Optional[Dict[str, List[str]]] = None  # per relation, the COLREGSType names in order of first appearance; None when the monitor did not say
     encounter_roles: Optional[Dict[str, Dict[str, Dict[str, List[str]]]]] = None  # per relation and COLREGSType name, the vessels by role (give_way, stand_on); None when the monitor did not say
 
@@ -115,7 +118,7 @@ class NewVerdict:
 @dataclass(frozen=True)
 class VerdictRecord:
     verdict_id: int
-    case_id: int
+    task_id: int
     campaign_id: str
     class_id: str
     run_index: int
@@ -129,16 +132,17 @@ class VerdictRecord:
     sensitive: bool
     early_stop_time_s: Optional[float]
     created_at: datetime
-    case_index: Optional[int] = None  # the case's index in its class, joined in by the store
+    path: Optional[str] = None  # the task's path in its FEC, joined in by the store
     step: StepKind = StepKind.SIMULATION
     encounters: Optional[Dict[str, List[str]]] = None
     encounter_roles: Optional[Dict[str, Dict[str, Dict[str, List[str]]]]] = None
+    replica_index: Optional[int] = None  # the task's replica index, joined in by the store
 
     @classmethod
-    def from_row(cls, row: VerdictRow, case_index: Optional[int] = None) -> "VerdictRecord":
+    def from_row(cls, row: VerdictRow, path: Optional[str] = None, replica_index: Optional[int] = None) -> "VerdictRecord":
         return cls(
             verdict_id=row.id,
-            case_id=row.case_id,
+            task_id=row.task_id,
             campaign_id=row.campaign_id,
             class_id=row.class_id,
             run_index=row.run_index,
@@ -152,24 +156,31 @@ class VerdictRecord:
             sensitive=row.sensitive,
             early_stop_time_s=row.early_stop_time_s,
             created_at=row.created_at,
-            case_index=case_index,
+            path=path,
             step=row.step,
             encounters=None if row.encounters is None else {relation: list(types) for relation, types in row.encounters.items()},
             encounter_roles=None if row.encounter_roles is None else dict(row.encounter_roles),
+            replica_index=replica_index,
         )
 
 
 @dataclass(frozen=True)
 class ClassCoverage:
-    """Where one class of a campaign stands: its counts, and its verdicts per run and state."""
+    """Where one class of a campaign stands: its task counts (in all and per step and state), and its simulation verdicts per run and state."""
 
     class_id: str
     state: CampaignClassState
-    quota: int
+    replicas: int
     complete: int
     dropped: int
     in_flight: int
     verdicts: Dict[int, Dict[VerdictState, int]]  # run index to verdict state to count
+    tasks: Dict[TaskStep, Dict[TaskState, int]] = field(default_factory=dict)  # per step, its tasks by state
+
+    def task_count(self, step: TaskStep, *states: TaskState) -> int:
+        """The class's tasks of the step, in the given states (every state when none is given)."""
+        counts = self.tasks.get(step, {})
+        return sum(count for state, count in counts.items() if not states or state in states)
 
     def verdict_count(self, state: Optional[VerdictState] = None, run_index: Optional[int] = None) -> int:
         return sum(count for run, states in self.verdicts.items() if run_index is None or run == run_index for verdict_state, count in states.items() if state is None or verdict_state == state)
@@ -188,7 +199,7 @@ class RuleFindings:
 @dataclass(frozen=True)
 class ClassFindings:
     class_id: str
-    cases: int
+    tasks: int
     passed: int
     failed: int
 
@@ -204,7 +215,7 @@ class StepFindings:
 
     step: StepKind
     monitored: bool
-    cases: Dict[CaseState, int]
+    tasks: Dict[TaskState, int]
     outputs_count: int
     outputs_valid: int
     outputs_complete: int

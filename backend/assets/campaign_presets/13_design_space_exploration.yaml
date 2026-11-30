@@ -1,9 +1,9 @@
 # Shipped with the control node image: a campaign preset (scenegems_tool/assurance/campaign/campaign_presets.py).
 format: 4
-name: "Design space exploration: every three-vessel FEC, one case each"
+name: "Design space exploration: every three-vessel FEC, one scene each"
 description: >-
   The design space exploration finds every FEC of the default specification with two target
-  ships and no static obstacle (28 FECs, the three-vessel family of the catalog). One case of each
+  ships and no static obstacle (28 FECs, the three-vessel family of the catalog). One scene of each
   runs through scene generation, trajectory generation and a kinematic replay, judged by the post
   hoc monitor. Change the scope to explore another family; the campaign's FECs are whatever the
   exploration finds.

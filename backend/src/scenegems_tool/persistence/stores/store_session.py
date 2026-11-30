@@ -7,7 +7,7 @@ advance its event cursor in one commit:
 
     with stores.transaction() as session:
         batch = stores.pipeline.events_after(position, session=session)
-        stores.cases.move_case(..., session=session)
+        stores.tasks.move_task(..., session=session)
         stores.pipeline.advance_cursor(ENGINE_CURSOR, position, batch.position, session=session)
 """
 

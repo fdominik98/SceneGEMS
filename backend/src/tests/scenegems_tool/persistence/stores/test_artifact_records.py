@@ -9,7 +9,7 @@ from tests.scenegems_tool.persistence.stores.builders import START, sha256_of
 pytestmark = pytest.mark.postgres
 
 SCENE, TRAJECTORIES = sha256_of("scene"), sha256_of("trajectories")
-CASE = ArtifactHolderKind.CASE
+TASK = ArtifactHolderKind.TASK
 UNUSED_S = 3600.0
 
 
@@ -39,12 +39,12 @@ def test_one_hash_one_content(stores):
 
 def test_references_are_added_and_removed_once(stores, campaign):
     _record(stores)
-    assert stores.artifacts.add_reference(SCENE, CASE, 17, "scene", campaign_id=campaign.campaign_id)
-    assert not stores.artifacts.add_reference(SCENE, CASE, "17", "scene", campaign_id=campaign.campaign_id)
+    assert stores.artifacts.add_reference(SCENE, TASK, 17, "scene", campaign_id=campaign.campaign_id)
+    assert not stores.artifacts.add_reference(SCENE, TASK, "17", "scene", campaign_id=campaign.campaign_id)
     assert stores.artifacts.add_reference(SCENE, ArtifactHolderKind.JOB, "job-1", "input")
-    (by_case,) = stores.artifacts.references_of(CASE, 17)
-    assert (by_case.artifact_hash, by_case.holder_id, by_case.role, by_case.campaign_id) == (SCENE, "17", "scene", campaign.campaign_id)
-    assert [reference.holder_kind for reference in stores.artifacts.references(SCENE)] == [CASE, ArtifactHolderKind.JOB]
+    (by_task,) = stores.artifacts.references_of(TASK, 17)
+    assert (by_task.artifact_hash, by_task.holder_id, by_task.role, by_task.campaign_id) == (SCENE, "17", "scene", campaign.campaign_id)
+    assert [reference.holder_kind for reference in stores.artifacts.references(SCENE)] == [TASK, ArtifactHolderKind.JOB]
     assert stores.artifacts.remove_reference(SCENE, ArtifactHolderKind.JOB, "job-1", "input")
     assert not stores.artifacts.remove_reference(SCENE, ArtifactHolderKind.JOB, "job-1", "input")
 
@@ -57,31 +57,31 @@ def test_existing_hashes_names_the_recorded_ones(stores):
 
 def test_a_reference_needs_a_recorded_artifact(stores):
     with pytest.raises(UnknownArtifact):
-        stores.artifacts.add_reference(SCENE, CASE, "1", "scene")
+        stores.artifacts.add_reference(SCENE, TASK, "1", "scene")
 
 
 def test_removing_a_holders_references(stores):
     _record(stores)
     _record(stores, TRAJECTORIES, kind="trajectories")
     for artifact_hash, role in ((SCENE, "scene"), (TRAJECTORIES, "trajectories")):
-        stores.artifacts.add_reference(artifact_hash, CASE, "5", role)
-    stores.artifacts.add_reference(SCENE, CASE, "6", "scene")
-    assert stores.artifacts.remove_references_of(CASE, "5", roles=["trajectories"]) == [TRAJECTORIES]
-    assert stores.artifacts.remove_references_of(CASE, "5") == [SCENE]
-    assert stores.artifacts.references_of(CASE, "5") == []
+        stores.artifacts.add_reference(artifact_hash, TASK, "5", role)
+    stores.artifacts.add_reference(SCENE, TASK, "6", "scene")
+    assert stores.artifacts.remove_references_of(TASK, "5", roles=["trajectories"]) == [TRAJECTORIES]
+    assert stores.artifacts.remove_references_of(TASK, "5") == [SCENE]
+    assert stores.artifacts.references_of(TASK, "5") == []
     assert len(stores.artifacts.references(SCENE)) == 1
 
 
 def test_only_old_unreferenced_artifacts_are_swept(stores, clock):
     _record(stores)
     _record(stores, TRAJECTORIES, kind="trajectories")
-    stores.artifacts.add_reference(SCENE, CASE, "5", "scene")
+    stores.artifacts.add_reference(SCENE, TASK, "5", "scene")
     # a fresh upload without a reference is spared until it has been unused for a while
     assert stores.artifacts.list_unreferenced(UNUSED_S) == []
     clock.advance(UNUSED_S)
     assert [artifact.artifact_hash for artifact in stores.artifacts.list_unreferenced(UNUSED_S)] == [TRAJECTORIES]
     # losing its last reference makes the scene unused from now on
-    stores.artifacts.remove_references_of(CASE, "5")
+    stores.artifacts.remove_references_of(TASK, "5")
     assert [artifact.artifact_hash for artifact in stores.artifacts.list_unreferenced(UNUSED_S)] == [TRAJECTORIES]
     clock.advance(UNUSED_S)
     # least recently used first
@@ -94,10 +94,10 @@ def test_delete_spares_artifacts_used_since_they_were_listed(stores, clock):
     _record(stores, TRAJECTORIES, kind="trajectories")
     clock.advance(UNUSED_S)
     listed = [artifact.artifact_hash for artifact in stores.artifacts.list_unreferenced(UNUSED_S)]
-    stores.artifacts.add_reference(SCENE, CASE, "9", "scene")  # referenced after the listing
+    stores.artifacts.add_reference(SCENE, TASK, "9", "scene")  # referenced after the listing
     assert stores.artifacts.delete_unreferenced(listed, UNUSED_S) == [TRAJECTORIES]
     assert stores.artifacts.get(TRAJECTORIES) is None and stores.artifacts.get(SCENE) is not None
-    stores.artifacts.remove_references_of(CASE, "9")
+    stores.artifacts.remove_references_of(TASK, "9")
     assert stores.artifacts.delete_unreferenced([SCENE], UNUSED_S) == []  # just used
     assert stores.artifacts.delete_unreferenced([], UNUSED_S) == []
 
@@ -158,10 +158,10 @@ def test_upload_references_are_added_as_uploads_only(stores):
 def test_removing_the_references_of_deleted_holders(stores):
     _record(stores)
     _record(stores, TRAJECTORIES, kind="trajectories")
-    stores.artifacts.add_reference(SCENE, CASE, "1", "scene")
-    stores.artifacts.add_reference(TRAJECTORIES, CASE, "2", "trajectory_data")
-    stores.artifacts.add_reference(TRAJECTORIES, CASE, "3", "trajectory_data")
+    stores.artifacts.add_reference(SCENE, TASK, "1", "scene")
+    stores.artifacts.add_reference(TRAJECTORIES, TASK, "2", "trajectory_data")
+    stores.artifacts.add_reference(TRAJECTORIES, TASK, "3", "trajectory_data")
     stores.artifacts.add_reference(SCENE, ArtifactHolderKind.RUN, "1", "state_log")
-    assert stores.artifacts.remove_references_of_holders(CASE, [1, "2", 2]) == sorted([SCENE, TRAJECTORIES])
-    assert stores.artifacts.remove_references_of_holders(CASE, []) == []
-    assert {(reference.holder_kind, reference.holder_id) for name in (SCENE, TRAJECTORIES) for reference in stores.artifacts.references(name)} == {(CASE, "3"), (ArtifactHolderKind.RUN, "1")}
+    assert stores.artifacts.remove_references_of_holders(TASK, [1, "2", 2]) == sorted([SCENE, TRAJECTORIES])
+    assert stores.artifacts.remove_references_of_holders(TASK, []) == []
+    assert {(reference.holder_kind, reference.holder_id) for name in (SCENE, TRAJECTORIES) for reference in stores.artifacts.references(name)} == {(TASK, "3"), (ArtifactHolderKind.RUN, "1")}

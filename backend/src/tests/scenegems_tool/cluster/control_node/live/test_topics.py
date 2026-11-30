@@ -243,7 +243,9 @@ async def test_the_campaign_topic_sends_new_events_summary_changes_and_changed_c
     (subscribed,) = await browser.messages(1)
     snapshot = subscribed["snapshot"]
     assert snapshot["campaign_id"] == campaign.campaign_id and snapshot["actual_state"] == "created"
-    assert [entry["fec_id"] for entry in snapshot["fecs"]] == [CLASS_A, CLASS_B] and snapshot["totals"]["quota"] == 4
+    assert [entry["fec_id"] for entry in snapshot["fecs"]] == [CLASS_A, CLASS_B] and snapshot["totals"]["replicas"] == 4
+    # The FECs carry their coverage of the planned tasks per step, read with the stored config (quota 2, one run)
+    assert snapshot["fecs"][0]["steps"]["simulation"] == {"planned": 2, "complete": 0, "lost": 0, "in_flight": 0, "cancelled": 0, "not_reached": 2}
     last_event_id = snapshot["last_event_id"]
     await campaigns.worker.idle()  # the priming read finds nothing newer
     await settle()
@@ -252,7 +254,7 @@ async def test_the_campaign_topic_sends_new_events_summary_changes_and_changed_c
     # What a tick of the engine writes, then its notification
     stores.campaigns.set_actual_state(campaign.campaign_id, CampaignActualState.RUNNING)
     stores.campaigns.append_event(campaign.campaign_id, CampaignEventKind.STARTED, {"pinned_fingerprints": 0})
-    stores.cases.set_class_state(campaign.campaign_id, CLASS_B, CampaignClassState.ABANDONED, "a test")
+    stores.tasks.set_class_state(campaign.campaign_id, CLASS_B, CampaignClassState.ABANDONED, "a test")
     stores.campaigns.append_event(campaign.campaign_id, CampaignEventKind.CLASS_ABANDONED, {"reason": "a test"}, class_id=CLASS_B)
     campaigns.campaigns_changed({campaign.campaign_id, "a-campaign-nobody-watches"})
     await campaigns.worker.idle()
@@ -261,6 +263,7 @@ async def test_the_campaign_topic_sends_new_events_summary_changes_and_changed_c
     assert started["data"]["event"]["event_id"] > last_event_id
     assert summary["data"]["campaign"]["actual_state"] == "running" and "fecs" not in summary["data"]["campaign"]
     assert [(entry["fec_id"], entry["state"]) for entry in classes["data"]["fecs"]] == [(CLASS_B, "abandoned")]
+    assert classes["data"]["fecs"][0]["steps"]["scene_generation"]["planned"] == 2  # a changed FEC is read with the config too
     assert [message["seq"] for message in (started, abandoned, summary, classes)] == [1, 2, 3, 4]
 
     campaigns.campaigns_changed({campaign.campaign_id})  # nothing new
@@ -316,7 +319,7 @@ async def test_the_campaigns_topic_sends_a_row_for_every_change_and_the_id_of_a_
     assert created["seq"] == 1 and set(created["data"]) == {"campaign"}
     assert (row["campaign_id"], row["kind"], row["origin"], row["actual_state"]) == (campaign.campaign_id, "campaign", None, "created")
     assert row["steps"] == ["scene_generation", "trajectory_generation", "simulation"] and row["input"] == {"first_step": "scene_generation", "item_count": 0} and row["made_from"] == []
-    assert row["totals"] == {"cases": {}, "verdicts": {}}
+    assert row["totals"] == {"tasks": {}, "verdicts": {}}
 
     listing.campaigns_changed({campaign.campaign_id})  # nothing changed in the row
     await listing.worker.idle()

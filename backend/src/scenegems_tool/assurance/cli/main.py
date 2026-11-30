@@ -22,10 +22,9 @@ CAMPAIGN_STATES = ("created", "running", "paused", "draining", "stalled", "stopp
 CAMPAIGN_KINDS = ("campaign", "workbench")
 MONITORED_STEPS = ("scene_generation", "trajectory_generation", "simulation")  # the steps with findings
 CAMPAIGN_STEPS = ("design_space_exploration",) + MONITORED_STEPS
-CASE_STATES = ("active", "complete", "dropped", "failed", "cancelled")
-CASE_STAGES = ("explore_design_space", "generate_scene", "generate_trajectories", "simulate", "monitor", "calibrate", "verdict")
+TASK_STATES = ("active", "complete", "dropped", "failed", "cancelled")
 VERDICT_STATES = ("passed", "failed", "unmonitored")
-VERDICT_SORTS = ("fec_id", "state", "first_failure_time_s", "step", "run_index", "case_index", "created_at")  # the control node's whitelist
+VERDICT_SORTS = ("fec_id", "state", "first_failure_time_s", "step", "run_index", "path", "created_at")  # the control node's whitelist
 
 DESCRIPTION = """Create and watch assurance campaigns on a SceneGEMS control node through its operator API.
 
@@ -36,8 +35,8 @@ only (127.0.0.1:5174). From another machine reach it over SSH, for example
 
 CONTROL_HELP = {
     "start": "set the desired state to running (the engine starts the campaign)",
-    "pause": "hold queued jobs and start no new cases",
-    "drain": "finish the started cases and start no new ones",
+    "pause": "hold queued jobs and start no new tasks",
+    "drain": "finish the started tasks with their later steps and start no new ones",
     "resume": "end a pause or a drain: the desired state is running again",
     "stop": "cancel queued and leased jobs; final",
 }
@@ -68,23 +67,21 @@ def build_parser() -> argparse.ArgumentParser:
     delete = sub.add_parser("delete", help="delete a stopped or completed campaign with its rows and references")
     delete.add_argument("campaign")
 
-    outputs = sub.add_parser("outputs", help="the outputs of one step of a campaign")
-    outputs.add_argument("campaign")
-    outputs.add_argument("--step", required=True, choices=CAMPAIGN_STEPS)
-    outputs.add_argument("--fec", dest="fec_id", help="only this FEC id")
-    outputs.add_argument("--state", choices=CASE_STATES)
-    _paging(outputs)
+    tasks = sub.add_parser("tasks", help="the tasks of a campaign; with --step, the step's tasks with their outputs and monitor results")
+    tasks.add_argument("campaign")
+    tasks.add_argument("--step", choices=CAMPAIGN_STEPS, help="only this step's tasks, with their outputs")
+    tasks.add_argument("--fec", dest="fec_id", help="only this FEC id")
+    tasks.add_argument("--state", choices=TASK_STATES)
+    tasks.add_argument("--parent", dest="parent_id", type=int, help="only the children of this task (0: the root tasks)")
+    _paging(tasks)
+
+    task = sub.add_parser("task", help="one task with its parents, tries, run records, monitor result and children")
+    task.add_argument("campaign")
+    task.add_argument("task_id", type=int)
 
     findings = sub.add_parser("findings", help="the monitor findings (or statistics) of one step of a campaign")
     findings.add_argument("campaign")
     findings.add_argument("--step", required=True, choices=MONITORED_STEPS)
-
-    cases = sub.add_parser("cases", help="the cases of a campaign")
-    cases.add_argument("campaign")
-    cases.add_argument("--fec", dest="fec_id", help="only this FEC id")
-    cases.add_argument("--state", choices=CASE_STATES)
-    cases.add_argument("--stage", choices=CASE_STAGES)
-    _paging(cases)
 
     verdicts = sub.add_parser("verdicts", help="the verdicts of a campaign")
     verdicts.add_argument("campaign")
@@ -92,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     verdicts.add_argument("--state", choices=VERDICT_STATES)
     verdicts.add_argument("--run", type=int, help="only this run index")
     verdicts.add_argument("--sensitive", action="store_true", help="only sensitive verdicts")
-    verdicts.add_argument("--sort", choices=VERDICT_SORTS, help="order by this column (default: FEC, case, step and run); nulls come last")
+    verdicts.add_argument("--sort", choices=VERDICT_SORTS, help="order by this column (default: FEC, step and task path); nulls come last")
     verdicts.add_argument("--order", choices=("asc", "desc"), help="ascending (default) or descending")
     verdicts.add_argument("--csv", metavar="FILE", help="write every matching verdict to this CSV file instead of printing a page")
     _paging(verdicts)
@@ -122,9 +119,9 @@ def _handlers() -> Dict[str, Callable]:
         "list": commands.list_campaigns,
         "show": commands.show,
         "delete": commands.delete,
-        "outputs": commands.outputs,
+        "tasks": commands.tasks,
+        "task": commands.task,
         "findings": commands.findings,
-        "cases": commands.cases,
         "verdicts": commands.verdicts,
         "events": commands.events,
         "artifact": commands.artifact,

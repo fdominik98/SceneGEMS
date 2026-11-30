@@ -1,90 +1,89 @@
-"""Which cases a class starts, completes and cuts, so the selected set does not depend on timing.
+"""Which tasks a FEC starts and completes, and when it closes, so the outcome does not depend on timing.
 
-Cases of a class are numbered 0, 1, 2, ... and started in that order, case k with the seed
-campaign seed + k. The outcome of a case (complete, dropped) is a function of its seed, so
-the selection below is too:
+A FEC (class) plans a tree of tasks (StageGraph.planned): its root tasks (its replicas of its first
+step; the exploration class's, one per scope and replica; an item campaign's simulation, one per
+replica and run config) and, per task of a step, the next step's replicas. Every task has its own
+seed (case_seed for a root, replica_seed for a child), so what a task gives is a function of its
+seed and not of when it ran:
 
-- A case whose runs all have their verdicts is ready, not complete. Walking the class's cases
-  by index, a ready case is completed while fewer than quota cases are complete, and the
-  walk stops at the first case still running. Once quota cases are complete the class is
-  complete. A complete class has exactly its quota of complete cases, the first quota by
-  index that did not drop or fail. Active cases above that point are cancelled, a guard
-  only: the start rule below never starts them.
-- A class starts quota cases, cases 0 to quota - 1, and replaces none: a failed or timed-out
-  task starts over in its case instead, within its step's failure budget (config format 4), so
-  a case whose last try fails is lost. Once all its cases have ended with fewer than quota
-  complete, the class is partial. abandoned is left for a class the campaign stopped.
-- The same holds for an item class (item/<n>, an output of an earlier step or an uploaded
-  file, quota 1), for the exploration class of a campaign that explores the design space
-  (exploration, quota 1: one case, the exploration) and for the classes it adds (explored/<n>,
-  the quota of the config).
+- Root tasks start in plan order (plan_root_tasks: round robin over the open classes, each in its
+  plan order), at most room per tick under backpressure, and none is replaced: a failed or
+  timed-out job starts over as a new try of its task within its step's failure budget (config
+  format 4), so a task whose last try fails is lost. A task that succeeds spawns its children in
+  the same transaction (the task machine), not here.
+- A task whose output, verdict and calibration are through is ready; the controller completes
+  every ready task (writes its verdict, applies retention).
+- A FEC closes once all its roots have started and no task is active: complete when every planned
+  task of every step completed, partial otherwise (a task was lost, and so its subtree was not
+  reached). abandoned is left for a FEC the campaign stopped.
 
-Backpressure: a new case starts only while every stage has fewer queued jobs (and intents)
-of the campaign than its cap; how many start is bounded by the cap of the stage new cases
-start at (the first step cases run, or the exploration for the exploration case). The cap of
-a stage is the config's or, when that is larger, the slots the campaign's worker nodes offer
-for the stage now (ClusterCaps): a cap below the slots would start fewer cases in a tick than
-the cluster has free slots for, and leave them idle while work is left.
+Backpressure: a new root task starts only while every stage has fewer queued jobs (and intents)
+of the campaign than its cap; how many start is bounded by the cap of the stage new roots start
+at. The cap of a stage is the config's or, when that is larger, the slots the campaign's worker
+nodes offer for the stage now (ClusterCaps), the exploration's too: a cap below the slots would
+start fewer tasks in a tick than the cluster has free slots for, and leave them idle while work is
+left, so explorations of several scopes run on several machines at once.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from scenegems_tool.assurance.campaign.campaign_config import QueueDepthCaps
-from scenegems_tool.assurance.pipeline.stage_graph import JOB_STAGES
-from scenegems_tool.persistence.schema import CampaignClassState, CaseState, PipelineStage
-from scenegems_tool.persistence.stores import CaseRecord, ClassRecord
+from scenegems_tool.assurance.campaign.campaign_config import CampaignStep, QueueDepthCaps
+from scenegems_tool.assurance.pipeline.stage_graph import JOB_STAGES, TaskSpec, task_step
+from scenegems_tool.persistence.schema import CampaignClassState, PipelineStage, TaskState, TaskStep
+from scenegems_tool.persistence.stores import ClassRecord, TaskRecord
 
 
-def is_ready(case: CaseRecord) -> bool:
-    """Every run of the active case has its verdict pending: the controller may complete it."""
-    return case.state == CaseState.ACTIVE and case.stage == PipelineStage.VERDICT
+def is_ready(task: TaskRecord) -> bool:
+    """The active task's output, verdict and calibration are through: the controller may complete it."""
+    return task.state == TaskState.ACTIVE and task.stage == PipelineStage.VERDICT
 
 
 @dataclass(frozen=True)
-class ClassDecision:
-    complete: Tuple[int, ...] = ()  # ready cases to complete now, in index order
-    cancel: Tuple[int, ...] = ()  # active cases to cancel: above the quota
+class FecDecision:
+    complete: Tuple[int, ...] = ()  # ready tasks to complete now, in path order
     close: Optional[CampaignClassState] = None  # complete or partial
     reason: Optional[str] = None
 
 
-def decide_class(cases: Sequence[CaseRecord], quota: int) -> ClassDecision:
-    """The decision for one open class, from all its cases (any order)."""
-    ordered = sorted(cases, key=lambda case: case.case_index)
-    complete = sum(1 for case in ordered if case.state == CaseState.COMPLETE)
-    to_complete: List[int] = []
-    boundary: Optional[int] = None  # index of the case that brought the class to its quota
-    count = 0
-    for case in ordered:
-        if case.state == CaseState.COMPLETE:
-            count += 1
-        elif case.state.is_final:
-            continue
-        elif is_ready(case) and count < quota:
-            to_complete.append(case.case_id)
-            count += 1
-        else:
-            break
-        if count >= quota:
-            boundary = case.case_index
-            break
-    if boundary is not None:
-        cut = tuple(case.case_id for case in ordered if case.case_index > boundary and case.state == CaseState.ACTIVE)
-        return ClassDecision(tuple(to_complete), cut, CampaignClassState.COMPLETE, f"{quota} complete cases up to index {boundary}")
-    ended = all(case.state.is_final or case.case_id in to_complete for case in ordered)
-    if len(ordered) >= quota and ended:
-        complete += len(to_complete)
-        lost = sum(1 for case in ordered if case.state in (CaseState.DROPPED, CaseState.FAILED))
-        return ClassDecision(tuple(to_complete), (), CampaignClassState.PARTIAL, f"{complete} of {quota} cases complete, {lost} dropped or failed")
-    return ClassDecision(tuple(to_complete))
+StepCounts = Mapping[TaskStep, Mapping[TaskState, int]]
 
 
-def startable(record: ClassRecord, started: int) -> int:
-    """How many more cases the open class may start now: its quota of cases in all, started of them started already."""
-    if record.state != CampaignClassState.OPEN:
-        return 0
-    return max(0, record.quota - started)
+def _count(counts: StepCounts, step: TaskStep, *states: TaskState) -> int:
+    return sum(count for state, count in counts.get(step, {}).items() if state in states)
+
+
+def decide_fec(ready: Sequence[TaskRecord], counts: StepCounts, planned: Mapping[CampaignStep, int], roots_planned: int, roots_started: int) -> FecDecision:
+    """The decision for one open FEC from its ready tasks and its tasks' counts per step and state (as they are before the ready ones complete)."""
+    to_complete = tuple(task.task_id for task in sorted(ready, key=lambda task: task.path_key))  # a parent before its children
+    active = sum(_count(counts, step, TaskState.ACTIVE) for step in counts) - len(to_complete)
+    root_step = next(iter(planned), None)  # planned is in chain order: its first step holds the roots
+    root_rows = sum(counts.get(task_step(root_step), {}).values()) if root_step is not None else 0
+    if roots_started < roots_planned or root_rows < roots_planned or active > 0:
+        return FecDecision(to_complete)  # a planned root without its task row yet keeps the FEC open too
+    completing: Dict[TaskStep, int] = {}
+    for task in ready:
+        completing[task.step] = completing.get(task.step, 0) + 1
+    total = sum(planned.values())
+    parts, complete_tasks = [], 0
+    for step, count in planned.items():
+        step_of_task = task_step(step)
+        complete = _count(counts, step_of_task, TaskState.COMPLETE) + completing.get(step_of_task, 0)
+        lost = _count(counts, step_of_task, TaskState.DROPPED, TaskState.FAILED)
+        cancelled = _count(counts, step_of_task, TaskState.CANCELLED)
+        complete_tasks += complete
+        part = f"{step.value.replace('_', ' ')} {complete} of {count}"
+        if lost:
+            part += f", {lost} lost"
+        if cancelled:
+            part += f", {cancelled} cancelled"
+        not_reached = count - complete - lost - cancelled
+        if not_reached > 0:
+            part += f", {not_reached} not reached"
+        parts.append(part)
+    if complete_tasks == total:
+        return FecDecision(to_complete, CampaignClassState.COMPLETE, f"all {total} planned tasks complete")
+    return FecDecision(to_complete, CampaignClassState.PARTIAL, f"{complete_tasks} of {total} planned tasks complete: {'; '.join(parts)}")
 
 
 @dataclass(frozen=True)
@@ -93,17 +92,15 @@ class ClusterCaps:
 
     slots are, per stage, the slots of the stage's job type on the worker nodes that may run the
     campaign's jobs now. The cap of a stage is the larger of the two, so the queue of a stage can
-    always hold a job for every slot. The exploration keeps its cap of one: a campaign explores once.
+    always hold a job for every slot, the exploration's too: its tasks (one per scope and replica)
+    are independent and run on several machines at once.
     """
 
     caps: QueueDepthCaps
     slots: Mapping[PipelineStage, int] = field(default_factory=dict)
 
     def cap(self, stage: PipelineStage) -> int:
-        configured = self.caps.cap(stage)
-        if stage == PipelineStage.EXPLORE_DESIGN_SPACE:
-            return configured
-        return max(configured, self.slots.get(stage, 0))
+        return max(self.caps.cap(stage), self.slots.get(stage, 0))
 
 
 @dataclass
@@ -112,29 +109,30 @@ class Backpressure:
 
     caps: Union[QueueDepthCaps, ClusterCaps]
     queued: Dict[PipelineStage, int] = field(default_factory=dict)
-    first_stage: PipelineStage = PipelineStage.GENERATE_SCENE  # the stage new cases start at
+    first_stage: PipelineStage = PipelineStage.GENERATE_SCENE  # the stage new root tasks start at
 
     def full_stages(self) -> List[PipelineStage]:
         return [stage for stage in JOB_STAGES if self.queued.get(stage, 0) >= self.caps.cap(stage)]
 
-    def room_for_new_cases(self) -> int:
-        """New cases that fit: each adds a job of the first stage, and no stage may be at its cap."""
+    def room_for_new_tasks(self) -> int:
+        """New root tasks that fit: each adds a job of the first stage, and no stage may be at its cap."""
         if self.full_stages():
             return 0
         return self.caps.cap(self.first_stage) - self.queued.get(self.first_stage, 0)
 
 
-def plan_new_cases(classes: Sequence[ClassRecord], next_indexes: Mapping[str, int], room: int) -> List[Tuple[str, int]]:
-    """(class id, case index) of the cases to start: round robin over the classes in their order, each in index order, at most room."""
-    indexes = {record.class_id: next_indexes.get(record.class_id, 0) for record in classes}
-    budgets = {record.class_id: startable(record, indexes[record.class_id]) for record in classes}
-    planned: List[Tuple[str, int]] = []
-    while len(planned) < room and any(budgets.values()):
+def plan_root_tasks(classes: Sequence[ClassRecord], roots_of: Callable[[ClassRecord], Sequence[TaskSpec]], started: Mapping[str, int], room: int) -> List[Tuple[str, TaskSpec]]:
+    """(class id, task) of the root tasks to start: round robin over the open classes in their order, each in its plan order after the roots it started, at most room."""
+    pending: Dict[str, List[TaskSpec]] = {}
+    for record in classes:
+        if record.state == CampaignClassState.OPEN:
+            pending[record.class_id] = list(roots_of(record))[started.get(record.class_id, 0) :]
+    planned: List[Tuple[str, TaskSpec]] = []
+    while len(planned) < room and any(pending.values()):
         for record in classes:
             if len(planned) >= room:
                 break
-            if budgets[record.class_id] > 0:
-                planned.append((record.class_id, indexes[record.class_id]))
-                indexes[record.class_id] += 1
-                budgets[record.class_id] -= 1
+            waiting = pending.get(record.class_id)
+            if waiting:
+                planned.append((record.class_id, waiting.pop(0)))
     return planned

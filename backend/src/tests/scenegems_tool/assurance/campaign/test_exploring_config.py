@@ -12,7 +12,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     QueueDepthCaps,
     campaign_config_from_dict,
 )
-from scenegems_tool.assurance.campaign.campaign_inputs import exploration_class_spec, explored_class_id, explored_class_spec, is_explored_class
+from scenegems_tool.assurance.campaign.campaign_inputs import exploration_class_spec, explored_class_id, explored_class_spec, explored_replicas, is_explored_class
 from scenegems_tool.persistence.schema import PipelineStage
 from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
 from scenegems_tool.subsystems.design_space_exploration.design_space import exploration_hash, explorations_hash
@@ -121,7 +121,7 @@ def test_an_exploring_campaign_starts_with_the_exploration_class_alone():
     validated = validate_campaign_config(campaign_config_from_dict(exploring()))
     (spec,) = validated.classes
     assert spec == exploration_class_spec(validated.config.design_space_exploration)
-    assert (spec.class_id, spec.quota, spec.vessel_count, spec.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0)
+    assert (spec.class_id, spec.replicas, spec.vessel_count, spec.obstacle_count) == (EXPLORATION_CLASS_ID, 1, 0, 0)
     assert spec.content_hash == exploration_hash(SPECIFICATION, "A = 1, B = 0..2")
     assert validated.runs == ()  # no simulation step, so no run is resolved
 
@@ -141,10 +141,11 @@ def test_the_runs_of_an_exploring_campaign_that_simulates_are_resolved_at_creati
     assert len(validate_campaign_config(campaign_config_from_dict(config)).runs) == 1
 
 
-def test_explored_classes_are_numbered_and_take_the_sections_quota_alone():
-    section = campaign_config_from_dict(exploring(section={**SECTION, "quota": 4, "failure_budget": "unlimited"})).design_space_exploration
-    spec = explored_class_spec(12, "b" * 64, 3, 1, section)
-    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota) == ("explored/00012", "b" * 64, 3, 1, 4), "no FEC has a failure budget"
+def test_explored_classes_are_numbered_and_take_the_sections_quota_alone_before_format_4():
+    config = campaign_config_from_dict(exploring(section={**SECTION, "quota": 4, "failure_budget": "unlimited"}))
+    assert explored_replicas(config) == 4
+    spec = explored_class_spec(12, "b" * 64, 3, 1, explored_replicas(config))
+    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.replicas) == ("explored/00012", "b" * 64, 3, 1, 4), "no FEC has a failure budget"
     assert explored_class_id(0) == "explored/00000" and explored_class_id(123456) == "explored/123456"
     assert is_explored_class("explored/00000") and not is_explored_class(EXPLORATION_CLASS_ID) and not is_explored_class("2vessel_0obstacle_scenarios/fec0")
 
@@ -176,10 +177,13 @@ def test_a_format_4_exploration_is_pinned_by_every_scope_and_its_fecs_take_its_r
     section = {**FORMAT_4_SECTION, "scopes": ["A = 1, B = 0..2", "A = 2"], "replicas": 3}
     validated = validate_campaign_config(campaign_config_from_dict(exploring(format=4, section=section)))
     (spec,) = validated.classes
-    assert (spec.class_id, spec.quota) == (EXPLORATION_CLASS_ID, 1), "until the task engine the exploration is one case"
+    assert (spec.class_id, spec.replicas) == (EXPLORATION_CLASS_ID, 3), "the exploration starts its replicas per scope"
+    assert validated.tasks_planned == {CampaignStep.DESIGN_SPACE_EXPLORATION: 6}
     assert spec.content_hash == explorations_hash(SPECIFICATION, ["A = 1, B = 0..2", "A = 2"]) != exploration_hash(SPECIFICATION, "A = 1, B = 0..2")
-    explored = explored_class_spec(0, "c" * 64, 2, 0, validated.config.design_space_exploration)
-    assert explored.quota == 3, "an explored FEC starts the first step's replicas as cases"
+    explored = explored_class_spec(0, "c" * 64, 2, 0, explored_replicas(validated.config))
+    assert explored.replicas == 1, "an explored FEC starts the replicas of the step after the exploration, not the exploration's"
+    with_scenes = campaign_config_from_dict(exploring(format=4, section=section, scene_generation={"replicas": 5}))
+    assert explored_replicas(with_scenes) == 5
     # one scope pins the exploration as format 3 did, so a stored campaign and its format 4 copy explore the same
     single = validate_campaign_config(campaign_config_from_dict(exploring(format=4, section=FORMAT_4_SECTION))).classes[0]
     assert single.content_hash == validate_campaign_config(campaign_config_from_dict(exploring())).classes[0].content_hash

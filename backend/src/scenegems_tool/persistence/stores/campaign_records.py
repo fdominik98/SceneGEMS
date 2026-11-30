@@ -1,8 +1,8 @@
-"""Detached snapshots of campaigns, classes, cases, step outputs, pipeline jobs and the engine's event cursor."""
+"""Detached snapshots of campaigns, classes, tasks, task outputs, pipeline jobs and the engine's event cursor."""
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from scenegems_tool.cluster.protocol.jobs import JobState
 from scenegems_tool.persistence.schema import (
@@ -16,12 +16,13 @@ from scenegems_tool.persistence.schema import (
     CampaignKind,
     CampaignOrigin,
     CampaignRow,
-    CaseState,
+    CampaignTaskRow,
     JobEventKind,
     PipelineJobRow,
     PipelineStage,
-    ScenarioCaseRow,
     StepKind,
+    TaskState,
+    TaskStep,
     TryOutcome,
     VerdictState,
 )
@@ -29,17 +30,36 @@ from scenegems_tool.persistence.schema import (
 # The classes of a campaign that explores the design space: the exploration itself, and one class per FEC it finds
 EXPLORATION_CLASS_ID = "exploration"
 EXPLORED_CLASS_PREFIX = "explored/"
+PATH_SEPARATOR = "/"  # between the segments of a task's path, one per step
+INDEX_SEPARATOR = "."  # within the segment of an exploration (<scope>.<replica>) or a simulation (<run>.<replica>)
+
+
+def path_segment(replica_index: int, scope_or_run: Optional[int] = None) -> str:
+    """A task's own segment of its path: its replica index, after its scope or run when it has one."""
+    return str(replica_index) if scope_or_run is None else f"{scope_or_run}{INDEX_SEPARATOR}{replica_index}"
+
+
+def task_path(parent_path: Optional[str], replica_index: int, scope_or_run: Optional[int] = None) -> str:
+    """The path of a task: its parent's path and its own segment (2/1/0.3); a root's is its segment alone."""
+    segment = path_segment(replica_index, scope_or_run)
+    return segment if parent_path is None else f"{parent_path}{PATH_SEPARATOR}{segment}"
+
+
+def path_key(path: str) -> Tuple[int, ...]:
+    """The numbers of a path in order (2/1/0.3 is (2, 1, 0, 3)): the key tasks sort by in tree order."""
+    return tuple(int(number) for segment in path.split(PATH_SEPARATOR) for number in segment.split(INDEX_SEPARATOR))
 
 
 @dataclass(frozen=True)
 class ClassSpec:
-    """A class as a new campaign takes it: from the catalog, with its quota (the cases it starts)."""
+    """A class as a new campaign takes it: from the catalog, with the replicas of its first step (the root tasks it starts; per scope for the exploration)."""
 
     class_id: str
     content_hash: str
     vessel_count: int
     obstacle_count: int
-    quota: int
+    replicas: int
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration tasks that found it
 
 
 @dataclass(frozen=True)
@@ -79,9 +99,9 @@ class CampaignRecord:
 
 @dataclass(frozen=True)
 class CampaignTotals:
-    """What a campaign list row shows without a detail call: its cases by state and its verdicts by step and state."""
+    """What a campaign list row shows without a detail call: its tasks by step and state and its verdicts by step and state."""
 
-    cases: Dict[CaseState, int] = field(default_factory=dict)
+    tasks: Dict[TaskStep, Dict[TaskState, int]] = field(default_factory=dict)
     verdicts: Dict[StepKind, Dict[VerdictState, int]] = field(default_factory=dict)
 
 
@@ -105,15 +125,16 @@ class ClassRecord:
     content_hash: str
     vessel_count: int
     obstacle_count: int
-    quota: int
-    complete_count: int
-    dropped_count: int  # dropped and failed cases
-    in_flight_count: int
+    replicas: int  # the root tasks it starts (per scope, for the exploration class)
+    complete_count: int  # complete tasks of every step
+    dropped_count: int  # dropped and failed tasks
+    in_flight_count: int  # active tasks
     state: CampaignClassState
     state_reason: Optional[str]
     created_at: datetime
     updated_at: datetime
     finished_at: Optional[datetime]
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration tasks that found it, in scope, replica and index order
 
     @classmethod
     def from_row(cls, row: CampaignClassRow) -> "ClassRecord":
@@ -123,7 +144,7 @@ class ClassRecord:
             content_hash=row.content_hash,
             vessel_count=row.vessel_count,
             obstacle_count=row.obstacle_count,
-            quota=row.quota,
+            replicas=row.replicas,
             complete_count=row.complete_count,
             dropped_count=row.dropped_count,
             in_flight_count=row.in_flight_count,
@@ -132,12 +153,13 @@ class ClassRecord:
             created_at=row.created_at,
             updated_at=row.updated_at,
             finished_at=row.finished_at,
+            found_by=None if row.found_by is None else tuple(dict(entry) for entry in row.found_by),
         )
 
 
 @dataclass(frozen=True)
 class ClassCounts:
-    """Case counts of one class; as stored on the class, or counted from its cases."""
+    """Task counts of one class; as stored on the class, or counted from its tasks."""
 
     complete: int = 0
     dropped: int = 0
@@ -159,42 +181,63 @@ class CampaignEventRecord:
 
 
 @dataclass(frozen=True)
-class CaseRecord:
-    case_id: int
+class TaskRecord:
+    task_id: int
     campaign_id: str
     class_id: str
-    case_index: int
+    step: TaskStep
+    parent_id: Optional[int]
+    path: str
+    replica_index: int
+    scope_index: Optional[int]
+    run_index: Optional[int]
     seed: int
     config_version: int
     stage: PipelineStage
-    state: CaseState
-    version: int  # pass it back to move_case for an optimistic update
-    scene_artifact: Optional[str]
-    trajectories_artifact: Optional[str]
-    trajectories_complete: Optional[bool]
+    state: TaskState
+    version: int  # pass it back to move_task for an optimistic update
+    output_artifact: Optional[str]
+    output_complete: Optional[bool]
     progress: Dict[str, Any]
     reason: Optional[str]
     created_at: datetime
     updated_at: datetime
     finished_at: Optional[datetime]
-    input_artifact: Optional[str] = None  # what the first configured step took; None for catalog classes
-    input_source: Optional[Dict[str, Any]] = None  # {campaign_id, case_id, step} or {file}
+    input_artifact: Optional[str] = None  # what a root task's step took; None for catalog classes and later tasks
+    input_source: Optional[Dict[str, Any]] = None  # {campaign_id, task_id (case_id before format 4), step} or {file}
+
+    @property
+    def is_root(self) -> bool:
+        return self.parent_id is None
+
+    @property
+    def path_key(self) -> Tuple[int, ...]:
+        return path_key(self.path)
+
+    @property
+    def root_replica(self) -> int:
+        """The replica index of the root task the task descends from (its own for a root)."""
+        return int(self.path.split(PATH_SEPARATOR)[0].split(INDEX_SEPARATOR)[-1])
 
     @classmethod
-    def from_row(cls, row: ScenarioCaseRow) -> "CaseRecord":
+    def from_row(cls, row: CampaignTaskRow) -> "TaskRecord":
         return cls(
-            case_id=row.id,
+            task_id=row.id,
             campaign_id=row.campaign_id,
             class_id=row.class_id,
-            case_index=row.case_index,
+            step=row.step,
+            parent_id=row.parent_id,
+            path=row.path,
+            replica_index=row.replica_index,
+            scope_index=row.scope_index,
+            run_index=row.run_index,
             seed=row.seed,
             config_version=row.config_version,
             stage=row.stage,
             state=row.state,
             version=row.version,
-            scene_artifact=row.scene_artifact,
-            trajectories_artifact=row.trajectories_artifact,
-            trajectories_complete=row.trajectories_complete,
+            output_artifact=row.output_artifact,
+            output_complete=row.output_complete,
             progress=dict(row.progress),
             reason=row.reason,
             created_at=row.created_at,
@@ -206,16 +249,25 @@ class CaseRecord:
 
 
 @dataclass(frozen=True)
-class NewCase:
-    """A case to create: its class, its index in the class and its seed, and the input of its first step when it has one."""
+class NewTask:
+    """A task to create: its class and step, its parent (None for a root), its replica (and scope or run) and seed, and a root's input."""
 
     class_id: str
-    case_index: int
+    step: TaskStep
+    replica_index: int
     seed: int
+    parent_id: Optional[int] = None
+    parent_path: Optional[str] = None  # the parent's path; None for a root
+    scope_index: Optional[int] = None
+    run_index: Optional[int] = None
     config_version: int = 1
     stage: PipelineStage = PipelineStage.GENERATE_SCENE
     input_artifact: Optional[str] = None  # sha256 of a functional scenario, a scene or trajectories
     input_source: Optional[Dict[str, Any]] = None
+
+    @property
+    def path(self) -> str:
+        return task_path(self.parent_path, self.replica_index, self.scope_index if self.scope_index is not None else self.run_index)
 
 
 @dataclass(frozen=True)
@@ -230,48 +282,48 @@ class OutputArtifact:
 
 
 @dataclass(frozen=True)
-class OutputRecord:
-    """One output of one step of a case: its scene, its trajectories, or one simulated run (one row per case without runs yet).
+class TaskOutputRecord:
+    """A task as a step's list shows it: the task, its output and its verdict in short.
 
-    The outputs of a design space exploration are the FECs it found, one row per explored class: case_id is the
-    exploration case, case_index the FEC's index, the artifact its functional scenario.
-
-    valid says the step gave a usable output: the output exists and the case did not drop at
-    the step. complete is the trajectories' completeness (None for scenes). verdict_state,
-    failed_rules, first_failure_time_s, encounters and encounter_roles are the step's verdict,
-    None while the step has none (or is not monitored).
+    The output is the task's scene or trajectories, or for a simulation task the state log of its
+    first repeat (the run its verdict judges; run_record_id). An exploration task has no output
+    artifact: the FECs it found are listed with the FECs (found_by). valid says the task gave a
+    usable output: the output exists and the task did not drop. complete is the trajectories' (or a
+    run's) completeness, None for scenes. verdict_state, failed_rules, first_failure_time_s,
+    encounters and encounter_roles are the task's verdict, None while it has none (or its step is
+    not monitored).
     """
 
-    step: Optional[StepKind]  # None for a FEC a design space exploration found, which no verdict judges
-    case_id: int
-    case_index: int
-    class_id: str
-    state: CaseState
-    reason: Optional[str]
+    task: TaskRecord
     artifact: Optional[OutputArtifact]
     valid: bool
     complete: Optional[bool]
-    run_index: Optional[int]
-    repeat_index: Optional[int]
     run_record_id: Optional[int]
+    repeats: int  # the run records of a simulation task; 0 for the other steps
     verdict_state: Optional[VerdictState]
     failed_rules: Tuple[str, ...]
-    input_source: Optional[Dict[str, Any]]
     first_failure_time_s: Optional[float] = None
     encounters: Optional[Dict[str, List[str]]] = None
     encounter_roles: Optional[Dict[str, Dict[str, Dict[str, List[str]]]]] = None
-    vessel_count: Optional[int] = None  # an explored FEC's counts; None for the outputs of the other steps
-    obstacle_count: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ExploredRecord:
+    """A FEC a design space exploration found: its class, functional scenario artifact and the exploration tasks that found it."""
+
+    record: "ClassRecord"
+    artifact: OutputArtifact
+    found_by: Sequence[Dict[str, Any]] = ()
 
 
 @dataclass(frozen=True)
 class PipelineJobRecord:
-    """One try of a task of a case: try 0 has the task's idempotency key, try t its key with :try:<t>."""
+    """One try of a job of a task: try 0 has the job's idempotency key, try t its key with :try:<t>."""
 
     pipeline_job_id: int
     idempotency_key: str
     campaign_id: str
-    case_id: int
+    task_id: int
     stage: PipelineStage
     run_index: Optional[int]
     repeat_index: Optional[int]
@@ -293,7 +345,7 @@ class PipelineJobRecord:
             pipeline_job_id=row.id,
             idempotency_key=row.idempotency_key,
             campaign_id=row.campaign_id,
-            case_id=row.case_id,
+            task_id=row.task_id,
             stage=row.stage,
             run_index=row.run_index,
             repeat_index=row.repeat_index,

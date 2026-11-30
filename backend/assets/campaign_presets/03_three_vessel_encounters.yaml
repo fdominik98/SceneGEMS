@@ -2,8 +2,8 @@
 format: 4
 name: "Three-vessel encounters on the kinematic layer"
 description: >-
-  Three cases of every three-vessel FEC, with and without a static obstacle (56 FECs, 168
-  cases), through the whole chain with a kinematic replay and the post hoc monitor. Covers
+  Three scene replicas of every three-vessel FEC, with and without a static obstacle (56 FECs,
+  168 tasks per step), through the whole chain with a kinematic replay and the post hoc monitor. Covers
   situations where the own ship meets two target ships at once.
 steps: [scene_generation, trajectory_generation, simulation]
 scope:

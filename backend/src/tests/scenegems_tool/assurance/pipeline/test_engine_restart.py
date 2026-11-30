@@ -1,8 +1,8 @@
 """Restarts: an engine replaced mid-campaign, crashes between the steps of a tick, failed commits,
 two engines on one database (one leads with the engine lock, the other stands by).
 
-Every test ends with the same books: no case lost or duplicated, the counts agree with the
-cases, one job per pipeline job, and the campaign complete with its exact quota.
+Every test ends with the same books: no task lost or duplicated, the counts agree with the
+tasks, one job per pipeline job, and the campaign complete with its exact replicas.
 """
 
 import asyncio
@@ -11,9 +11,11 @@ from contextlib import contextmanager
 import pytest
 from sqlalchemy import func, select, text
 
+from scenegems_tool.assurance.campaign import campaign_config_from_dict
+from scenegems_tool.assurance.pipeline.stage_graph import StageGraph
 from scenegems_tool.cluster.protocol.jobs import JobState
 from scenegems_tool.persistence.database import transaction
-from scenegems_tool.persistence.schema import CampaignActualState, CampaignDesiredState, CampaignEventKind, JobRow, PipelineJobRow
+from scenegems_tool.persistence.schema import CampaignActualState, CampaignDesiredState, CampaignEventKind, JobRow, PipelineJobRow, TaskState
 from scenegems_tool.persistence.stores import AssuranceStores
 from tests.scenegems_tool.assurance.pipeline.checks import assert_consistent
 from tests.scenegems_tool.assurance.pipeline.conftest import CLASS_A, CLASS_B, config_dict, create_campaign
@@ -30,10 +32,14 @@ def _assert_one_job_per_pipeline_job(harness, campaign_id: str) -> None:
     assert pipeline_jobs == linked == jobs
 
 
-def _assert_finished_with_quota(harness, campaign, quota_cases: int) -> None:
+def _assert_finished_with_replicas(harness, campaign, replicas: int) -> None:
+    """Every planned root task completed, each with its chain (one task per later step, as config_dict plans it)."""
     assert harness.campaign(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     states = assert_consistent(harness.stores, campaign.campaign_id)
-    assert states.get("complete") == quota_cases
+    roots = harness.stores.tasks.list_tasks(campaign.campaign_id, parent_id=None)
+    assert len(roots) == replicas and all(root.state == TaskState.COMPLETE for root in roots)
+    chain = len(StageGraph(campaign_config_from_dict(harness.stores.campaigns.config_version(campaign.campaign_id).config)).task_steps)
+    assert states.get("complete") == replicas * chain
     _assert_one_job_per_pipeline_job(harness, campaign.campaign_id)
 
 
@@ -49,7 +55,7 @@ def test_a_new_engine_continues_where_the_old_one_stopped(harness):
     assert len(harness.job_store.expire_leases()) == 2
     harness.replace_engine()
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 6)
+    _assert_finished_with_replicas(harness, campaign, 6)
     assert [event.kind for event in harness.stores.campaigns.list_events(campaign.campaign_id, limit=None)].count(CampaignEventKind.ENGINE_STARTED) == 2
 
 
@@ -69,7 +75,7 @@ def test_a_crash_inside_a_tick_loses_nothing(harness, monkeypatch):
     assert harness.stores.pipeline.read_cursor() == position  # the events of the crashed tick are still ahead
     harness.replace_engine()
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 2)
+    _assert_finished_with_replicas(harness, campaign, 2)
 
 
 def test_a_commit_that_went_through_unacknowledged_is_not_taken_for_another_engine(harness, monkeypatch):
@@ -91,7 +97,7 @@ def test_a_commit_that_went_through_unacknowledged_is_not_taken_for_another_engi
     assert not harness.tick().stopped
     harness.drive(campaign.campaign_id)
     assert not harness.engine.stopped
-    _assert_finished_with_quota(harness, campaign, 1)
+    _assert_finished_with_replicas(harness, campaign, 1)
 
 
 def test_intents_left_by_a_crash_before_their_submission_are_resubmitted(harness, monkeypatch):
@@ -107,7 +113,7 @@ def test_intents_left_by_a_crash_before_their_submission_are_resubmitted(harness
     harness.tick()
     assert harness.stores.pipeline.intents_without_job(campaign.campaign_id) == [] and len(harness.job_store.list_jobs()) == 4
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)
 
 
 def test_a_crash_between_submission_and_link_resubmits_the_same_jobs(harness, monkeypatch):
@@ -130,10 +136,10 @@ def test_a_crash_between_submission_and_link_resubmits_the_same_jobs(harness, mo
     assert harness.stores.pipeline.intents_without_job(campaign.campaign_id) == []
     assert {key: harness.stores.pipeline.get_by_key(key).job_id for key in submitted} == submitted  # the job store returned the jobs it had
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)
 
 
-def test_jobs_left_running_for_ended_cases_are_cancelled_at_start(harness, monkeypatch):
+def test_jobs_left_running_for_ended_tasks_are_cancelled_at_start(harness, monkeypatch):
     campaign = create_campaign(harness.stores, config_dict(classes=(CLASS_A, CLASS_B), quota=2, failure_budget=0))
     harness.settle()
 
@@ -172,7 +178,7 @@ def test_a_second_engine_on_the_same_database_stands_by_and_takes_over(harness):
     harness.crash()  # the first control node dies
     assert not harness.tick(second).standby
     harness.drive(campaign.campaign_id, engine=second)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)
     assert _engine_starts(harness, campaign.campaign_id) == 2
 
 
@@ -184,7 +190,7 @@ def test_a_stopped_engine_gives_the_lock_to_the_next(harness):
     harness.engine.stop()
     assert harness.tick(harness.engine).stopped
     harness.drive(campaign.campaign_id, engine=second)
-    _assert_finished_with_quota(harness, campaign, 2)
+    _assert_finished_with_replicas(harness, campaign, 2)
 
 
 def test_a_cancelled_engine_run_gives_the_lock_up(harness):
@@ -237,7 +243,7 @@ def test_two_failed_commits_in_a_row_lose_nothing(harness, monkeypatch):
     report = harness.tick()
     assert not report.stopped and not report.standby and report.events_read == left
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)
 
 
 def test_an_engine_whose_lock_connection_ended_takes_the_lock_again_and_reconciles(harness):
@@ -250,7 +256,7 @@ def test_an_engine_whose_lock_connection_ended_takes_the_lock_again_and_reconcil
     report = harness.tick()
     assert not report.standby and harness.engine.leadership.term == term + 1
     harness.drive(campaign.campaign_id)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)
     assert _engine_starts(harness, campaign.campaign_id) == 2
 
 
@@ -271,4 +277,4 @@ def test_a_tick_writes_nothing_once_another_engine_holds_the_lock(harness, monke
     monkeypatch.undo()
     assert harness.tick(first).standby
     harness.drive(campaign.campaign_id, engine=second)
-    _assert_finished_with_quota(harness, campaign, 4)
+    _assert_finished_with_replicas(harness, campaign, 4)

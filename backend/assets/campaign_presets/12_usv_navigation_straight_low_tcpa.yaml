@@ -2,7 +2,7 @@
 format: 4
 name: "USV Navigation on straight trajectories with low TCPA"
 description: >-
-  One case of each of the seven two-vessel FECs without obstacles, its scene generated with a low
+  One scene of each of the seven two-vessel FECs without obstacles, generated with a low
   TCPA enforced. The other vessel goes straight on while USV Navigation steers the own ship on the
   kinematic layer, and the post hoc monitor judges the scenes, the trajectories and the run.
 steps: [scene_generation, trajectory_generation, simulation]

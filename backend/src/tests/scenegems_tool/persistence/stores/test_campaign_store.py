@@ -11,15 +11,16 @@ from scenegems_tool.persistence.schema import (
     CampaignEventKind,
     CampaignKind,
     CampaignOrigin,
-    CaseState,
     MonitorImplementation,
     PipelineStage,
     StepKind,
+    TaskState,
+    TaskStep,
     VerdictState,
 )
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, CampaignStateConflict, CampaignTotals, ClassSpec, NewCase, NewRunRecord, NewVerdict, UnknownCampaign
+from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, CampaignStateConflict, CampaignTotals, ClassSpec, NewRunRecord, NewVerdict, UnknownCampaign
 from tests.scenegems_tool.persistence.stores.builders import CONFIG_HASH, START, make_class_spec, sha256_of
-from tests.scenegems_tool.persistence.stores.conftest import CLASS_A, CLASS_B
+from tests.scenegems_tool.persistence.stores.conftest import CLASS_A, CLASS_B, SIMULATION, TRAJECTORIES, new_child, new_root
 
 pytestmark = pytest.mark.postgres
 
@@ -32,8 +33,8 @@ def test_create_a_campaign_with_its_config_and_classes(stores, campaign):
     config = stores.campaigns.config_version(campaign.campaign_id)
     assert (config.version, config.config, config.config_hash) == (1, {"name": "lab campaign"}, CONFIG_HASH)
     assert stores.campaigns.config_versions(campaign.campaign_id) == [config]
-    classes = stores.cases.list_classes(campaign.campaign_id)
-    assert [(c.class_id, c.quota, c.vessel_count, c.obstacle_count, c.state) for c in classes] == [
+    classes = stores.tasks.list_classes(campaign.campaign_id)
+    assert [(c.class_id, c.replicas, c.vessel_count, c.obstacle_count, c.state) for c in classes] == [
         (CLASS_A, 3, 2, 0, CampaignClassState.OPEN),
         (CLASS_B, 2, 3, 1, CampaignClassState.OPEN),
     ]
@@ -42,16 +43,25 @@ def test_create_a_campaign_with_its_config_and_classes(stores, campaign):
     assert created.kind == CampaignEventKind.CREATED and created.detail == {"config_hash": CONFIG_HASH, "classes": 2, "desired_state": "paused", "kind": "campaign"}
 
 
-def test_a_class_has_a_quota_and_no_failure_budget(stores):
-    created = stores.campaigns.create_campaign("quota", {}, CONFIG_HASH, [make_class_spec(CLASS_A, quota=2)])
-    (record,) = stores.cases.list_classes(created.campaign_id)
+def test_a_class_has_replicas_and_no_quota_or_failure_budget(stores):
+    created = stores.campaigns.create_campaign("replicas", {}, CONFIG_HASH, [make_class_spec(CLASS_A, replicas=2)])
+    (record,) = stores.tasks.list_classes(created.campaign_id)
     (coverage,) = stores.results.coverage(created.campaign_id)
-    assert (record.quota, coverage.quota) == (2, 2) and not hasattr(record, "failure_budget") and not hasattr(coverage, "failure_budget")
+    assert (record.replicas, coverage.replicas, record.found_by) == (2, 2, None)
+    assert not any(hasattr(found, name) for found in (record, coverage) for name in ("quota", "failure_budget"))
+
+
+def test_a_class_keeps_the_exploration_tasks_that_found_it(stores):
+    found_by = ({"task_id": 4, "path": "0.1", "scope_index": 0, "replica_index": 1, "index": 2},)
+    spec = ClassSpec("explored/00000", sha256_of("explored"), 2, 0, 1, found_by=found_by)
+    created = stores.campaigns.create_campaign("explored", {}, CONFIG_HASH, [spec])
+    (record,) = stores.tasks.list_classes(created.campaign_id)
+    assert record.found_by == found_by
 
 
 def test_creation_is_one_transaction(stores):
     # The second class breaks a constraint, so neither the campaign nor its first class remain
-    broken = ClassSpec(class_id=CLASS_B, content_hash=sha256_of(CLASS_B), vessel_count=2, obstacle_count=0, quota=0)
+    broken = ClassSpec(class_id=CLASS_B, content_hash=sha256_of(CLASS_B), vessel_count=2, obstacle_count=0, replicas=0)
     with pytest.raises(IntegrityError):
         stores.campaigns.create_campaign("broken", {}, CONFIG_HASH, [make_class_spec(CLASS_A), broken])
     assert stores.campaigns.list_campaigns() == []
@@ -242,32 +252,42 @@ def test_list_campaigns_by_kind_origin_and_name(stores, clock):
     assert [campaign.name for campaign in stores.campaigns.list_campaigns(kinds=[WORKBENCH], limit=1, offset=1)] == ["head-on scene"]
 
 
-def test_campaign_totals_count_cases_by_state_and_verdicts_by_step(stores, campaign):
+def test_campaign_totals_count_tasks_by_step_and_state_and_verdicts_by_step(stores, campaign):
     other = _make(stores, "other")
-    a0, a1 = stores.cases.create_cases(campaign.campaign_id, [NewCase(class_id=CLASS_A, case_index=index, seed=index) for index in range(2)])
-    stores.cases.move_case(a1.case_id, a1.version, state=CaseState.DROPPED, reason="invalid scene")
+    tasks = stores.tasks
+    a0, a1 = tasks.create_tasks(campaign.campaign_id, [new_root(CLASS_A, index, seed=index) for index in range(2)])
+    tasks.move_task(a1.task_id, a1.version, state=TaskState.DROPPED, reason="invalid scene")
+    (trajectories,) = tasks.create_tasks(campaign.campaign_id, [new_child(a0, TRAJECTORIES)])
+    run0, run1 = tasks.create_tasks(campaign.campaign_id, [new_child(trajectories, SIMULATION, run_index=run) for run in range(2)])
     post_hoc = MonitorImplementation.POST_HOC
-    stores.results.add_verdict(NewVerdict(case_id=a0.case_id, run_index=0, state=VerdictState.PASSED, monitor=post_hoc, step=StepKind.SCENE))
-    stores.results.add_verdict(NewVerdict(case_id=a0.case_id, run_index=0, state=VerdictState.FAILED, monitor=post_hoc))
-    stores.results.add_verdict(NewVerdict(case_id=a0.case_id, run_index=1, state=VerdictState.PASSED, monitor=post_hoc))
+    stores.results.add_verdict(NewVerdict(task_id=a0.task_id, run_index=0, state=VerdictState.PASSED, monitor=post_hoc, step=StepKind.SCENE))
+    stores.results.add_verdict(NewVerdict(task_id=run0.task_id, run_index=0, state=VerdictState.FAILED, monitor=post_hoc))
+    stores.results.add_verdict(NewVerdict(task_id=run1.task_id, run_index=1, state=VerdictState.PASSED, monitor=post_hoc))
     totals = stores.campaigns.campaign_totals([campaign.campaign_id, other.campaign_id, "missing", campaign.campaign_id])
     assert totals[campaign.campaign_id] == CampaignTotals(
-        cases={CaseState.ACTIVE: 1, CaseState.DROPPED: 1},
+        tasks={
+            TaskStep.SCENE_GENERATION: {TaskState.ACTIVE: 1, TaskState.DROPPED: 1},
+            TaskStep.TRAJECTORY_GENERATION: {TaskState.ACTIVE: 1},
+            TaskStep.SIMULATION: {TaskState.ACTIVE: 2},
+        },
         verdicts={StepKind.SCENE: {VerdictState.PASSED: 1}, StepKind.SIMULATION: {VerdictState.FAILED: 1, VerdictState.PASSED: 1}},
     )
     assert totals[other.campaign_id] == CampaignTotals() == totals["missing"]
     assert stores.campaigns.campaign_totals([]) == {}
 
 
-def test_campaign_totals_leave_out_the_case_of_the_design_space_exploration(stores):
-    exploring = stores.campaigns.create_campaign("explore", {"name": "explore"}, CONFIG_HASH, [make_class_spec(EXPLORATION_CLASS_ID, quota=1, vessels=0), make_class_spec(CLASS_A, quota=1)])
-    (exploration,) = stores.cases.create_cases(exploring.campaign_id, [NewCase(EXPLORATION_CLASS_ID, 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
-    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].cases == {}, "a running exploration is no scenario's case"
-    stores.cases.move_case(exploration.case_id, exploration.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE)
-    (scenario,) = stores.cases.create_cases(exploring.campaign_id, [NewCase(class_id=CLASS_A, case_index=0, seed=0)])
-    stores.cases.move_case(scenario.case_id, scenario.version, state=CaseState.FAILED, reason="simulate:0:0 job failed")
-    # No scenario case completed: the exploration's complete case must not read as one
-    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].cases == {CaseState.FAILED: 1}
+def test_campaign_totals_count_the_exploration_tasks_under_their_own_step(stores):
+    exploring = stores.campaigns.create_campaign("explore", {"name": "explore"}, CONFIG_HASH, [make_class_spec(EXPLORATION_CLASS_ID, replicas=1, vessels=0), make_class_spec(CLASS_A, replicas=1)])
+    (exploration,) = stores.tasks.create_tasks(exploring.campaign_id, [new_root(EXPLORATION_CLASS_ID, 0, seed=7, step=TaskStep.DESIGN_SPACE_EXPLORATION)])
+    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].tasks == {TaskStep.DESIGN_SPACE_EXPLORATION: {TaskState.ACTIVE: 1}}
+    stores.tasks.move_task(exploration.task_id, exploration.version, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
+    (scenario,) = stores.tasks.create_tasks(exploring.campaign_id, [new_root(CLASS_A, 0, seed=0)])
+    stores.tasks.move_task(scenario.task_id, scenario.version, state=TaskState.FAILED, reason="generate_scene job failed")
+    # No scene task completed: the exploration's complete task must not read as one
+    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].tasks == {
+        TaskStep.DESIGN_SPACE_EXPLORATION: {TaskState.COMPLETE: 1},
+        TaskStep.SCENE_GENERATION: {TaskState.FAILED: 1},
+    }
 
 
 def test_current_configs_of_a_page_of_campaigns(stores, campaign):
@@ -289,31 +309,31 @@ def test_only_a_final_campaign_is_deleted(stores, campaign):
 
 def test_deleting_a_campaign_removes_its_rows_and_the_references_it_holds(stores, campaign, clock):
     other = _make(stores, "other")
-    (case,) = stores.cases.create_cases(campaign.campaign_id, [NewCase(class_id=CLASS_A, case_index=0, seed=1)])
-    (other_case,) = stores.cases.create_cases(other.campaign_id, [NewCase(class_id=CLASS_A, case_index=0, seed=1)])
-    run = stores.results.add_run_record(NewRunRecord(case_id=case.case_id, run_index=0, trajectory_generator=None, trajectories_complete=True, stack={}, environment={}, seed=1))
-    stores.results.add_verdict(NewVerdict(case_id=case.case_id, run_index=0, state=VerdictState.PASSED, monitor=MonitorImplementation.POST_HOC, run_record_id=run.run_record_id))
-    stores.pipeline.add_intent(campaign.campaign_id, case.case_id, PipelineStage.GENERATE_SCENE, "campaign:x:case:1:generate_scene")
+    (task,) = stores.tasks.create_tasks(campaign.campaign_id, [new_root(CLASS_A, 0, seed=1, step=SIMULATION)])
+    (other_task,) = stores.tasks.create_tasks(other.campaign_id, [new_root(CLASS_A, 0, seed=1)])
+    run = stores.results.add_run_record(NewRunRecord(task_id=task.task_id, run_index=0, trajectory_generator=None, trajectories_complete=True, stack={}, environment={}, seed=1))
+    stores.results.add_verdict(NewVerdict(task_id=task.task_id, run_index=0, state=VerdictState.PASSED, monitor=MonitorImplementation.POST_HOC, run_record_id=run.run_record_id))
+    stores.pipeline.add_intent(campaign.campaign_id, task.task_id, PipelineStage.SIMULATE, "campaign:x:task:1:simulation", run_index=0)
     item, scene, log, shared, upload = (sha256_of(name) for name in ("item", "scene", "log", "shared", "upload"))
     for artifact_hash in (item, scene, log, shared, upload):
         stores.artifacts.insert_if_absent(artifact_hash, "scene", 10, "application/json")
     stores.artifacts.add_reference(item, ArtifactHolderKind.CAMPAIGN, campaign.campaign_id, "input:0")
-    stores.artifacts.add_reference(scene, ArtifactHolderKind.CASE, case.case_id, "scene")  # without the campaign id: found through the case
+    stores.artifacts.add_reference(scene, ArtifactHolderKind.TASK, task.task_id, "scene")  # without the campaign id: found through the task
     stores.artifacts.add_reference(log, ArtifactHolderKind.RUN, run.run_record_id, "state_log")
-    stores.artifacts.add_reference(shared, ArtifactHolderKind.CASE, case.case_id, "trajectory_data", campaign_id=campaign.campaign_id)
-    stores.artifacts.add_reference(shared, ArtifactHolderKind.CASE, other_case.case_id, "trajectory_data", campaign_id=other.campaign_id)
+    stores.artifacts.add_reference(shared, ArtifactHolderKind.TASK, task.task_id, "trajectory_data", campaign_id=campaign.campaign_id)
+    stores.artifacts.add_reference(shared, ArtifactHolderKind.TASK, other_task.task_id, "trajectory_data", campaign_id=other.campaign_id)
     stores.artifacts.add_upload_reference(upload, START + timedelta(hours=24))
     stores.campaigns.set_actual_state(campaign.campaign_id, CampaignActualState.STOPPED)
     clock.advance(60)
 
     assert stores.campaigns.delete_campaign(campaign.campaign_id) == sorted([item, scene, log, shared])
     assert stores.campaigns.get_campaign(campaign.campaign_id) is None and stores.campaigns.config_versions(campaign.campaign_id) == []
-    assert stores.cases.get_case(case.case_id) is None and stores.cases.list_classes(campaign.campaign_id) == []
+    assert stores.tasks.get_task(task.task_id) is None and stores.tasks.list_classes(campaign.campaign_id) == []
     assert stores.results.get_run_record(run.run_record_id) is None and stores.results.count_verdicts(campaign.campaign_id) == 0
-    assert stores.campaigns.count_events(campaign.campaign_id) == 0 and stores.pipeline.pipeline_jobs_of_case(case.case_id) == []
+    assert stores.campaigns.count_events(campaign.campaign_id) == 0 and stores.pipeline.pipeline_jobs_of_task(task.task_id) == []
     remaining = {(reference.artifact_hash, reference.holder_kind) for name in (item, scene, log, shared, upload) for reference in stores.artifacts.references(name)}
-    assert remaining == {(shared, ArtifactHolderKind.CASE), (upload, ArtifactHolderKind.UPLOAD)}
-    assert stores.cases.get_case(other_case.case_id) is not None and stores.campaigns.get_campaign(other.campaign_id) is not None
+    assert remaining == {(shared, ArtifactHolderKind.TASK), (upload, ArtifactHolderKind.UPLOAD)}
+    assert stores.tasks.get_task(other_task.task_id) is not None and stores.campaigns.get_campaign(other.campaign_id) is not None
     # freed artifacts are swept once unused for the grace period; what another holder references stays
     clock.advance(3600)
     assert sorted(record.artifact_hash for record in stores.artifacts.list_unreferenced(3600)) == sorted([item, scene, log])

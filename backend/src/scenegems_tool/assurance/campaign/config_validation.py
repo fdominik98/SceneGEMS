@@ -11,12 +11,15 @@ steps the campaign does not run are not checked (no runs are resolved without th
 simulation step). Every problem is reported with its reason; nothing is dropped silently.
 
 The result carries what creating the campaign needs: the config as JSON and its hash, and
-the classes with their pinned content hashes and quotas: catalog classes
-in scope order, then the functional scenarios given as content, then the items. A class's quota
-is its entry's before config format 4 (an item's 1) and the first step's replicas from format 4
-on (campaign_inputs.class_quota). Until the task engine replaces cases, a format 4 campaign runs
-on cases this way: each class starts its first step's replicas as cases, and the replicas of the
-later steps are not used yet. The exploration class is pinned by every scope of the exploration.
+the classes with their pinned content hashes and replicas: catalog classes in scope order, then
+the functional scenarios given as content, then the items. A class's replicas (its root tasks) are
+its entry's quota before config format 4 (an item's 1) and the first step's replicas from format 4
+on (campaign_inputs.class_replicas). The exploration class is pinned by every scope of the
+exploration. tasks_planned counts the tasks each step plans over the classes (tasks_of_fec: a
+FEC's roots and, per task of a step, the next step's replicas, per run config for the simulation);
+a FEC may plan at most MAX_TASKS_PER_FEC, an explored FEC as the step after the exploration plans
+it. A run whose stack is exact (deterministic) warns about simulation replicas, which repeat the
+same run there.
 """
 
 from dataclasses import dataclass
@@ -36,10 +39,10 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     RunConfig,
     StackConfig,
 )
-from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, class_quota, exploration_class_spec, item_class_spec, scenario_class_spec
+from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, class_replicas, exploration_class_spec, explored_replicas, item_class_spec, scenario_class_spec
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import OWN_SHIP_ASV_SYSTEMS
-from scenegems_tool.persistence.stores import ClassSpec
+from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, ClassSpec
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_specs import MOOS_IVP_MAVLINK_LOCKSTEP
 from scenegems_tool.vessel_stack.asv_system.replay.replay_specs import REPLAY_MAVLINK_LOCKSTEP
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_specs import USV_NAVIGATION_MAVLINK_LOCKSTEP
@@ -49,6 +52,8 @@ from scenegems_tool.vessel_stack.registry.catalog import default_resolver
 from scenegems_tool.vessel_stack.registry.resolver import StackResolver
 
 OWN_SHIP, TARGET_SHIP = "own_ship", "target_ship"
+MAX_TASKS_PER_FEC = 10_000  # the most tasks a FEC may plan over its steps
+EXACT_TIER = "exact"  # a stack whose runs repeat exactly: the seed changes nothing on it
 
 ArtifactExists = Callable[[str], bool]  # whether the artifact store has the artifact with this sha256
 ReadArtifact = Callable[[str], bytes]  # the content of the artifact with this sha256
@@ -71,7 +76,7 @@ class RunStacks:
     run_index: int
     vessels: Dict[str, VesselStackConfig]  # own_ship, and target_ship for the other vessels
     repeatability_tier: Optional[str]  # exact, bounded or none
-    environment: Dict  # the environment the run applies (wind, waves), for the run record; the seed is per case
+    environment: Dict  # the environment the run applies (wind, waves), for the run record; the seed is per task
     warnings: Tuple[str, ...]
 
 
@@ -84,8 +89,57 @@ class ValidatedCampaign:
     runs: Tuple[RunStacks, ...]  # empty when the campaign does not simulate
 
     @property
-    def total_quota(self) -> int:
-        return sum(spec.quota for spec in self.classes)
+    def tasks_planned(self) -> Dict[CampaignStep, int]:
+        """The tasks each step plans over the classes once every task succeeds; an exploring campaign's explored FECs are not known yet, so its later steps plan none here."""
+        planned: Dict[CampaignStep, int] = {}
+        for spec in self.classes:
+            for step, count in tasks_of_fec(self.config, spec.replicas, spec.class_id == EXPLORATION_CLASS_ID).items():
+                planned[step] = planned.get(step, 0) + count
+        return planned
+
+
+def tasks_of_fec(config: CampaignConfig, replicas: int, exploration: bool = False) -> Dict[CampaignStep, int]:
+    """The tasks one FEC plans per step, in chain order: its roots (replicas; per scope for the exploration class, per run config for a first simulation) and, per task of a step, the next step's replicas (per run config for the simulation)."""
+    runs = len(config.execution.runs) if config.runs_step(CampaignStep.SIMULATION) else 0
+    if exploration:
+        return {CampaignStep.DESIGN_SPACE_EXPLORATION: replicas * max(1, len(config.exploration_scopes))}
+    steps = [step for step in config.steps if step != CampaignStep.DESIGN_SPACE_EXPLORATION]
+    planned: Dict[CampaignStep, int] = {}
+    count = 0
+    for position, step in enumerate(steps):
+        per_parent = replicas if position == 0 else config.replicas_of(step)
+        count = per_parent * (runs if step == CampaignStep.SIMULATION else 1) * (1 if position == 0 else count)
+        planned[step] = count
+    return planned
+
+
+def _check_task_limits(config: CampaignConfig, classes: Tuple[ClassSpec, ...]) -> List[str]:
+    """No FEC plans more than MAX_TASKS_PER_FEC tasks; for an exploring campaign, each explored FEC as the step after the exploration plans it."""
+    reasons = []
+    sizes = {spec.class_id: (spec.replicas, False) for spec in classes if spec.class_id != EXPLORATION_CLASS_ID}
+    if config.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION and len(config.steps) > 1:
+        sizes["each explored FEC"] = (explored_replicas(config), False)
+    for name, (replicas, exploration) in sizes.items():
+        planned = tasks_of_fec(config, replicas, exploration)
+        total = sum(planned.values())
+        if total > MAX_TASKS_PER_FEC:
+            shape = " + ".join(f"{count} {step.value.replace('_', ' ')}" for step, count in planned.items())
+            reasons.append(f"{name} plans {total} tasks ({shape}), more than {MAX_TASKS_PER_FEC}: lower the replicas")
+    return reasons
+
+
+def _replica_warnings(config: CampaignConfig, runs: List[RunStacks]) -> List[RunStacks]:
+    """A run on an exact stack gets a warning when the simulation has replicas: its replicas of a trajectory set repeat the same run."""
+    replicas = config.replicas_of(CampaignStep.SIMULATION)
+    if replicas <= 1:
+        return runs
+    warned = []
+    for stacks in runs:
+        if stacks.repeatability_tier == EXACT_TIER:
+            warning = f"execution.replicas: the stack of run {stacks.run_index} is exact, so the seed changes nothing on it and its {replicas} replicas repeat the same run"
+            stacks = RunStacks(stacks.run_index, stacks.vessels, stacks.repeatability_tier, stacks.environment, stacks.warnings + (warning,))
+        warned.append(stacks)
+    return warned
 
 
 # The lockstep MAVLink adapter of each ASV system on ArduPilot, as the ardupilot runner's instance names them (mavlink_lockstep_runner.mavlink_instance)
@@ -177,7 +231,7 @@ def resolve_run(run: RunConfig, run_index: int, resolver: StackResolver, attende
 
 
 def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[ClassSpec, ...], List[str]]:
-    """The classes of the scope in order, each once, with their entry's quota (the first step's replicas from format 4 on)."""
+    """The classes of the scope in order, each once, with their entry's quota as replicas (the first step's replicas from format 4 on)."""
     reasons: List[str] = []
     chosen: Dict[str, Tuple[int, ClassSpec]] = {}
     for entry_index, entry in enumerate(config.scope):
@@ -203,7 +257,7 @@ def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[
                 content_hash=scenario_class.content_hash,
                 vessel_count=scenario_class.vessel_count,
                 obstacle_count=scenario_class.obstacle_count,
-                quota=class_quota(config, entry.quota),
+                replicas=class_replicas(config, entry.quota),
             )
             chosen[scenario_class.class_id] = (entry_index, spec)
     return tuple(spec for _, spec in chosen.values()), reasons
@@ -245,14 +299,14 @@ def check_input(config: CampaignConfig) -> List[str]:
 
 
 def resolve_input(config: CampaignConfig, artifact_exists: Optional[ArtifactExists], read_artifact: Optional[ReadArtifact]) -> Tuple[Tuple[ClassSpec, ...], List[str]]:
-    """The classes of the functional scenarios given as content and of the items, read from the artifact store, with their quotas (class_quota)."""
+    """The classes of the functional scenarios given as content and of the items, read from the artifact store, with their replicas (class_replicas)."""
     entries: List[Tuple[str, InputRef, Callable[[bytes], ClassSpec]]] = []
     for index, scenario in enumerate(config.input.functional_scenarios):
-        quota = class_quota(config, scenario.quota)
-        entries.append((f"input.functional_scenarios.{index} ({scenario.name})", scenario.ref, lambda content, scenario=scenario, quota=quota: scenario_class_spec(scenario, content, quota)))
-    item_quota = class_quota(config, 1)
+        replicas = class_replicas(config, scenario.quota)
+        entries.append((f"input.functional_scenarios.{index} ({scenario.name})", scenario.ref, lambda content, scenario=scenario, replicas=replicas: scenario_class_spec(scenario, content, replicas)))
+    item_replicas = class_replicas(config, 1)
     for index, item in enumerate(config.input.items):
-        entries.append((f"input.items.{index} ({item.name})", item.ref, lambda content, index=index, item=item: item_class_spec(index, item, content, item_quota)))
+        entries.append((f"input.items.{index} ({item.name})", item.ref, lambda content, index=index, item=item: item_class_spec(index, item, content, item_replicas)))
     if not entries:
         return (), []
     if artifact_exists is None or read_artifact is None:
@@ -297,10 +351,11 @@ def validate_campaign_config(
             reasons.extend(run_reasons)
             if resolved is not None:
                 runs.append(resolved)
-    if reasons:
-        raise CampaignConfigRejected(reasons)
-    config_json = config.to_json()
     classes = scope_classes + input_classes
     if config.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION:
         classes = (exploration_class_spec(config.design_space_exploration),)  # the explored FECs join when the exploration has run
-    return ValidatedCampaign(config=config, config_json=config_json, config_hash=config.config_hash(), classes=classes, runs=tuple(runs))
+    reasons += _check_task_limits(config, classes)
+    if reasons:
+        raise CampaignConfigRejected(reasons)
+    config_json = config.to_json()
+    return ValidatedCampaign(config=config, config_json=config_json, config_hash=config.config_hash(), classes=classes, runs=tuple(_replica_warnings(config, runs)))

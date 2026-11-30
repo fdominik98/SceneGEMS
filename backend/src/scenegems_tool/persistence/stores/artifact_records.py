@@ -241,7 +241,7 @@ class ArtifactRecordStore:
         return self._remove(conditions, session)
 
     def remove_references_of_holders(self, holder_kind: ArtifactHolderKind, holder_ids: Collection[str], *, session: Optional[Session] = None) -> List[str]:
-        """Removes every reference of the holders (deleted cases or runs, say); returns the hashes they referenced, sorted."""
+        """Removes every reference of the holders (deleted tasks or runs, say); returns the hashes they referenced, sorted."""
         if not holder_ids:
             return []
         return self._remove([ArtifactReferenceRow.holder_kind == holder_kind, ArtifactReferenceRow.holder_id.in_(sorted({str(holder_id) for holder_id in holder_ids}))], session)

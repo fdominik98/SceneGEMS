@@ -21,7 +21,7 @@ Both answer {"run_record_id", "job": the job view, "frames": the frames artifact
 the job succeeded, else null}; the frames download from the artifact route (artifact_routes.py).
 The job belongs to the state log, not to the run record: the repeats of a run on a repeatable
 stack have one state log, and judging it once serves them all. Its key is frames:<campaign id>:
-v<config version of the case>:<sha256 of the state log> (the first), then that key with :2, :3
+v<config version of the task>:<sha256 of the state log> (the first), then that key with :2, :3
 and so on, one per retry; the newest is the one submitted last. Two retries at once name the
 same next key, so they create one job. Without retry a failed or cancelled job is returned as it is.
 A job made under the key of before, frames:<run record id> (and :2, :3), is still found for its
@@ -101,9 +101,9 @@ def _state_log(stores: AssuranceStores, plane: ControlPlane, record: RunRecord) 
 
 
 def _config_version(stores: AssuranceStores, campaign_id: str, record: RunRecord) -> Optional[ConfigVersionRecord]:
-    """The config version the run's case ran with; the campaign's current one for a run record without its case."""
-    case = stores.cases.get_case(record.case_id)
-    return stores.campaigns.config_version(campaign_id, None if case is None else case.config_version)
+    """The config version the run's task ran with; the campaign's current one for a run record without its task."""
+    task = stores.tasks.get_task(record.task_id)
+    return stores.campaigns.config_version(campaign_id, None if task is None else task.config_version)
 
 
 def _base_key(stores: AssuranceStores, campaign_id: str, record: RunRecord) -> Optional[str]:

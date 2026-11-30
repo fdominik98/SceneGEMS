@@ -1,10 +1,10 @@
-"""The exploration in the stage graph and the payload builder: its stage and job, where cases start, and the payloads of the exploration and of an explored FEC's scene."""
+"""The exploration in the stage graph and the payload builder: its stage and job, where tasks start, and the payloads of the exploration and of an explored FEC's scene."""
 
 import pytest
 
 from scenegems_tool.assurance.campaign import campaign_config_from_dict
 from scenegems_tool.assurance.campaign.campaign_config import CampaignStep
-from scenegems_tool.assurance.pipeline.coverage_controller import Backpressure
+from scenegems_tool.assurance.pipeline.coverage_controller import Backpressure, ClusterCaps
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadBuilder, PayloadError
 from scenegems_tool.assurance.pipeline.stage_graph import EXPLORATION_STEP, JOB_STAGES, STAGE_PRIORITY_OFFSET, StageGraph, stage_priority_offsets
 from scenegems_tool.cluster.protocol.jobs import JobType
@@ -33,41 +33,48 @@ def exploring(*later_steps, **section):
 
 def test_the_exploration_step_runs_the_design_space_exploration_job_at_the_campaigns_priority():
     assert (EXPLORATION_STEP.name, EXPLORATION_STEP.job_type) == ("explore_design_space", JobType.DESIGN_SPACE_EXPLORATION)
-    assert EXPLORATION_STEP.idempotency_key("c1", 3) == "campaign:c1:case:3:explore_design_space"
+    assert EXPLORATION_STEP.idempotency_key("c1", 3) == "campaign:c1:task:3:explore_design_space"
     assert EXPLORE in JOB_STAGES
     assert STAGE_PRIORITY_OFFSET[EXPLORE] == 0 and stage_priority_offsets(True, True)[EXPLORE] == 0
     # the offsets of the other stages are what they were before the exploration existed
     assert stage_priority_offsets()[PipelineStage.GENERATE_SCENE] == 0 and stage_priority_offsets()[PipelineStage.CALIBRATE] == 4
 
 
-def test_the_exploration_case_starts_at_the_exploration_and_the_other_cases_at_the_next_step():
+def test_the_exploration_tasks_start_at_the_exploration_and_the_other_tasks_at_the_next_step():
     graph = StageGraph(exploring("scene_generation", "trajectory_generation"))
     assert graph.explores and graph.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION
-    assert graph.case_steps == (CampaignStep.SCENE_GENERATION, CampaignStep.TRAJECTORY_GENERATION) and graph.first_case_step == CampaignStep.SCENE_GENERATION
+    assert graph.task_steps == (CampaignStep.SCENE_GENERATION, CampaignStep.TRAJECTORY_GENERATION) and graph.first_task_step == CampaignStep.SCENE_GENERATION
     assert graph.first_stage(EXPLORATION_CLASS_ID) == EXPLORE
     assert graph.first_stage("explored/00000") == graph.first_stage() == PipelineStage.GENERATE_SCENE
     assert graph.stage_needs(EXPLORE) == [(JobType.DESIGN_SPACE_EXPLORATION, ("design_space_exploration",))]
     assert graph.runs == ()  # no simulation step
 
 
-def test_a_campaign_that_only_explores_starts_no_other_case():
+def test_a_campaign_that_only_explores_starts_no_other_task():
     graph = StageGraph(exploring())
-    assert graph.case_steps == () and graph.first_case_step is None
+    assert graph.task_steps == () and graph.first_task_step is None
     assert graph.first_stage(EXPLORATION_CLASS_ID) == EXPLORE and graph.first_stage("explored/00000") is None
 
 
 def test_a_campaign_that_does_not_explore_is_unchanged():
     graph = StageGraph(campaign_config_from_dict(config_dict()))
-    assert not graph.explores and graph.case_steps == graph.steps
+    assert not graph.explores and graph.task_steps == graph.steps
     assert graph.first_stage() == graph.first_stage(CLASS_A) == PipelineStage.GENERATE_SCENE
     assert graph.first_stage(EXPLORATION_CLASS_ID) == PipelineStage.GENERATE_SCENE  # a class of that name means nothing here
 
 
 def test_one_exploration_fits_and_nothing_starts_while_it_is_queued():
     caps = exploring("scene_generation").resources.queue_depth
-    assert Backpressure(caps, {}, EXPLORE).room_for_new_cases() == 1
-    assert Backpressure(caps, {EXPLORE: 1}, EXPLORE).room_for_new_cases() == 0
-    assert Backpressure(caps, {EXPLORE: 1}, PipelineStage.GENERATE_SCENE).room_for_new_cases() == 0
+    assert Backpressure(caps, {}, EXPLORE).room_for_new_tasks() == 1
+    assert Backpressure(caps, {EXPLORE: 1}, EXPLORE).room_for_new_tasks() == 0
+    assert Backpressure(caps, {EXPLORE: 1}, PipelineStage.GENERATE_SCENE).room_for_new_tasks() == 0
+
+
+def test_the_exploration_cap_follows_the_clusters_slots_so_scopes_and_replicas_run_on_several_machines():
+    caps = ClusterCaps(exploring("scene_generation").resources.queue_depth, {EXPLORE: 3})
+    assert caps.cap(EXPLORE) == 3
+    assert Backpressure(caps, {EXPLORE: 1}, EXPLORE).room_for_new_tasks() == 2
+    assert Backpressure(ClusterCaps(caps.caps, {}), {}, EXPLORE).room_for_new_tasks() == 1, "without slots the config's cap of one exploration stays"
 
 
 def test_the_exploration_payload_is_the_specification_the_scope_entries_the_limits_and_the_seed():
@@ -75,7 +82,7 @@ def test_the_exploration_payload_is_the_specification_the_scope_entries_the_limi
     payload = builder.design_space_exploration(7)
     assert payload == {"problem": SPECIFICATION, "scopes": ["TS=1..2", "StaticObstacle=0"], "random_seed": 7, "timeout_s": 90.0, "max_models": 25}
     assert payload_components(JobType.DESIGN_SPACE_EXPLORATION, payload) == ("design_space_exploration",)
-    submission = builder.submission(EXPLORATION_STEP, payload, "campaign:c1:case:1:explore_design_space", EXPECTED)
+    submission = builder.submission(EXPLORATION_STEP, payload, "campaign:c1:task:1:explore_design_space", EXPECTED)
     assert (submission.job_type, submission.priority, submission.requirements.components) == (JobType.DESIGN_SPACE_EXPLORATION, 0, ["design_space_exploration"])
     assert list(submission.requirements.fingerprints.values()) == ["fp-exploration"]
 

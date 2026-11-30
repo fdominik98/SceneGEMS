@@ -2,7 +2,7 @@
 format: 4
 name: "Gazebo replay of two-vessel encounters"
 description: >-
-  One case of every two-vessel FEC without obstacles replayed on ArduPilot SITL against a Gazebo
+  One scene of every two-vessel FEC without obstacles replayed on ArduPilot SITL against a Gazebo
   world at five times real time, judged by the post hoc monitor. Needs worker nodes that offer the Gazebo
   simulation.
 steps: [scene_generation, trajectory_generation, simulation]

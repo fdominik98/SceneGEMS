@@ -1,4 +1,4 @@
-"""The Phase 6 campaign routes on a real Postgres (-m postgres): kind and origin, the list rows, delete, outputs, findings and the step filters."""
+"""The Phase 6 campaign routes on a real Postgres (-m postgres): kind and origin, the list rows, delete, the tasks of a step with their outputs, findings and the step filters."""
 
 import csv
 import io
@@ -14,8 +14,8 @@ from scenegems_tool.cluster.control_node.scheduling.fingerprint_policy import Ex
 from scenegems_tool.cluster.protocol.routes import ARTIFACTS_PATH, CAMPAIGNS_PATH
 from scenegems_tool.persistence.artifacts.file_artifact_store import FileArtifactStore
 from scenegems_tool.persistence.artifacts.recorded_artifacts import RecordedArtifacts
-from scenegems_tool.persistence.schema import CampaignActualState, CaseState, MonitorImplementation, PipelineStage, RunSource, StepKind, VerdictState
-from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewCase, NewRunRecord, NewVerdict, WorkerNodeStore
+from scenegems_tool.persistence.schema import CampaignActualState, MonitorImplementation, PipelineStage, RunSource, StepKind, TaskState, TaskStep, VerdictState
+from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewRunRecord, NewTask, NewVerdict, WorkerNodeStore
 from tests.scenegems_tool.cluster.control_node.api.test_campaign_routes import CLASS_A, CLASS_B, JSON, YAML, small_config
 from tests.scenegems_tool.cluster.control_node.conftest import EXPECTED
 from tests.scenegems_tool.cluster.control_node.live.live_browser import LiveBrowser
@@ -82,22 +82,36 @@ def upload(client, document: dict, kind: str = "scene") -> dict:
 OVERTAKING_ROLES = {"OS_0 - TS_1": {"OVERTAKING_TO_PORT": {"give_way": ["TS_1"], "stand_on": ["OS_0"]}}}
 
 
+def _create_task(stores, campaign_id, class_id, step, replica, seed, parent=None, **fields):
+    (task,) = stores.tasks.create_tasks(campaign_id, [NewTask(class_id, step, replica, seed, None if parent is None else parent.task_id, None if parent is None else parent.path, **fields)])
+    return task
+
+
+def _move(stores, task, **fields):
+    return stores.tasks.move_task(task.task_id, task.version, **fields)
+
+
 def seed_outputs(stores, campaign_id):
-    """Class A: case 0 completed every step (scene, trajectories and the run 0 verdicts, runs 0 and 1), case 1 dropped with an invalid scene. Class B: case 0 still generating."""
-    a0, a1 = stores.cases.create_cases(campaign_id, [NewCase(CLASS_A, 0, 100), NewCase(CLASS_A, 1, 101)])
-    (b0,) = stores.cases.create_cases(campaign_id, [NewCase(CLASS_B, 0, 200)])
+    """Class A: replica 0 completed every step (its scene task, its trajectory task and one simulation task per run, runs 0 and 1, each with a verdict),
+    replica 1's scene task dropped with an invalid scene. Class B: replica 0's scene task still generating.
+    Returns class A's scene tasks, class B's, the two run records and A's trajectory and simulation tasks."""
+    a0 = _create_task(stores, campaign_id, CLASS_A, TaskStep.SCENE_GENERATION, 0, 100)
+    a1 = _create_task(stores, campaign_id, CLASS_A, TaskStep.SCENE_GENERATION, 1, 101)
+    b0 = _create_task(stores, campaign_id, CLASS_B, TaskStep.SCENE_GENERATION, 0, 200)
     for sha, kind in ((SCENE_0, "scene"), (TRAJECTORY_DATA_0, "trajectory_data"), (STATE_LOG_0, "trajectories")):
         stores.artifacts.insert_if_absent(sha, kind, 100, "application/json")
-    a0 = stores.cases.move_case(
-        a0.case_id, a0.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE, scene_artifact=SCENE_0, trajectories_artifact=TRAJECTORY_DATA_0, trajectories_complete=True
-    )
-    stores.cases.move_case(a1.case_id, a1.version, state=CaseState.DROPPED, scene_artifact=SCENE_1, reason="the scene generation found no valid scene")
-    runs = [stores.results.add_run_record(NewRunRecord(a0.case_id, index, None, True, {}, {}, 5, artifacts={"state_log": STATE_LOG_0})) for index in (0, 1)]
+    a0 = _move(stores, a0, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE, output_artifact=SCENE_0)
+    _move(stores, a1, state=TaskState.DROPPED, output_artifact=SCENE_1, reason="the scene generation found no valid scene")
+    trajectories = _create_task(stores, campaign_id, CLASS_A, TaskStep.TRAJECTORY_GENERATION, 0, 100, a0, stage=PipelineStage.GENERATE_TRAJECTORIES)
+    trajectories = _move(stores, trajectories, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE, output_artifact=TRAJECTORY_DATA_0, output_complete=True)
+    simulations = [_create_task(stores, campaign_id, CLASS_A, TaskStep.SIMULATION, 0, 100, trajectories, run_index=index, stage=PipelineStage.SIMULATE) for index in (0, 1)]
+    runs = [stores.results.add_run_record(NewRunRecord(task.task_id, task.run_index, None, True, {}, {}, 5, artifacts={"state_log": STATE_LOG_0})) for task in simulations]
+    simulations = [_move(stores, task, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE) for task in simulations]
     post_hoc = MonitorImplementation.POST_HOC
-    stores.results.add_verdict(NewVerdict(a0.case_id, 0, VerdictState.PASSED, post_hoc, step=StepKind.SCENE, encounters={"OS_0 - TS_1": ["HEAD_ON", "OTHER"], "OS_0 - TS_2": ["OTHER"]}))
+    stores.results.add_verdict(NewVerdict(a0.task_id, 0, VerdictState.PASSED, post_hoc, step=StepKind.SCENE, encounters={"OS_0 - TS_1": ["HEAD_ON", "OTHER"], "OS_0 - TS_2": ["OTHER"]}))
     stores.results.add_verdict(
         NewVerdict(
-            a0.case_id,
+            trajectories.task_id,
             0,
             VerdictState.FAILED,
             post_hoc,
@@ -109,7 +123,7 @@ def seed_outputs(stores, campaign_id):
     )
     stores.results.add_verdict(
         NewVerdict(
-            a0.case_id,
+            simulations[0].task_id,
             0,
             VerdictState.FAILED,
             post_hoc,
@@ -121,8 +135,8 @@ def seed_outputs(stores, campaign_id):
             encounter_roles=OVERTAKING_ROLES,
         )
     )
-    stores.results.add_verdict(NewVerdict(a0.case_id, 1, VerdictState.PASSED, post_hoc, run_record_id=runs[1].run_record_id))
-    return a0, a1, b0, runs
+    stores.results.add_verdict(NewVerdict(simulations[1].task_id, 1, VerdictState.PASSED, post_hoc, run_record_id=runs[1].run_record_id))
+    return a0, a1, b0, runs, trajectories, simulations
 
 
 # Create
@@ -199,7 +213,7 @@ def test_a_partial_campaign_creates_with_its_steps_and_monitor(client, stores):
 
 def test_the_input_is_checked_against_the_artifact_store_and_made_from_follows_the_sources(client):
     scene = upload(client, scene_document())
-    source = {"campaign_id": "c1", "case_id": 5, "step": "scene_generation"}
+    source = {"campaign_id": "c1", "case_id": 5, "step": "scene_generation"}  # format 2 names a case of an earlier release
     items = [
         {"name": "case 5", "ref": scene, "source": source},
         {"name": "a file", "ref": scene, "source": {"file": "scene.json"}},
@@ -242,7 +256,7 @@ def test_a_list_row_carries_the_totals_and_the_config_fields(client, stores):
     (row,) = client.get(CAMPAIGNS_PATH).json()
     assert row["campaign_id"] == campaign_id and row["kind"] == "campaign" and row["origin"] == "wizard"
     assert row["totals"] == {
-        "cases": {"active": 1, "complete": 1, "dropped": 1},
+        "tasks": {"scene_generation": {"active": 1, "complete": 1, "dropped": 1}, "trajectory_generation": {"complete": 1}, "simulation": {"complete": 2}},
         "verdicts": {"scene": {"passed": 1}, "trajectories": {"failed": 1}, "simulation": {"failed": 1, "passed": 1}},
     }
     assert "fecs" not in row  # the detail has the classes, the row stays small
@@ -291,7 +305,7 @@ def test_the_detail_carries_kind_origin_and_the_config_fields(client):
     created = create(client, partial_config(["scene_generation"]), origin="cli").json()
     detail = client.get(f"{CAMPAIGNS_PATH}/{created['campaign_id']}").json()
     assert (detail["kind"], detail["origin"], detail["steps"], detail["input"]) == ("campaign", "cli", ["scene_generation"], {"first_step": "scene_generation", "item_count": 0})
-    assert detail["totals"]["fecs"] == 2 and "cases" not in detail["totals"]  # the detail keeps its own totals
+    assert detail["totals"]["fecs"] == 2 and "tasks" not in detail["totals"]  # the detail keeps its own totals
 
 
 # Delete
@@ -336,15 +350,15 @@ def test_a_control_node_without_stores_answers_503_to_a_delete(plane):
 # Outputs
 
 
-def test_outputs_list_the_cases_of_a_step_with_the_verdict_and_the_artifact(client, stores):
+def test_the_tasks_of_a_step_carry_the_verdict_and_the_artifact(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, a1, b0, _runs = seed_outputs(stores, campaign_id)
-    path = f"{CAMPAIGNS_PATH}/{campaign_id}/outputs"
+    a0, a1, b0, _runs, _trajectories, _simulations = seed_outputs(stores, campaign_id)
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
 
     scenes = client.get(path, params={"step": "scene_generation"})
     assert scenes.status_code == 200 and scenes.headers["x-total-count"] == "3"
     first, dropped, running = scenes.json()
-    assert first["case_id"] == a0.case_id and first["fec_id"] == CLASS_A and first["case_index"] == 0 and first["state"] == "complete"
+    assert first["task_id"] == a0.task_id and first["fec_id"] == CLASS_A and first["path"] == "0" and first["state"] == "complete"
     assert first["artifact"] == {"sha256": SCENE_0, "size_bytes": 100, "kind": "scene", "media_type": "application/json", "pointer": None}
     assert first["valid"] is True and first["complete"] is None
     assert first["verdict"] == {
@@ -354,10 +368,10 @@ def test_outputs_list_the_cases_of_a_step_with_the_verdict_and_the_artifact(clie
         "encounters": {"OS_0 - TS_1": ["HEAD_ON", "OTHER"], "OS_0 - TS_2": ["OTHER"]},
         "encounter_roles": None,
     }
-    assert (first["run_index"], first["repeat_index"], first["run_record_id"], first["input_source"]) == (None, None, None, None)
-    assert dropped["case_id"] == a1.case_id and dropped["valid"] is False and dropped["reason"] == "the scene generation found no valid scene"
+    assert (first["run_index"], first["repeats"], first["run_record_id"], first["input_source"]) == (None, 0, None, None)
+    assert dropped["task_id"] == a1.task_id and dropped["valid"] is False and dropped["reason"] == "the scene generation found no valid scene"
     assert dropped["artifact"] is None  # the invalid scene has no artifact record
-    assert running["case_id"] == b0.case_id and running["artifact"] is None and running["verdict"] is None
+    assert running["task_id"] == b0.task_id and running["artifact"] is None and running["verdict"] is None
 
     (trajectories,) = client.get(path, params={"step": "trajectory_generation"}).json()[:1]
     assert trajectories["artifact"]["kind"] == "trajectory_data" and trajectories["artifact"]["pointer"] == "/trajectories"
@@ -365,13 +379,16 @@ def test_outputs_list_the_cases_of_a_step_with_the_verdict_and_the_artifact(clie
     assert trajectories["verdict"] == {"state": "failed", "failed_rules": ["OS_0 - TS_1: rule_13"], "first_failure_time_s": 12.0, "encounters": None, "encounter_roles": None}
 
 
-def test_simulation_outputs_are_one_row_per_run_with_its_record_and_verdict(client, stores):
+def test_simulation_tasks_are_one_row_per_run_with_its_record_and_verdict(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, _a1, _b0, runs = seed_outputs(stores, campaign_id)
-    response = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/outputs", params={"step": "simulation", "fec_id": CLASS_A})
+    _a0, _a1, _b0, runs, _trajectories, simulations = seed_outputs(stores, campaign_id)
+    response = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "simulation", "fec_id": CLASS_A})
     assert response.headers["x-total-count"] == "2"
     first, second = response.json()
-    assert [(row["run_index"], row["repeat_index"], row["run_record_id"]) for row in (first, second)] == [(0, 0, runs[0].run_record_id), (1, 0, runs[1].run_record_id)]
+    assert [(row["task_id"], row["run_index"], row["path"], row["run_record_id"], row["repeats"]) for row in (first, second)] == [
+        (simulations[0].task_id, 0, "0/0/0.0", runs[0].run_record_id, 1),
+        (simulations[1].task_id, 1, "0/0/1.0", runs[1].run_record_id, 1),
+    ]
     assert first["artifact"]["sha256"] == STATE_LOG_0 and first["artifact"]["kind"] == "trajectories" and first["artifact"]["pointer"] is None
     assert first["verdict"] == {
         "state": "failed",
@@ -390,10 +407,10 @@ def test_the_verdict_route_carries_the_vessel_roles(client, stores):
     assert [verdict["encounter_roles"] for verdict in verdicts] == [OVERTAKING_ROLES, None]
 
 
-def test_outputs_are_filtered_by_state_and_paged(client, stores):
+def test_the_tasks_of_a_step_are_filtered_by_state_and_paged(client, stores):
     campaign_id = create(client).json()["campaign_id"]
     seed_outputs(stores, campaign_id)
-    path = f"{CAMPAIGNS_PATH}/{campaign_id}/outputs"
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
     dropped = client.get(path, params={"step": "scene_generation", "state": "dropped"})
     assert [row["state"] for row in dropped.json()] == ["dropped"] and dropped.headers["x-total-count"] == "1"
     both = client.get(path, params={"step": "scene_generation", "state": ["dropped", "active"]})
@@ -409,35 +426,36 @@ def test_an_input_source_reads_empty_once_its_campaign_was_deleted(client, store
     stores.campaigns.set_actual_state(source, CampaignActualState.COMPLETED)
     scene = upload(client, scene_document())
     items = [
-        {"name": "from the source", "ref": scene, "source": {"campaign_id": source, "case_id": 1, "step": "scene_generation"}},
+        {"name": "from the source", "ref": scene, "source": {"campaign_id": source, "case_id": 1, "step": "scene_generation"}},  # format 2
         {"name": "from a file", "ref": scene, "source": {"file": "scene.json"}},
     ]
     made = create(client, partial_config(["trajectory_generation"], scope=[], input={"items": items})).json()["campaign_id"]
-    created = stores.cases.create_cases(
-        made,
-        [NewCase("item/0", 0, 1, input_artifact=scene["sha256"], input_source=items[0]["source"]), NewCase("item/1", 0, 2, input_artifact=scene["sha256"], input_source=items[1]["source"])],
-    )
-    for case in created:  # the first step of this campaign is trajectory generation
-        stores.cases.move_case(case.case_id, case.version, stage=PipelineStage.GENERATE_TRAJECTORIES)
-    detail = client.get(f"{CAMPAIGNS_PATH}/{made}/cases/{created[1].case_id}").json()
-    assert (detail["input_artifact"], detail["input_source"]) == (scene["sha256"], {"file": "scene.json"})  # what the case started from
-    path = f"{CAMPAIGNS_PATH}/{made}/outputs"
+    trajectories = TaskStep.TRAJECTORY_GENERATION  # the first step of this campaign
+    created = [
+        _create_task(stores, made, f"item/{index}", trajectories, 0, index + 1, stage=PipelineStage.GENERATE_TRAJECTORIES, input_artifact=scene["sha256"], input_source=item["source"])
+        for index, item in enumerate(items)
+    ]
+    detail = client.get(f"{CAMPAIGNS_PATH}/{made}/tasks/{created[1].task_id}").json()
+    assert (detail["input_artifact"], detail["input_source"]) == (scene["sha256"], {"file": "scene.json"})  # what the task started from
+    path = f"{CAMPAIGNS_PATH}/{made}/tasks"
     sources = [row["input_source"] for row in client.get(path, params={"step": "trajectory_generation"}).json()]
     assert sources == [items[0]["source"], {"file": "scene.json"}]
     assert client.delete(f"{CAMPAIGNS_PATH}/{source}").status_code == 204
     sources = [row["input_source"] for row in client.get(path, params={"step": "trajectory_generation"}).json()]
     assert sources == [{}, {"file": "scene.json"}]
+    assert [row["input_source"] for row in client.get(path).json()] == [{}, {"file": "scene.json"}], "without a step too"
 
 
-def test_outputs_need_a_known_step_that_the_campaign_runs(client, stores):
+def test_the_tasks_of_a_step_need_a_known_step_that_the_campaign_runs(client, stores):
     campaign_id = create(client, partial_config(["scene_generation"])).json()["campaign_id"]
-    path = f"{CAMPAIGNS_PATH}/{campaign_id}/outputs"
-    assert client.get(path).status_code == 422  # no step
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    assert client.get(path).json() == []  # no step: every task, and there is none yet
     assert client.get(path, params={"step": "scene"}).status_code == 422  # the verdict step name is not an API step
     refused = client.get(path, params={"step": "simulation"})
     assert refused.status_code == 422 and "does not run simulation" in refused.json()["detail"]
     assert client.get(path, params={"step": "scene_generation"}).json() == []
-    assert client.get(f"{CAMPAIGNS_PATH}/no-such/outputs", params={"step": "simulation"}).status_code == 404
+    assert client.get(f"{CAMPAIGNS_PATH}/no-such/tasks", params={"step": "simulation"}).status_code == 404
+    assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/outputs", params={"step": "scene_generation"}).status_code in (404, 405), "the tasks took the outputs' place"
 
 
 # Findings
@@ -450,10 +468,10 @@ def test_findings_summarize_a_step(client, stores):
 
     scene = client.get(path, params={"step": "scene_generation"}).json()
     assert scene["step"] == "scene_generation" and scene["monitored"] is True  # the config monitors the scenes
-    assert scene["cases"] == {"active": 1, "complete": 1, "dropped": 1} and scene["outputs"] == {"count": 2, "valid": 1, "complete": 1}  # the case still generating has no output yet
+    assert scene["tasks"] == {"active": 1, "complete": 1, "dropped": 1} and scene["outputs"] == {"count": 2, "valid": 1, "complete": 1}  # the task still generating has no output yet
     assert scene["verdicts"] == {"passed": 1, "failed": 0, "unmonitored": 0} and scene["failed_rules"] == []
     assert scene["encounter_types"] == {"HEAD_ON": 1, "OTHER": 1}  # the pairs by their first encounter type, OTHER included
-    assert {entry["fec_id"]: (entry["cases"], entry["passed"], entry["failed"]) for entry in scene["fecs"]}[CLASS_A] == (2, 1, 0)
+    assert {entry["fec_id"]: (entry["tasks"], entry["passed"], entry["failed"]) for entry in scene["fecs"]}[CLASS_A] == (2, 1, 0)
 
     trajectories = client.get(path, params={"step": "trajectory_generation"}).json()
     assert trajectories["monitored"] is False  # the config's trajectory monitor is empty: statistics only, whatever the rows hold
@@ -517,13 +535,17 @@ def test_the_verdict_csv_has_a_step_column_and_filters_on_it(client, stores):
 
 def test_run_records_carry_their_source_and_may_have_no_generator(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, _a1, _b0, _runs = seed_outputs(stores, campaign_id)
-    stores.results.add_run_record(NewRunRecord(a0.case_id, 2, None, True, {}, {}, 5, source=RunSource.LIVE_SESSION))
+    _a0, _a1, _b0, _runs, _trajectories, simulations = seed_outputs(stores, campaign_id)
+    stores.results.add_run_record(NewRunRecord(simulations[1].task_id, 1, None, True, {}, {}, 5, repeat_index=1, source=RunSource.LIVE_SESSION))
     records = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/run-records").json()
-    assert [(record["run_index"], record["source"], record["trajectory_generator"]) for record in records] == [(0, "job", None), (1, "job", None), (2, "live_session", None)]
-    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases/{a0.case_id}").json()
+    assert [(record["run_index"], record["repeat_index"], record["source"], record["trajectory_generator"]) for record in records] == [
+        (0, 0, "job", None),
+        (1, 0, "job", None),
+        (1, 1, "live_session", None),
+    ]
+    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{simulations[1].task_id}").json()
     assert {record["source"] for record in detail["run_records"]} == {"job", "live_session"}
-    assert {verdict["step"] for verdict in detail["verdicts"]} == {"scene", "trajectories", "simulation"}
+    assert detail["verdict"]["step"] == "simulation" and [parent["step"] for parent in detail["parents"]] == ["scene_generation", "trajectory_generation"]
 
 
 # The campaigns topic of the live channel
@@ -536,7 +558,7 @@ def test_the_campaigns_topic_hears_of_creates_controls_and_deletes_from_the_rout
         created = create(client, origin="wizard", name="watched").json()
         row = browser.expect_update("campaigns")["campaign"]
         assert (row["campaign_id"], row["name"], row["origin"], row["desired_state"]) == (created["campaign_id"], "watched", "wizard", "paused")
-        assert row["totals"] == {"cases": {}, "verdicts": {}}
+        assert row["totals"] == {"tasks": {}, "verdicts": {}}
 
         client.post(f"{CAMPAIGNS_PATH}/{created['campaign_id']}/start")
         assert browser.expect_update("campaigns")["campaign"]["desired_state"] == "running"
@@ -578,24 +600,27 @@ def create_exploring(client, **changes):
     return response.json()
 
 
+def _exploration_task(stores, campaign_id):
+    return _create_task(stores, campaign_id, "exploration", TaskStep.DESIGN_SPACE_EXPLORATION, 0, 7, scope_index=0, stage=PipelineStage.EXPLORE_DESIGN_SPACE)
+
+
 def seed_explored(stores, campaign_id, texts=("OS(os).\nTS(ts1).\n", "OS(os).\nTS(ts1).\nTS(ts2).\n")):
-    """The exploration case, complete, and one class per text with its artifact record, as the engine leaves them."""
+    """The exploration task, complete, and one class per text with its artifact record and found_by, as the engine leaves them."""
     import hashlib
 
-    from scenegems_tool.assurance.campaign.campaign_config import DesignSpaceExplorationConfig
     from scenegems_tool.assurance.campaign.campaign_inputs import explored_class_spec
     from scenegems_tool.subsystems.design_space_exploration.design_space import count_instances
 
-    (exploration,) = stores.cases.create_cases(campaign_id, [NewCase("exploration", 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
-    section = DesignSpaceExplorationConfig(**EXPLORING["design_space_exploration"])
+    exploration = _exploration_task(stores, campaign_id)
     specs = []
     for index, text in enumerate(texts):
         data = text.encode("utf-8")
         sha = hashlib.sha256(data).hexdigest()
         stores.artifacts.insert_if_absent(sha, "functional_scenario", len(data), "text/plain; charset=utf-8")
-        specs.append(explored_class_spec(index, sha, *count_instances(text), section))
-    stores.cases.add_classes(campaign_id, specs)
-    stores.cases.move_case(exploration.case_id, exploration.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE)
+        found_by = [{"task_id": exploration.task_id, "path": exploration.path, "scope_index": 0, "replica_index": 0, "index": index}]
+        specs.append(explored_class_spec(index, sha, *count_instances(text), 1, found_by))
+    stores.tasks.add_classes(campaign_id, specs)
+    exploration = _move(stores, exploration, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
     return exploration, specs
 
 
@@ -607,13 +632,13 @@ def test_an_exploring_entry_is_created_with_its_origin_and_first_step(client, st
         EXPLORING["steps"],
         {"first_step": "design_space_exploration", "item_count": 0},
     )
-    (record,) = stores.cases.list_classes(created["campaign_id"])
+    (record,) = stores.tasks.list_classes(created["campaign_id"])
     assert (record.class_id, record.vessel_count) == ("exploration", 0)
     listed = client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"})
     assert [row["campaign_id"] for row in listed.json()] == [created["campaign_id"]]
 
 
-def test_the_totals_of_an_exploring_entry_count_the_explored_fecs_and_their_cases_not_the_exploration(client, stores):
+def test_the_totals_of_an_exploring_entry_count_the_explored_fecs_and_their_tasks_not_the_exploration(client, stores):
     campaign_id = create_exploring(client)["campaign_id"]
     path = f"{CAMPAIGNS_PATH}/{campaign_id}"
 
@@ -621,56 +646,41 @@ def test_the_totals_of_an_exploring_entry_count_the_explored_fecs_and_their_case
         (listed,) = client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"}).json()
         return listed["totals"]
 
-    # While it explores there is no FEC and no scenario's case yet
-    stores.cases.create_cases(campaign_id, [NewCase("exploration", 0, 7, stage=PipelineStage.EXPLORE_DESIGN_SPACE)])
+    # While it explores there is no FEC and no scenario's task yet
+    _exploration_task(stores, campaign_id)
     exploring = client.get(path).json()
     assert [entry["fec_id"] for entry in exploring["fecs"]] == ["exploration"], "the exploration is still listed among the FECs"
-    assert {key: exploring["totals"][key] for key in ("fecs", "quota", "complete", "in_flight")} == {"fecs": 0, "quota": 0, "complete": 0, "in_flight": 0}
-    assert row()["cases"] == {}
+    assert {key: exploring["totals"][key] for key in ("fecs", "replicas", "complete", "in_flight")} == {"fecs": 0, "replicas": 0, "complete": 0, "in_flight": 0}
+    assert row()["tasks"] == {"design_space_exploration": {"active": 1}}, "the row counts every task, the exploration's too"
 
     other = create_exploring(client)["campaign_id"]
     _, specs = seed_explored(stores, other)
-    (case,) = stores.cases.create_cases(other, [NewCase(specs[0].class_id, 0, 1)])
-    stores.cases.move_case(case.case_id, case.version, state=CaseState.FAILED, reason="generate_scene job failed")
+    task = _create_task(stores, other, specs[0].class_id, TaskStep.SCENE_GENERATION, 0, 1)
+    _move(stores, task, state=TaskState.FAILED, reason="generate_scene job failed")
     explored = client.get(f"{CAMPAIGNS_PATH}/{other}").json()
     assert [entry["fec_id"] for entry in explored["fecs"]] == ["exploration", *(spec.class_id for spec in specs)]
     totals = explored["totals"]
-    assert (totals["fecs"], totals["quota"], totals["complete"]) == (len(specs), sum(spec.quota for spec in specs), 0), "the complete exploration is no complete case"
+    assert (totals["fecs"], totals["replicas"], totals["complete"]) == (len(specs), sum(spec.replicas for spec in specs), 0), "the complete exploration is no complete task of a FEC"
     rows = {listed["campaign_id"]: listed["totals"] for listed in client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"}).json()}
-    assert rows[other]["cases"] == {"failed": 1}
+    assert rows[other]["tasks"] == {"design_space_exploration": {"complete": 1}, "scene_generation": {"failed": 1}}
 
 
-def test_the_outputs_of_the_exploration_are_the_fecs_it_found(client, stores):
+def test_the_exploration_tasks_are_the_rows_of_their_step_and_the_fecs_they_found_name_them(client, stores):
     campaign_id = create_exploring(client)["campaign_id"]
-    path = f"{CAMPAIGNS_PATH}/{campaign_id}/outputs"
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
     empty = client.get(path, params={"step": "design_space_exploration"})
-    assert (empty.status_code, empty.json(), empty.headers["x-total-count"]) == (200, [], "0")  # nothing until the exploration has finished
+    assert (empty.status_code, empty.json(), empty.headers["x-total-count"]) == (200, [], "0")  # nothing until the exploration task starts
     exploration, specs = seed_explored(stores, campaign_id)
     response = client.get(path, params={"step": "design_space_exploration"})
-    assert response.status_code == 200 and response.headers["x-total-count"] == "2"
-    first, second = response.json()
-    assert first == {
-        "case_id": exploration.case_id,
-        "case_index": 0,
-        "fec_id": "explored/00000",
-        "state": "complete",
-        "reason": None,
-        "artifact": {"sha256": specs[0].content_hash, "size_bytes": 17, "kind": "functional_scenario", "media_type": "text/plain; charset=utf-8", "pointer": None},
-        "valid": True,
-        "complete": None,
-        "run_index": None,
-        "repeat_index": None,
-        "run_record_id": None,
-        "verdict": None,
-        "input_source": None,
-        "vessel_count": 2,
-        "obstacle_count": 0,
-    }
-    assert (second["fec_id"], second["case_index"], second["vessel_count"]) == ("explored/00001", 1, 3)
-    page = client.get(path, params={"step": "design_space_exploration", "limit": 1, "offset": 1})
-    assert [row["fec_id"] for row in page.json()] == ["explored/00001"] and page.headers["x-total-count"] == "2"
-    # the rows of the other steps carry no counts
-    assert "vessel_count" not in client.get(path, params={"step": "scene_generation"}).json()[0] if client.get(path, params={"step": "scene_generation"}).json() else True
+    assert response.status_code == 200 and response.headers["x-total-count"] == "1"
+    (row,) = response.json()
+    assert (row["task_id"], row["fec_id"], row["path"], row["scope_index"], row["state"], row["valid"], row["verdict"]) == (exploration.task_id, "exploration", "0.0", 0, "complete", True, None)
+    fecs = {entry["fec_id"]: entry for entry in client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json()}
+    assert sorted(fecs) == ["exploration", "explored/00000", "explored/00001"]
+    first, second = fecs["explored/00000"], fecs["explored/00001"]
+    assert first["found_by"] == [{"task_id": exploration.task_id, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": 0}]
+    assert (first["content_hash"], first["vessel_count"], second["vessel_count"], second["found_by"][0]["index"]) == (specs[0].content_hash, 2, 3, 1)
+    assert fecs["exploration"]["found_by"] is None
 
 
 def test_the_exploration_has_no_findings_and_is_refused_for_a_campaign_that_does_not_explore(client, stores):
@@ -678,18 +688,18 @@ def test_the_exploration_has_no_findings_and_is_refused_for_a_campaign_that_does
     findings = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/findings", params={"step": "design_space_exploration"})
     assert findings.status_code == 422 and "has no monitor result summaries" in findings.json()["detail"]
     plain = create(client).json()["campaign_id"]
-    refused = client.get(f"{CAMPAIGNS_PATH}/{plain}/outputs", params={"step": "design_space_exploration"})
+    refused = client.get(f"{CAMPAIGNS_PATH}/{plain}/tasks", params={"step": "design_space_exploration"})
     assert refused.status_code == 422 and "does not run design_space_exploration" in refused.json()["detail"]
 
 
-def test_a_case_of_an_explored_fec_names_the_exploration_as_its_source(client, stores):
+def test_a_task_of_an_explored_fec_names_the_exploration_task_as_its_source(client, stores):
     campaign_id = create_exploring(client)["campaign_id"]
     exploration, specs = seed_explored(stores, campaign_id)
-    source = {"campaign_id": campaign_id, "case_id": exploration.case_id, "step": "design_space_exploration"}
-    (case,) = stores.cases.create_cases(campaign_id, [NewCase("explored/00000", 0, 7, input_artifact=specs[0].content_hash, input_source=source)])
-    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases/{case.case_id}").json()
+    source = {"campaign_id": campaign_id, "task_id": exploration.task_id, "step": "design_space_exploration"}
+    task = _create_task(stores, campaign_id, "explored/00000", TaskStep.SCENE_GENERATION, 0, 7, input_artifact=specs[0].content_hash, input_source=source)
+    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{task.task_id}").json()
     assert (detail["fec_id"], detail["input_artifact"], detail["input_source"]) == ("explored/00000", specs[0].content_hash, source)
-    (row,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/outputs", params={"step": "scene_generation"}).json()
+    (row,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "scene_generation"}).json()
     assert row["input_source"] == source and "vessel_count" not in row
 
 

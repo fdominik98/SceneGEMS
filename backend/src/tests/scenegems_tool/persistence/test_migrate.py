@@ -23,12 +23,13 @@ from scenegems_tool.persistence.schema import (
     CampaignEventKind,
     CampaignKind,
     CampaignOrigin,
-    CaseState,
     JobEventKind,
     MonitorImplementation,
     PipelineStage,
     RunSource,
     StepKind,
+    TaskState,
+    TaskStep,
     TrajectoryGeneratorImplementation,
     TryOutcome,
     VerdictState,
@@ -62,9 +63,10 @@ def test_migrations_live_in_the_package():
 
 def test_revisions_form_one_line():
     scripts = _scripts()
-    assert scripts.get_heads() == ["0018"]
+    assert scripts.get_heads() == ["0019"]
     revisions = list(scripts.walk_revisions())
     assert [revision.revision for revision in revisions] == [
+        "0019",
         "0018",
         "0017",
         "0016",
@@ -85,6 +87,7 @@ def test_revisions_form_one_line():
         "0001",
     ]
     assert [revision.down_revision for revision in revisions] == [
+        "0018",
         "0017",
         "0016",
         "0015",
@@ -122,7 +125,7 @@ def test_revision_enum_values_match_the_code():
     # Each enum is checked against the latest revision that names its values.
     first, second, fifth, eighth = _revision("0001_cluster_tables"), _revision("0002_campaigns"), _revision("0005_partial_campaigns"), _revision("0008_split_ardupilot_simulation")
     ninth, twelfth = _revision("0009_simulation_job_and_node_components"), _revision("0012_design_space_exploration")
-    eighteenth = _revision("0018_step_tries")
+    eighteenth, nineteenth = _revision("0018_step_tries"), _revision("0019_campaign_tasks")
     assert set(first.JOB_TYPES) == set(second.PREVIOUS_JOB_TYPES)
     assert set(second.JOB_TYPES) == set(eighth.PREVIOUS_JOB_TYPES)
     assert set(eighth.JOB_TYPES) == set(ninth.PREVIOUS_JOB_TYPES)
@@ -138,15 +141,17 @@ def test_revision_enum_values_match_the_code():
     assert set(eighteenth.TRY_OUTCOMES) == _values(TryOutcome)
     assert set(second.PIPELINE_STAGES) == set(fifth.PREVIOUS_PIPELINE_STAGES)
     assert set(fifth.PIPELINE_STAGES) == set(twelfth.PREVIOUS_PIPELINE_STAGES)
-    assert set(twelfth.PIPELINE_STAGES) == _values(PipelineStage)
-    assert set(second.CASE_STATES) == _values(CaseState)
+    assert set(twelfth.PIPELINE_STAGES) == set(nineteenth.PIPELINE_STAGES) == _values(PipelineStage)
+    assert set(second.CASE_STATES) == set(nineteenth.TASK_STATES) == _values(TaskState)
+    assert set(nineteenth.TASK_STEPS) == _values(TaskStep)
     assert set(second.TRAJECTORY_GENERATORS) == _values(TrajectoryGeneratorImplementation)
     assert set(second.MONITORS) == _values(MonitorImplementation)
     assert set(second.VERDICT_STATES) == _values(VerdictState)
     assert set(second.CAMPAIGN_EVENT_KINDS) == set(eighteenth.PREVIOUS_CAMPAIGN_EVENT_KINDS)
     assert set(eighteenth.CAMPAIGN_EVENT_KINDS) == _values(CampaignEventKind)
     assert set(second.ARTIFACT_HOLDER_KINDS) == set(fifth.PREVIOUS_ARTIFACT_HOLDER_KINDS)
-    assert set(fifth.ARTIFACT_HOLDER_KINDS) == _values(ArtifactHolderKind)
+    assert set(fifth.ARTIFACT_HOLDER_KINDS) == set(nineteenth.PREVIOUS_ARTIFACT_HOLDER_KINDS)
+    assert set(nineteenth.ARTIFACT_HOLDER_KINDS) == _values(ArtifactHolderKind)
     assert set(fifth.CAMPAIGN_KINDS) == _values(CampaignKind)
     assert set(fifth.CAMPAIGN_ORIGINS) == set(twelfth.PREVIOUS_CAMPAIGN_ORIGINS)
     assert set(twelfth.CAMPAIGN_ORIGINS) == _values(CampaignOrigin)
@@ -188,7 +193,7 @@ def test_upgrade_on_an_empty_database(empty_database_url):
     try:
         assert set(inspect(engine).get_table_names()) == ALL_TABLES | {"alembic_version"}
         with engine.connect() as connection:
-            assert MigrationContext.configure(connection).get_current_revision() == "0018"
+            assert MigrationContext.configure(connection).get_current_revision() == "0019"
     finally:
         engine.dispose()
 

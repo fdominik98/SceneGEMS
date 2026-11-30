@@ -9,25 +9,25 @@ parts.
      nothing and the engine stands by (LeadershipLost);
    - the cursor is read where the database has it, so a tick that failed, whether or not its
      commit went through, is simply followed by the next one;
-   - the job events after the cursor are applied to their cases (case_machine), each in a
-     savepoint: a case whose event cannot be processed is quarantined instead of blocking the
-     cursor;
+   - the job events after the cursor are applied to their tasks (task_machine), each in a
+     savepoint: a task whose event cannot be processed is quarantined instead of blocking the
+     cursor; a task whose output is usable spawns its next step's replicas in the same savepoint;
    - each campaign's actual state converges on its desired state (below), the coverage
-     controller completes, cuts and closes classes, and running campaigns start new cases
-     under backpressure, whose caps follow the slots the campaign's worker nodes offer now;
-   - intents not linked to a job are collected for submission (an intent of a case that ended
+     controller completes ready tasks and closes classes, and running campaigns start new root
+     tasks under backpressure, whose caps follow the slots the campaign's worker nodes offer now;
+   - intents not linked to a job are collected for submission (an intent of a task that ended
      before its submission is retired);
    - the cursor advances to the batch's position.
-2. After the commit, on the event loop: the jobs of ended cases are cancelled through the
+2. After the commit, on the event loop: the jobs of ended tasks are cancelled through the
    control plane (which tells their worker nodes), the intents are submitted through
    ControlPlane.submit with their idempotency keys and linked to their jobs, and the jobs of
    a paused campaign are held.
 
 A crash between the two parts loses nothing: intents are resubmitted on the next tick (the
-keys make that idempotent), and jobs of ended cases are cancelled at the next start.
+keys make that idempotent), and jobs of ended tasks are cancelled at the next start.
 
 After each committed transaction the engine tells on_change, on the event loop, which
-campaigns it wrote to (events, states, cases of their classes). The live channel listens and
+campaigns it wrote to (events, states, tasks of their classes). The live channel listens and
 reads what changed for the campaigns somebody watches; the engine itself queries nothing for it.
 
 Desired and actual states:
@@ -37,29 +37,33 @@ Desired and actual states:
     pause    hold the campaign's unfinished jobs, start nothing, actual paused; jobs submitted
              while paused are held at once
     resume   release the held jobs, actual running (or draining)
-    drain    finish started cases, start none; with nothing in flight, actual paused with the
-             reason "drained", so a later resume continues the campaign
-    stop     cancel the active cases and every unfinished job, actual stopped once no job of the
+    drain    start no new root task; the started ones finish with their subtrees (their children
+             still spawn); with no task active, actual paused with the reason "drained", so a
+             later resume continues the campaign
+    stop     cancel the active tasks and every unfinished job, actual stopped once no job of the
              campaign is unfinished; open classes are abandoned
     stalled  a job type the campaign needs, with the components of its stage, has no connected worker node
              that runs it with the pinned fingerprints (and the campaign's labels) for
              stall_after_s: actual stalled with the
              reason, back to running (or draining) once one appears; a stalled campaign starts
-             no new cases
+             no new root task
     complete every class complete, partial or abandoned: actual completed
 
-A campaign that explores the design space starts with the class exploration alone. Its one
-case runs the exploration; when that succeeds the case machine adds a class per FEC found,
-and from the same tick on their cases start like any other class's. While the exploration
-class is open nothing else starts.
+A campaign that explores the design space starts with the class exploration alone: one task per
+scope and replica, under the exploration's cap, which follows the cluster's slots. Once every
+exploration task has ended the class closes and the task machine merges the FECs they found by
+content hash into one class each (explored/<n>, found_by); from the next tick on their root tasks
+start like any other class's. While the exploration class is open nothing else starts.
 
-Stop conditions of the config (max cases, max failed verdicts, max duration) set the desired
-state to draining, with a note event giving the reason. max_failed_verdicts counts the failed
-verdicts of every monitored step (scenes and trajectory sets too, not only runs): the operator
-chose to monitor those steps, so their failures are findings like a run's.
+Stop conditions of the config (max tasks of the first step, max failed verdicts, max duration) set
+the desired state to draining, with a note event giving the reason. max_tasks counts the root
+tasks started (max_cases before format 4, where each was a case); their later tasks still run.
+max_failed_verdicts counts the failed verdicts of every monitored step (scenes and trajectory
+sets too, not only runs): the operator chose to monitor those steps, so their failures are
+findings like a run's.
 
 At start, and whenever it takes the lock again, the engine appends engine_started to every
-unfinished campaign, repairs the class counts from the cases, cancels jobs whose cases ended,
+unfinished campaign, repairs the class counts from the tasks, cancels jobs whose tasks ended,
 and checks every class on its first tick; intents without a job are resubmitted by that tick.
 
 wake() runs a tick at once instead of after the interval (the create route calls it through
@@ -67,7 +71,7 @@ ControlPlane.wake_pipeline, so a new campaign or workbench entry starts without 
 
 Entries of origin live_session are history: the control node once recorded the runs of the
 workbench's live sessions as such entries (run records of source live_session, without a job).
-Nothing records them any more, and the engine starts no case of one that is still open.
+Nothing records them any more, and the engine starts no task of one that is still open.
 """
 
 import asyncio
@@ -81,12 +85,12 @@ from sqlalchemy.orm import Session
 
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.assurance.pipeline.campaign_context import CampaignContext, CampaignContexts
-from scenegems_tool.assurance.pipeline.case_machine import CaseMachine, StepOutbox
-from scenegems_tool.assurance.pipeline.coverage_controller import Backpressure, ClusterCaps, decide_class, plan_new_cases
+from scenegems_tool.assurance.pipeline.coverage_controller import Backpressure, ClusterCaps, decide_fec, plan_root_tasks
 from scenegems_tool.assurance.pipeline.engine_leadership import EngineLeadership, LeadershipLost
 from scenegems_tool.assurance.pipeline.payload_builder import required_fingerprints
-from scenegems_tool.assurance.pipeline.pipeline_queries import UNFINISHED_JOB_STATES, case_states, delete_intent, job_id_by_key, next_case_indexes, pin_fingerprints, unfinished_jobs_of_final_cases
+from scenegems_tool.assurance.pipeline.pipeline_queries import UNFINISHED_JOB_STATES, delete_intent, job_id_by_key, pin_fingerprints, task_states, unfinished_jobs_of_final_tasks
 from scenegems_tool.assurance.pipeline.stage_graph import JOB_STAGES, JobNeed
+from scenegems_tool.assurance.pipeline.task_machine import StepOutbox, TaskMachine
 from scenegems_tool.cluster.fingerprints.comparison import find_mismatches
 from scenegems_tool.cluster.protocol.jobs import JobSubmission, JobType
 from scenegems_tool.persistence.clock import Clock, utc_now
@@ -96,9 +100,9 @@ from scenegems_tool.persistence.schema import (
     CampaignDesiredState,
     CampaignEventKind,
     CampaignOrigin,
-    CaseState,
     JobEventKind,
     PipelineStage,
+    TaskState,
     VerdictState,
     WorkerNodeStatus,
 )
@@ -139,14 +143,14 @@ class WorkerNodeAvailability:
 class EngineSettings:
     batch_size: int = 500  # job events per transaction
     stall_after_s: float = 60.0  # how long a needed job type may have no worker node before the campaign is stalled
-    max_new_cases_per_tick: int = 256
+    max_new_tasks_per_tick: int = 256  # root tasks started per tick
     submit_concurrency: int = 8
 
 
 @dataclass(frozen=True)
 class PlannedSubmission:
     campaign_id: str
-    case_id: int
+    task_id: int
     idempotency_key: str
     submission: JobSubmission
     hold: bool  # the campaign is paused: hold the job once it is submitted
@@ -166,7 +170,7 @@ class StepPlan:
 class TickReport:
     events_read: int = 0
     events_applied: int = 0
-    cases_started: int = 0
+    tasks_started: int = 0
     submitted: int = 0
     cancelled: int = 0
     caught_up: bool = True
@@ -266,7 +270,7 @@ class PipelineEngine:
             loop.call_soon_threadsafe(self._wakeup.set)
 
     async def start(self) -> bool:
-        """Takes the engine lock and reconciles: engine_started per campaign, recounted classes, jobs of ended cases cancelled.
+        """Takes the engine lock and reconciles: engine_started per campaign, recounted classes, jobs of ended tasks cancelled.
 
         False, with nothing done, while another engine holds the lock.
         """
@@ -311,7 +315,7 @@ class PipelineEngine:
         return TickReport(
             events_read=plan.events_read,
             events_applied=plan.outbox.events_applied,
-            cases_started=plan.outbox.cases_started,
+            tasks_started=plan.outbox.tasks_started,
             submitted=submitted,
             cancelled=cancelled,
             caught_up=plan.caught_up,
@@ -337,14 +341,14 @@ class PipelineEngine:
             position = self.stores.pipeline.read_cursor(lock=True, session=session)
             self.leadership.check(session)
             for campaign in self.stores.campaigns.unfinished_campaigns(session=session):
-                corrected = self.stores.cases.recount_classes(campaign.campaign_id, session=session)
-                orphaned = unfinished_jobs_of_final_cases(session, campaign.campaign_id)
+                corrected = self.stores.tasks.recount_classes(campaign.campaign_id, session=session)
+                orphaned = unfinished_jobs_of_final_tasks(session, campaign.campaign_id)
                 intents = self.stores.pipeline.intents_without_job(campaign.campaign_id, session=session)
-                outbox.cancel(orphaned, "its case ended before the engine restarted")
+                outbox.cancel(orphaned, "its task ended before the engine restarted")
                 detail = {"cursor": [position.tx_id, position.event_id], "intents": len(intents), "recounted_classes": [record.class_id for record in corrected], "orphaned_jobs": len(orphaned)}
                 self._event(session, campaign.campaign_id, CampaignEventKind.ENGINE_STARTED, detail)
                 if corrected:
-                    logger.warning("Campaign %s: class counts repaired from the cases for %s", campaign.campaign_id, ", ".join(record.class_id for record in corrected))
+                    logger.warning("Campaign %s: class counts repaired from the tasks for %s", campaign.campaign_id, ", ".join(record.class_id for record in corrected))
         self._check_every_class = True
         return outbox
 
@@ -359,7 +363,7 @@ class PipelineEngine:
             self.leadership.check(session)
             campaigns = self.stores.campaigns.unfinished_campaigns(session=session)
             self.contexts.refresh(campaigns)
-            machine = CaseMachine(self.stores, session, self.contexts, plan.outbox)
+            machine = TaskMachine(self.stores, session, self.contexts, plan.outbox)
             batch = self.stores.pipeline.events_after(position, self.settings.batch_size, EVENT_KINDS, session=session)
             for event in batch.events:
                 self._apply_event(machine, session, event)
@@ -373,23 +377,23 @@ class PipelineEngine:
         plan.caught_up = len(batch.events) < self.settings.batch_size
         return plan
 
-    def _apply_event(self, machine: CaseMachine, session: Session, event: PipelineJobEvent) -> None:
+    def _apply_event(self, machine: TaskMachine, session: Session, event: PipelineJobEvent) -> None:
         saved = machine.outbox.snapshot()
         try:
             with session.begin_nested():
                 machine.apply(event)
         except Exception as error:
-            logger.exception("Job event %s of case %s could not be processed; the case is quarantined", event.event_id, event.pipeline_job.case_id)
+            logger.exception("Job event %s of task %s could not be processed; the task is quarantined", event.event_id, event.pipeline_job.task_id)
             machine.outbox.restore(saved)
             with session.begin_nested():
-                case = self.stores.cases.get_case(event.pipeline_job.case_id, session=session)
-                context = self.contexts.get(event.pipeline_job.campaign_id, session, None if case is None else case.config_version)
-                if case is not None and context is not None and not case.state.is_final:
-                    machine.end(context, case, CaseState.FAILED, f"the engine could not process event {event.event_id} of job {event.job_id}: {type(error).__name__}: {error}")
+                task = self.stores.tasks.get_task(event.pipeline_job.task_id, session=session)
+                context = self.contexts.get(event.pipeline_job.campaign_id, session, None if task is None else task.config_version)
+                if task is not None and context is not None and not task.state.is_final:
+                    machine.end(context, task, TaskState.FAILED, f"the engine could not process event {event.event_id} of job {event.job_id}: {type(error).__name__}: {error}")
 
     # Converging a campaign
 
-    def _converge(self, machine: CaseMachine, session: Session, campaign: CampaignRecord, worker_nodes: Sequence[WorkerNodeAvailability], plan: StepPlan, now: datetime) -> None:
+    def _converge(self, machine: TaskMachine, session: Session, campaign: CampaignRecord, worker_nodes: Sequence[WorkerNodeAvailability], plan: StepPlan, now: datetime) -> None:
         campaign_id = campaign.campaign_id
         if campaign.desired_state == CampaignDesiredState.STOPPED:
             self._stop(machine, session, campaign)
@@ -402,8 +406,8 @@ class PipelineEngine:
                 return
         context = self.contexts.get(campaign_id, session)
         self._select(machine, session, context)
-        if not self.stores.cases.list_classes(campaign_id, [CampaignClassState.OPEN], session=session):
-            classes = self.stores.cases.list_classes(campaign_id, session=session)
+        if not self.stores.tasks.list_classes(campaign_id, [CampaignClassState.OPEN], session=session):
+            classes = self.stores.tasks.list_classes(campaign_id, session=session)
             self._set_actual(
                 session,
                 campaign,
@@ -438,15 +442,15 @@ class PipelineEngine:
             return self._set_actual(session, campaign, target, None, kind)
         return campaign
 
-    def _advance(self, machine: CaseMachine, session: Session, context: CampaignContext, worker_nodes: Sequence[WorkerNodeAvailability], now: datetime) -> None:
-        """A running or draining campaign: the stall check, the end of a drain, the stop conditions, new cases."""
+    def _advance(self, machine: TaskMachine, session: Session, context: CampaignContext, worker_nodes: Sequence[WorkerNodeAvailability], now: datetime) -> None:
+        """A running or draining campaign: the stall check, the end of a drain, the stop conditions, new root tasks."""
         campaign_id = context.campaign_id
         queued = self.stores.pipeline.queued_jobs_by_stage(campaign_id, session=session)
         campaign = self._check_stall(session, context, context.campaign, queued, worker_nodes, now)
         if campaign.actual_state == CampaignActualState.STALLED:
             return
         if campaign.desired_state == CampaignDesiredState.DRAINING:
-            if self.stores.cases.count_cases(campaign_id, [CaseState.ACTIVE], session=session) == 0:
+            if self.stores.tasks.count_tasks(campaign_id, [TaskState.ACTIVE], session=session) == 0:
                 self._set_actual(session, campaign, CampaignActualState.PAUSED, DRAINED, CampaignEventKind.PAUSED, {"reason": DRAINED})
             return
         reason = self._stop_condition(session, context, now)
@@ -457,7 +461,7 @@ class PipelineEngine:
             return
         if campaign.origin == CampaignOrigin.LIVE_SESSION:
             return  # a recorded live session of an earlier release: nothing runs for it
-        self._start_cases(machine, session, context, queued, worker_nodes)
+        self._start_tasks(machine, session, context, queued, worker_nodes)
 
     def _start_campaign(self, session: Session, campaign: CampaignRecord, now: datetime) -> Optional[CampaignRecord]:
         pinned = dict(campaign.pinned_fingerprints)
@@ -470,65 +474,74 @@ class PipelineEngine:
         target = _target_of(campaign.desired_state)
         return self._set_actual(session, campaign, target, None, CampaignEventKind.STARTED, {"pinned_fingerprints": len(pinned), "desired_state": campaign.desired_state.value})
 
-    def _stop(self, machine: CaseMachine, session: Session, campaign: CampaignRecord) -> None:
+    def _stop(self, machine: TaskMachine, session: Session, campaign: CampaignRecord) -> None:
         campaign_id = campaign.campaign_id
         context = self.contexts.get(campaign_id, session)
-        active = self.stores.cases.list_cases(campaign_id, states=[CaseState.ACTIVE], session=session)
-        for case in active:
-            machine.cancel(context, case, STOPPED_REASON)
-        for record in self.stores.cases.list_classes(campaign_id, [CampaignClassState.OPEN], session=session):
-            self.stores.cases.set_class_state(campaign_id, record.class_id, CampaignClassState.ABANDONED, STOPPED_REASON, session=session)
+        active = self.stores.tasks.list_tasks(campaign_id, states=[TaskState.ACTIVE], session=session)
+        for task in active:
+            machine.cancel(self.contexts.get(campaign_id, session, task.config_version) or context, task, STOPPED_REASON)
+        for record in self.stores.tasks.list_classes(campaign_id, [CampaignClassState.OPEN], session=session):
+            self.stores.tasks.set_class_state(campaign_id, record.class_id, CampaignClassState.ABANDONED, STOPPED_REASON, session=session)
             self._event(session, campaign_id, CampaignEventKind.CLASS_ABANDONED, {"reason": STOPPED_REASON}, record.class_id)
         unfinished = self._unfinished_jobs(session, campaign_id)
         machine.outbox.cancel(unfinished, STOPPED_REASON)
         if unfinished:
             return  # stopped once the cancels are through, on a later tick
-        self._set_actual(session, campaign, CampaignActualState.STOPPED, None, CampaignEventKind.STOPPED, {"cancelled_cases": len(active)})
+        self._set_actual(session, campaign, CampaignActualState.STOPPED, None, CampaignEventKind.STOPPED, {"cancelled_tasks": len(active)})
         self._unrunnable_since.pop(campaign_id, None)
 
-    def _select(self, machine: CaseMachine, session: Session, context: CampaignContext) -> None:
-        """The coverage controller over the classes whose cases changed (every class on the first tick)."""
+    def _select(self, machine: TaskMachine, session: Session, context: CampaignContext) -> None:
+        """The coverage controller over the classes whose tasks changed (every class on the first tick)."""
         campaign_id = context.campaign_id
         if self._check_every_class:
-            class_ids = [record.class_id for record in self.stores.cases.list_classes(campaign_id, [CampaignClassState.OPEN], session=session)]
+            class_ids = [record.class_id for record in self.stores.tasks.list_classes(campaign_id, [CampaignClassState.OPEN], session=session)]
         else:
             class_ids = sorted(class_id for touched_campaign, class_id in machine.outbox.touched_classes if touched_campaign == campaign_id)
         for class_id in class_ids:
-            # a case quarantined while it was being completed changes the decision, so the class is decided again
+            # a task quarantined while it was being completed changes the decision, so the class is decided again
             while not self._decide_class(machine, session, context, class_id):
                 pass
 
-    def _decide_class(self, machine: CaseMachine, session: Session, context: CampaignContext, class_id: str) -> bool:
-        """Applies the coverage controller's decision to one class; False when a case could not be completed."""
+    def _decide_class(self, machine: TaskMachine, session: Session, context: CampaignContext, class_id: str) -> bool:
+        """Applies the coverage controller's decision to one class; False when a task could not be completed."""
         campaign_id = context.campaign_id
-        record = self.stores.cases.get_class(campaign_id, class_id, session=session)
+        record = self.stores.tasks.get_class(campaign_id, class_id, session=session)
         if record is None or record.state != CampaignClassState.OPEN:
             return True
-        cases = self.stores.cases.list_cases(campaign_id, class_id, session=session)
-        decision = decide_class(cases, record.quota)
-        by_id = {case.case_id: case for case in cases}
-        if not all(self._complete(machine, session, context, by_id[case_id]) for case_id in decision.complete):
+        ready = self.stores.tasks.list_tasks(campaign_id, class_id, [TaskState.ACTIVE], [PipelineStage.VERDICT], session=session)
+        counts = self.stores.tasks.step_counts(campaign_id, session=session).get(class_id, {})
+        roots_planned = len(context.graph.roots(class_id, record.replicas))
+        roots_started = self.stores.tasks.started_roots(campaign_id, session=session).get(class_id, 0)
+        decision = decide_fec(ready, counts, context.graph.planned(class_id, record.replicas), roots_planned, roots_started)
+        by_id = {task.task_id: task for task in ready}
+        if not all(self._complete(machine, session, by_id[task_id]) for task_id in decision.complete):
             return False
-        for case_id in decision.cancel:
-            machine.cancel(context, self.stores.cases.get_case(case_id, session=session), "above the FEC's quota")
         if decision.close is not None:
-            self.stores.cases.set_class_state(campaign_id, class_id, decision.close, decision.reason, session=session)
+            merged = None
+            if class_id == EXPLORATION_CLASS_ID and context.graph.explores:
+                merged = machine.merge_explored(context)
+            self.stores.tasks.set_class_state(campaign_id, class_id, decision.close, decision.reason, session=session)
             kind = CLASS_EVENT_KINDS[decision.close]
-            self._event(session, campaign_id, kind, {"reason": decision.reason, "cancelled_cases": len(decision.cancel)}, class_id)
+            detail: Dict[str, Any] = {"reason": decision.reason}
+            if merged is not None:
+                detail["fecs"] = merged
+            self._event(session, campaign_id, kind, detail, class_id)
         return True
 
-    def _complete(self, machine: CaseMachine, session: Session, context: CampaignContext, case) -> bool:
-        """Completes a ready case in a savepoint; one whose verdicts cannot be written is quarantined instead."""
+    def _complete(self, machine: TaskMachine, session: Session, task) -> bool:
+        """Completes a ready task in a savepoint; one whose verdict cannot be written is quarantined instead."""
+        context = self.contexts.get(task.campaign_id, session, task.config_version)
         saved = machine.outbox.snapshot()
         try:
             with session.begin_nested():
-                machine.complete(context, case)
+                machine.complete(context, task)
             return True
         except Exception as error:
-            logger.exception("Case %s could not be completed; it is quarantined", case.case_id)
+            logger.exception("Task %s could not be completed; it is quarantined", task.task_id)
             machine.outbox.restore(saved)
             with session.begin_nested():
-                machine.end(context, self.stores.cases.get_case(case.case_id, session=session), CaseState.FAILED, f"its monitor result summaries could not be written: {type(error).__name__}: {error}")
+                current = self.stores.tasks.get_task(task.task_id, session=session)
+                machine.end(context, current, TaskState.FAILED, f"its monitor result summary could not be written: {type(error).__name__}: {error}")
             return False
 
     def _check_stall(self, session: Session, context: CampaignContext, campaign: CampaignRecord, queued, worker_nodes: Sequence[WorkerNodeAvailability], now: datetime) -> CampaignRecord:
@@ -575,9 +588,9 @@ class PipelineEngine:
     def _stop_condition(self, session: Session, context: CampaignContext, now: datetime) -> Optional[str]:
         stop = context.config.policy.stop
         campaign_id = context.campaign_id
-        # max_tasks counts the tasks of the first step (max_cases before format 4); until the task engine, each case is one
+        # max_tasks counts the root tasks started (max_cases before format 4, where each was a case)
         max_tasks = context.config.max_tasks
-        if max_tasks is not None and self.stores.cases.count_cases(campaign_id, session=session) >= max_tasks:
+        if max_tasks is not None and sum(self.stores.tasks.started_roots(campaign_id, session=session).values()) >= max_tasks:
             if context.config.has_step_tries:
                 return f"{max_tasks} tasks of the first step started (max_tasks)"
             return f"{max_tasks} cases started (max_cases)"
@@ -606,8 +619,9 @@ class PipelineEngine:
                 slots[stage] = total
         return slots
 
-    def _start_cases(self, machine: CaseMachine, session: Session, context: CampaignContext, queued, worker_nodes: Sequence[WorkerNodeAvailability] = ()) -> None:
-        classes = self.stores.cases.list_classes(context.campaign_id, [CampaignClassState.OPEN], session=session)
+    def _start_tasks(self, machine: TaskMachine, session: Session, context: CampaignContext, queued, worker_nodes: Sequence[WorkerNodeAvailability] = ()) -> None:
+        """Starts the next root tasks of the open classes under backpressure, max_tasks and the per-tick limit."""
+        classes = self.stores.tasks.list_classes(context.campaign_id, [CampaignClassState.OPEN], session=session)
         exploring = [record for record in classes if record.class_id == EXPLORATION_CLASS_ID] if context.graph.explores else []
         if exploring:
             classes = exploring  # the campaign's other classes come from the exploration
@@ -617,35 +631,36 @@ class PipelineEngine:
         # The caps follow the cluster as it is now: a config's numbers are from when it was written, and worker nodes join and leave
         caps = ClusterCaps(context.config.resources.queue_depth, self._stage_slots(context, worker_nodes))
         backpressure = Backpressure(caps, dict(queued), first_stage)
-        room = min(backpressure.room_for_new_cases(), self.settings.max_new_cases_per_tick)
-        max_tasks = context.config.max_tasks  # max_cases before format 4; each case is a task of the first step
+        room = min(backpressure.room_for_new_tasks(), self.settings.max_new_tasks_per_tick)
+        started = self.stores.tasks.started_roots(context.campaign_id, session=session)
+        max_tasks = context.config.max_tasks  # root tasks; max_cases before format 4, where each was a case
         if max_tasks is not None:
-            room = min(room, max_tasks - self.stores.cases.count_cases(context.campaign_id, session=session))
+            room = min(room, max_tasks - sum(started.values()))
         if room <= 0:
             return
-        planned = plan_new_cases(classes, next_case_indexes(session, context.campaign_id), room)
-        machine.start_cases(context, planned)
+        planned = plan_root_tasks(classes, lambda record: context.graph.roots(record.class_id, record.replicas), started, room)
+        machine.start_roots(context, planned)
 
     # Submissions
 
     def _pending_submissions(self, session: Session, outbox: StepOutbox) -> List[PlannedSubmission]:
-        """Intents to submit; an intent whose case or campaign ended first is retired (and its job cancelled, if one exists)."""
+        """Intents to submit; an intent whose task or campaign ended first is retired (and its job cancelled, if one exists)."""
         intents = self.stores.pipeline.intents_without_job(session=session)
-        states = case_states(session, [intent.case_id for intent in intents])
+        states = task_states(session, [intent.task_id for intent in intents])
         planned = []
         for intent in intents:
             context = self.contexts.get(intent.campaign_id, session)
-            state = states.get(intent.case_id)
+            state = states.get(intent.task_id)
             if context is None or state is None or state.is_final or intent.submission is None:
                 job_id = job_id_by_key(session, intent.idempotency_key)
                 if job_id is None:
                     delete_intent(session, intent.idempotency_key)
                 else:
                     self.stores.pipeline.link_job(intent.idempotency_key, job_id, session=session)
-                    outbox.cancel([job_id], f"case {intent.case_id} ended before its job was linked")
+                    outbox.cancel([job_id], f"task {intent.task_id} ended before its job was linked")
                 continue
             hold = context.campaign.desired_state == CampaignDesiredState.PAUSED
-            planned.append(PlannedSubmission(intent.campaign_id, intent.case_id, intent.idempotency_key, JobSubmission.model_validate(intent.submission), hold))
+            planned.append(PlannedSubmission(intent.campaign_id, intent.task_id, intent.idempotency_key, JobSubmission.model_validate(intent.submission), hold))
         return planned
 
     async def _submit_all(self, submissions: Sequence[PlannedSubmission]) -> int:
@@ -675,7 +690,7 @@ class PipelineEngine:
         return len(links)
 
     def _link(self, links: Sequence[tuple], refused: Sequence[tuple]) -> Set[str]:
-        """Links submitted jobs to their intents and ends the cases of refused ones; returns the campaigns it changed."""
+        """Links submitted jobs to their intents and ends the tasks of refused ones; returns the campaigns it changed."""
         outbox = StepOutbox()
         self._changed = set()
         with self.stores.transaction() as session:
@@ -688,13 +703,13 @@ class PipelineEngine:
             if not refused:
                 return set()
             self.contexts.refresh(self.stores.campaigns.unfinished_campaigns(session=session))
-            machine = CaseMachine(self.stores, session, self.contexts, outbox)
+            machine = TaskMachine(self.stores, session, self.contexts, outbox)
             for planned, error in refused:
                 delete_intent(session, planned.idempotency_key)
-                case = self.stores.cases.get_case(planned.case_id, session=session)
-                context = self.contexts.get(planned.campaign_id, session, None if case is None else case.config_version)
-                if case is not None and context is not None and not case.state.is_final:
-                    machine.end(context, case, CaseState.FAILED, f"the control node refused the {planned.submission.job_type.value} job: {error}")
+                task = self.stores.tasks.get_task(planned.task_id, session=session)
+                context = self.contexts.get(planned.campaign_id, session, None if task is None else task.config_version)
+                if task is not None and context is not None and not task.state.is_final:
+                    machine.end(context, task, TaskState.FAILED, f"the control node refused the {planned.submission.job_type.value} job: {error}")
         return self._take_changes(outbox)
 
     async def _cancel_jobs(self, outbox: StepOutbox) -> int:
@@ -715,7 +730,7 @@ class PipelineEngine:
         self._changed.add(campaign_id)
 
     def _take_changes(self, outbox: StepOutbox) -> Set[str]:
-        """The campaigns the last transaction wrote to: events appended, cases of their classes moved."""
+        """The campaigns the last transaction wrote to: events appended, tasks of their classes moved."""
         changed = self._changed | {campaign_id for campaign_id, _ in outbox.touched_classes}
         self._changed = set()
         return changed

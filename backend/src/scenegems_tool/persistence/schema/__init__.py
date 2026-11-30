@@ -5,7 +5,7 @@ The migrations create exactly these tables; a test compares them.
     base.py             declarative base with constraint names, enum and timestamp columns
     worker_node_tables.py      worker node, worker_node_capability, worker_node_fingerprint and the worker node status
     job_tables.py       job, job_event and the job event kinds
-    campaign_tables.py  campaign, campaign_config_version, campaign_class, scenario_case, pipeline_job,
+    campaign_tables.py  campaign, campaign_config_version, campaign_class, campaign_task, pipeline_job,
                         pipeline_cursor, run_record, verdict, campaign_event, their states, kinds and steps
     artifact_tables.py  artifact, artifact_reference, calibration_result and the sha256 hex format
     setting_tables.py   cluster_domain (the cluster's domain configuration) and campaign_preset (saved presets)
@@ -24,15 +24,16 @@ from scenegems_tool.persistence.schema.campaign_tables import (
     CampaignKind,
     CampaignOrigin,
     CampaignRow,
-    CaseState,
+    CampaignTaskRow,
     MonitorImplementation,
     PipelineCursorRow,
     PipelineJobRow,
     PipelineStage,
     RunRecordRow,
     RunSource,
-    ScenarioCaseRow,
     StepKind,
+    TaskState,
+    TaskStep,
     TrajectoryGeneratorImplementation,
     TryOutcome,
     VerdictRow,
@@ -61,7 +62,7 @@ __all__ = [
     "CampaignOrigin",
     "CampaignPresetRow",
     "CampaignRow",
-    "CaseState",
+    "TaskState",
     "ClusterDomainRow",
     "JobEventKind",
     "JobEventRow",
@@ -77,9 +78,10 @@ __all__ = [
     "PipelineStage",
     "RunRecordRow",
     "RunSource",
-    "ScenarioCaseRow",
+    "CampaignTaskRow",
     "StepKind",
     "TrajectoryGeneratorImplementation",
+    "TaskStep",
     "TryOutcome",
     "VerdictRow",
     "VerdictState",

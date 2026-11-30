@@ -11,8 +11,8 @@ from scenegems_tool.cluster.protocol.artifacts import ArtifactKind, ArtifactRef
 from scenegems_tool.cluster.protocol.jobs import JobOutcome, JobSubmission, JobType
 from scenegems_tool.cluster.protocol.messages import JobResult
 from scenegems_tool.cluster.protocol.routes import CAMPAIGNS_PATH, JOBS_PATH
-from scenegems_tool.persistence.schema import TrajectoryGeneratorImplementation
-from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewCase, NewRunRecord, WorkerNodeStore
+from scenegems_tool.persistence.schema import PipelineStage, TaskStep, TrajectoryGeneratorImplementation
+from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewRunRecord, NewTask, WorkerNodeStore
 from tests.scenegems_tool.cluster.control_node.api.test_campaign_routes import CLASS_A, YAML, small_config
 from tests.scenegems_tool.cluster.control_node.conftest import EXPECTED, KINEMATIC
 from tests.scenegems_tool.cluster.payloads import valid_payload
@@ -61,9 +61,15 @@ def _run_job(plane: ControlPlane, job_id: str, result: dict) -> None:
     plane.jobs.report_result(JobResult(lease_id=lease.lease_id, job_id=job_id, idempotency_key=lease.job.idempotency_key, outcome=JobOutcome.SUCCEEDED, result=result))
 
 
-def _run_record(stores, campaign_id: str, case_index: int = 0, **fields) -> int:
-    (case,) = stores.cases.create_cases(campaign_id, [NewCase(CLASS_A, case_index, 100 + case_index)])
-    record = stores.results.add_run_record(NewRunRecord(case.case_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {"mode": "replay"}, {}, case.seed, **fields))
+def _simulation_task(stores, campaign_id: str, replica: int):
+    """A simulation task of run 0, as the root of a campaign that starts with the simulation."""
+    (task,) = stores.tasks.create_tasks(campaign_id, [NewTask(CLASS_A, TaskStep.SIMULATION, replica, 100 + replica, run_index=0, stage=PipelineStage.SIMULATE)])
+    return task
+
+
+def _run_record(stores, campaign_id: str, replica: int = 0, **fields) -> int:
+    task = _simulation_task(stores, campaign_id, replica)
+    record = stores.results.add_run_record(NewRunRecord(task.task_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {"mode": "replay"}, {}, task.seed, **fields))
     return record.run_record_id
 
 
@@ -72,7 +78,7 @@ def _path(campaign_id: str, run_record_id: int) -> str:
 
 
 def _key(campaign_id: str, attempt: int = 1, sha256: str = STATE_LOG["sha256"]) -> str:
-    """The frames key of a state log in a campaign of these tests, whose cases run with config version 1."""
+    """The frames key of a state log in a campaign of these tests, whose tasks run with config version 1."""
     return frames_key(campaign_id, 1, sha256, attempt)
 
 
@@ -127,8 +133,8 @@ def test_a_run_without_a_kept_state_log_is_refused(client, stores, campaign):
     without = _run_record(stores, campaign["campaign_id"])
     response = client.post(_path(campaign["campaign_id"], without))
     assert response.status_code == 409 and "has no state log" in response.json()["detail"]
-    (case,) = stores.cases.create_cases(campaign["campaign_id"], [NewCase(CLASS_A, 1, 101)])
-    gone = stores.results.add_run_record(NewRunRecord(case.case_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {}, {}, 1, artifacts={"state_log": "c" * 64})).run_record_id
+    task = _simulation_task(stores, campaign["campaign_id"], 1)
+    gone = stores.results.add_run_record(NewRunRecord(task.task_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {}, {}, 1, artifacts={"state_log": "c" * 64})).run_record_id
     response = client.post(_path(campaign["campaign_id"], gone))
     assert response.status_code == 409 and "no longer stored" in response.json()["detail"]
 
@@ -205,7 +211,7 @@ def test_retry_without_a_request_submits_the_first_job_and_a_running_job_is_kept
 def test_the_newest_job_is_found_among_the_keys_of_the_same_state_log_only(client, plane, stores, campaign, frames_path):
     for sha256 in ("d" * 64, "e" * 64):
         stores.artifacts.insert_if_absent(sha256, "trajectories", 4096, "application/json")
-    others = [_run_record(stores, campaign["campaign_id"], case_index=index, artifacts={"state_log": sha256}) for index, sha256 in ((1, "d" * 64), (2, "e" * 64))]
+    others = [_run_record(stores, campaign["campaign_id"], replica=index, artifacts={"state_log": sha256}) for index, sha256 in ((1, "d" * 64), (2, "e" * 64))]
     mine = client.post(frames_path).json()
     _fail_job(plane, mine["job"]["job_id"])
     for other in others:
@@ -217,10 +223,10 @@ def test_the_newest_job_is_found_among_the_keys_of_the_same_state_log_only(clien
 
 def test_the_repeats_of_a_run_with_one_state_log_share_one_frames_job(client, plane, stores, campaign):
     stores.artifacts.insert_if_absent(STATE_LOG["sha256"], "trajectories", 4096, "application/json")
-    (case,) = stores.cases.create_cases(campaign["campaign_id"], [NewCase(CLASS_A, 0, 100)])
+    task = _simulation_task(stores, campaign["campaign_id"], 0)
     repeats = [
         stores.results.add_run_record(
-            NewRunRecord(case.case_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {"mode": "replay"}, {}, case.seed, repeat_index=repeat, artifacts={"state_log": STATE_LOG["sha256"]})
+            NewRunRecord(task.task_id, 0, TrajectoryGeneratorImplementation.STRAIGHT, True, {"mode": "replay"}, {}, task.seed, repeat_index=repeat, artifacts={"state_log": STATE_LOG["sha256"]})
         ).run_record_id
         for repeat in range(3)
     ]
