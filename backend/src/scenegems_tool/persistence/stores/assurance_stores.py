@@ -15,17 +15,17 @@ from scenegems_tool.persistence.database import transaction as database_transact
 from scenegems_tool.persistence.stores.artifact_records import ArtifactRecordStore
 from scenegems_tool.persistence.stores.calibration_store import CalibrationStore
 from scenegems_tool.persistence.stores.campaign_store import CampaignStore
-from scenegems_tool.persistence.stores.case_store import CaseStore
 from scenegems_tool.persistence.stores.pipeline_store import PipelineStore
 from scenegems_tool.persistence.stores.result_store import ResultStore
 from scenegems_tool.persistence.stores.setting_stores import CampaignPresetStore, DomainStore
+from scenegems_tool.persistence.stores.task_store import TaskStore
 
 
 @dataclass(frozen=True)
 class AssuranceStores:
     session_factory: sessionmaker[Session]
     campaigns: CampaignStore
-    cases: CaseStore
+    tasks: TaskStore
     pipeline: PipelineStore
     results: ResultStore
     artifacts: ArtifactRecordStore
@@ -38,7 +38,7 @@ class AssuranceStores:
         return cls(
             session_factory=session_factory,
             campaigns=CampaignStore(session_factory, clock),
-            cases=CaseStore(session_factory, clock),
+            tasks=TaskStore(session_factory, clock),
             pipeline=PipelineStore(session_factory, clock),
             results=ResultStore(session_factory, clock),
             artifacts=ArtifactRecordStore(session_factory, clock),

@@ -2,7 +2,7 @@
 format: 4
 name: "Trajectory planning check without simulation"
 description: >-
-  Two cases of every two- and three-vessel FEC through scene and trajectory generation, with the
+  Two scene replicas of every two- and three-vessel FEC through scene and trajectory generation, with the
   planned trajectories judged by the post hoc monitor. Checks the planner on its own, without the
   time a simulation takes.
 steps: [scene_generation, trajectory_generation]

@@ -1,16 +1,20 @@
-"""Campaigns, their classes and cases, the jobs of each case, and what the runs produced.
+"""Campaigns, their classes (FECs) and tasks, the jobs of each task, and what the runs produced.
 
 A campaign runs one immutable, versioned config over a set of classes (functional
-scenarios), each with a quota of cases. A case is one scenario of one class, numbered per
-class, with a seed derived from the campaign seed. The pipeline engine moves each case
-through its stages; pipeline_job links a case to the jobs it submitted, one row per try of
-each task (try_index; from config format 4 on a failed or timed-out task starts over in the
-same case as a new try), and pipeline_cursor is how far the engine has read the job events. Run
-records and verdicts are the results, one per case and run (and repeat, for run records).
+scenarios). Each class holds a tree of tasks (campaign_task): a task is one replica of one
+step for one FEC, with its own seed and its own tries. The first step's tasks are the roots
+(the class's replicas; the exploration's, one per scope and replica); a task that succeeds
+spawns the next step's replicas as its children, and the simulation has one child per run
+config and replica. A task's path names it within its FEC (2/1/0.3: scene replica 2,
+trajectories replica 1, run 0 replica 3). The pipeline engine moves each task through its
+stages; pipeline_job links a task to the jobs it submitted, one row per try (try_index; from
+config format 4 on a failed or timed-out task starts over as a new try), and pipeline_cursor
+is how far the engine has read the job events. Run records (one per repeat of a simulation
+task) and verdicts (one per judged task) are the results.
 
-A campaign runs a consecutive part of the chain scene generation, trajectory generation,
-simulation (Phase 6). Its kind says whether it is a campaign or a workbench entry (a run
-of one step) and its origin who made it. A case's input is the content its first step
+A campaign runs a consecutive part of the chain design space exploration, scene generation,
+trajectory generation, simulation. Its kind says whether it is a campaign or a workbench entry
+(a run of one step) and its origin who made it. A root task's input is the content its step
 takes (a functional scenario, a scene or trajectories); verdicts carry the step they judge.
 """
 
@@ -19,7 +23,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Float, ForeignKey, ForeignKeyConstraint, Identity, Index, Integer, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from scenegems_tool.persistence.schema.artifact_tables import SHA256_HEX_LENGTH, sha256_hex_check
@@ -85,15 +89,24 @@ class CampaignActualState(str, Enum):
 
 class CampaignClassState(str, Enum):
     OPEN = "open"
-    COMPLETE = "complete"  # its quota of complete cases is known
-    PARTIAL = "partial"  # its quota of cases ended, fewer of them complete
-    ABANDONED = "abandoned"  # the campaign stopped before its cases ended
+    COMPLETE = "complete"  # every planned task of every step is complete
+    PARTIAL = "partial"  # no task is active any more, and some were lost (or never reached under a lost parent)
+    ABANDONED = "abandoned"  # the campaign stopped before its tasks ended
+
+
+class TaskStep(str, Enum):
+    """The step a task runs, as the config names it (assurance.campaign.campaign_config.CampaignStep has the same values)."""
+
+    DESIGN_SPACE_EXPLORATION = "design_space_exploration"
+    SCENE_GENERATION = "scene_generation"
+    TRAJECTORY_GENERATION = "trajectory_generation"
+    SIMULATION = "simulation"
 
 
 class PipelineStage(str, Enum):
-    """The stages of a case. Every stage but verdict runs as a job; verdict is written by the engine."""
+    """The stages of a task. Every stage but verdict runs as a job; verdict is written by the engine."""
 
-    EXPLORE_DESIGN_SPACE = "explore_design_space"  # the exploration case only: the design_space_exploration job that finds the campaign's FECs
+    EXPLORE_DESIGN_SPACE = "explore_design_space"  # an exploration task: the design_space_exploration job that finds FECs within one scope
     GENERATE_SCENE = "generate_scene"
     MONITOR_SCENE = "monitor_scene"  # post_hoc monitor over the scene as a one-scene log
     GENERATE_TRAJECTORIES = "generate_trajectories"
@@ -104,16 +117,21 @@ class PipelineStage(str, Enum):
     VERDICT = "verdict"
 
 
-class CaseState(str, Enum):
+class TaskState(str, Enum):
     ACTIVE = "active"  # started, in flight
-    COMPLETE = "complete"  # every run has its verdict
-    DROPPED = "dropped"  # invalid scene or no complete trajectory on the last try; not replaced
-    FAILED = "failed"  # a job failed on the last try (or for good); quarantined with the error, not replaced
-    CANCELLED = "cancelled"  # above the quota, or the campaign stopped
+    COMPLETE = "complete"  # its output exists and its verdict, when its step is monitored, is written
+    DROPPED = "dropped"  # no usable output on its last try (an invalid scene, no complete trajectories, no FEC); not replaced
+    FAILED = "failed"  # a job failed on the last try (or for good), or its monitor did; quarantined with the error, not replaced
+    CANCELLED = "cancelled"  # the campaign stopped
 
     @property
     def is_final(self) -> bool:
-        return self != CaseState.ACTIVE
+        return self != TaskState.ACTIVE
+
+    @property
+    def is_lost(self) -> bool:
+        """Dropped or failed: the task ended without what its step was to give."""
+        return self in (TaskState.DROPPED, TaskState.FAILED)
 
 
 class TrajectoryGeneratorImplementation(str, Enum):
@@ -205,23 +223,26 @@ class CampaignConfigVersionRow(Base):
 
 
 class CampaignClassRow(Base):
-    """One class of a campaign, its content pinned by hash, with its quota and its counts.
+    """One class (FEC) of a campaign, its content pinned by hash, with the replicas of its first step and its counts.
 
-    A campaign that explores the design space has the class exploration (the exploration itself, one case, no
-    vessels) from its creation and gets a class explored/<index> per FEC the exploration finds.
+    A campaign that explores the design space has the class exploration (the exploration itself: one
+    task per scope and replica, no vessels) from its creation and gets a class explored/<index> per FEC
+    its tasks found, merged by content hash once they all ended; found_by names the exploration tasks
+    that found it.
 
-    The counts follow the case states (the case store updates them with every case change):
-    complete counts complete cases, dropped counts dropped and failed ones, in flight counts
-    active ones. A class starts quota cases and replaces none: it is complete when they all
-    complete, partial when they have all ended and fewer completed.
+    replicas is the number of root tasks the class starts (per scope, for the exploration class). The
+    counts follow the states of the class's tasks of every step (the task store updates them with every
+    change): complete counts complete tasks, dropped counts dropped and failed ones, in flight counts
+    active ones. A class replaces no task: it is complete when every planned task of every step
+    completed, partial when no task is active any more and some were lost.
     """
 
     __tablename__ = "campaign_class"
     __table_args__ = (
         CheckConstraint(sha256_hex_check("content_hash"), name="content_hash_is_sha256_hex"),
-        CheckConstraint("quota >= 1", name="quota_positive"),
+        CheckConstraint("replicas >= 1", name="replicas_positive"),
         CheckConstraint("vessel_count >= 0 AND obstacle_count >= 0", name="counts_of_the_scenario"),  # 0 vessels: the class of a design space exploration itself
-        CheckConstraint("complete_count >= 0 AND dropped_count >= 0 AND in_flight_count >= 0", name="case_counts_not_negative"),
+        CheckConstraint("complete_count >= 0 AND dropped_count >= 0 AND in_flight_count >= 0", name="task_counts_not_negative"),
         CheckConstraint("state = 'open' OR finished_at IS NOT NULL", name="finished_when_closed"),
         Index("ix_campaign_class_campaign_id_state", "campaign_id", "state"),
     )
@@ -231,48 +252,68 @@ class CampaignClassRow(Base):
     content_hash: Mapped[str] = mapped_column(String(SHA256_HEX_LENGTH))
     vessel_count: Mapped[int] = mapped_column(Integer)
     obstacle_count: Mapped[int] = mapped_column(Integer)
-    quota: Mapped[int] = mapped_column(Integer)
+    replicas: Mapped[int] = mapped_column(Integer)  # the root tasks it starts (per scope, for the exploration class)
     complete_count: Mapped[int] = mapped_column(Integer)
     dropped_count: Mapped[int] = mapped_column(Integer)
     in_flight_count: Mapped[int] = mapped_column(Integer)
     state: Mapped[CampaignClassState] = mapped_column(enum_column(CampaignClassState, "state"))
     state_reason: Mapped[Optional[str]] = mapped_column(Text)
+    # An explored FEC: the exploration tasks that found it, in scope, replica and index order ({task_id, path, scope_index, replica_index, index})
+    found_by: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(utc_timestamp())
     updated_at: Mapped[datetime] = mapped_column(utc_timestamp())
     finished_at: Mapped[Optional[datetime]] = mapped_column(utc_timestamp())
 
 
-class ScenarioCaseRow(Base):
-    __tablename__ = "scenario_case"
+class CampaignTaskRow(Base):
+    """One task: one replica of one step for one FEC, a node of the FEC's tree of tasks.
+
+    path names it in its FEC, one segment per step from the root: the replica index, <scope>.<replica>
+    for an exploration, <run>.<replica> for a simulation (2/1/0.3). path_key holds the same numbers,
+    so tasks sort in tree order. A root task (parent_id NULL) records its input; a task's output is
+    what its step made: the scene or the trajectory data (output_complete: whether the trajectories
+    are complete); an exploration's FECs and a simulation's run records are not outputs of this row.
+    """
+
+    __tablename__ = "campaign_task"
     __table_args__ = (
-        ForeignKeyConstraint(["campaign_id", "class_id"], ["campaign_class.campaign_id", "campaign_class.class_id"], name="fk_scenario_case_campaign_class", ondelete="CASCADE"),
-        UniqueConstraint("campaign_id", "class_id", "case_index"),
-        CheckConstraint("case_index >= 0", name="case_index_not_negative"),
+        ForeignKeyConstraint(["campaign_id", "class_id"], ["campaign_class.campaign_id", "campaign_class.class_id"], name="fk_campaign_task_campaign_class", ondelete="CASCADE"),
+        UniqueConstraint("campaign_id", "class_id", "path"),
+        CheckConstraint("replica_index >= 0", name="replica_index_not_negative"),
         CheckConstraint("seed >= 0", name="seed_not_negative"),
         CheckConstraint("version >= 1", name="version_positive"),
-        CheckConstraint(sha256_hex_check("scene_artifact", nullable=True), name="scene_artifact_is_sha256_hex"),
-        CheckConstraint(sha256_hex_check("trajectories_artifact", nullable=True), name="trajectories_artifact_is_sha256_hex"),
+        CheckConstraint("(step = 'design_space_exploration') = (scope_index IS NOT NULL)", name="scope_of_an_exploration"),
+        CheckConstraint("(step = 'simulation') = (run_index IS NOT NULL)", name="run_of_a_simulation"),
+        CheckConstraint("(scope_index IS NULL OR scope_index >= 0) AND (run_index IS NULL OR run_index >= 0)", name="indexes_not_negative"),
+        CheckConstraint(sha256_hex_check("output_artifact", nullable=True), name="output_artifact_is_sha256_hex"),
         CheckConstraint(sha256_hex_check("input_artifact", nullable=True), name="input_artifact_is_sha256_hex"),
         CheckConstraint("(state = 'active') = (finished_at IS NULL)", name="finished_when_final"),
-        Index("ix_scenario_case_campaign_id_state", "campaign_id", "state"),
+        Index("ix_campaign_task_campaign_id_state", "campaign_id", "state"),
+        Index("ix_campaign_task_campaign_id_step_class_id", "campaign_id", "step", "class_id"),
+        Index("ix_campaign_task_parent_id", "parent_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign.id", ondelete="CASCADE"))
     class_id: Mapped[str] = mapped_column(String(256))
-    case_index: Mapped[int] = mapped_column(Integer)  # 0, 1, 2, ... per class
-    seed: Mapped[int] = mapped_column(BigInteger)  # from the campaign seed, the class id and the index
-    config_version: Mapped[int] = mapped_column(Integer)  # the config version the case started under
+    step: Mapped[TaskStep] = mapped_column(enum_column(TaskStep, "step"))
+    parent_id: Mapped[Optional[int]] = mapped_column(ForeignKey("campaign_task.id", ondelete="CASCADE"))  # None for a root task
+    path: Mapped[str] = mapped_column(String(256))  # 2/1/0.3
+    path_key: Mapped[List[int]] = mapped_column(ARRAY(Integer))  # [2, 1, 0, 3]: the path's numbers, for tree order
+    replica_index: Mapped[int] = mapped_column(Integer)  # 0, 1, ... among its siblings of the same step (and scope or run)
+    scope_index: Mapped[Optional[int]] = mapped_column(Integer)  # an exploration's scope
+    run_index: Mapped[Optional[int]] = mapped_column(Integer)  # a simulation's run config
+    seed: Mapped[int] = mapped_column(BigInteger)  # case_seed for a root, replica_seed from its parent's otherwise
+    config_version: Mapped[int] = mapped_column(Integer)  # the config version the task started under
     stage: Mapped[PipelineStage] = mapped_column(enum_column(PipelineStage, "stage"))
-    state: Mapped[CaseState] = mapped_column(enum_column(CaseState, "state"))
+    state: Mapped[TaskState] = mapped_column(enum_column(TaskState, "state"))
     version: Mapped[int] = mapped_column(Integer)  # raised by every change, for optimistic updates
-    # What the first configured step takes: a functional scenario given as content, a scene or trajectories; None for catalog classes
+    # What a root task's step takes: a functional scenario given as content, a scene or trajectories; None for catalog classes and later tasks
     input_artifact: Mapped[Optional[str]] = mapped_column(String(SHA256_HEX_LENGTH))
-    input_source: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB)  # where the input came from: {campaign_id, case_id, step} or {file}
-    scene_artifact: Mapped[Optional[str]] = mapped_column(String(SHA256_HEX_LENGTH))
-    trajectories_artifact: Mapped[Optional[str]] = mapped_column(String(SHA256_HEX_LENGTH))  # the generator's output, input to every run
-    trajectories_complete: Mapped[Optional[bool]] = mapped_column(Boolean)
-    progress: Mapped[Dict[str, Any]] = mapped_column(JSONB)  # the engine's per-run bookkeeping
+    input_source: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB)  # where the input came from: {campaign_id, task_id (case_id before format 4), step} or {file}
+    output_artifact: Mapped[Optional[str]] = mapped_column(String(SHA256_HEX_LENGTH))  # the scene or the trajectory data the task made
+    output_complete: Mapped[Optional[bool]] = mapped_column(Boolean)  # a trajectory task's: whether its trajectories are complete
+    progress: Mapped[Dict[str, Any]] = mapped_column(JSONB)  # the engine's bookkeeping of the task's jobs
     reason: Mapped[Optional[str]] = mapped_column(Text)  # why it dropped out, failed or was cancelled
     created_at: Mapped[datetime] = mapped_column(utc_timestamp())
     updated_at: Mapped[datetime] = mapped_column(utc_timestamp())
@@ -280,7 +321,7 @@ class ScenarioCaseRow(Base):
 
 
 class PipelineJobRow(Base):
-    """One try of a job a case needs, written as an intent before submission and linked to the job after it.
+    """One try of a job a task needs, written as an intent before submission and linked to the job after it.
 
     The engine writes the intent with its idempotency key first, so a crash between the
     intent and the submission resubmits under the same key, which the job store
@@ -295,7 +336,7 @@ class PipelineJobRow(Base):
         CheckConstraint("(job_id IS NULL) = (submitted_at IS NULL)", name="submitted_when_linked"),
         CheckConstraint("try_index >= 0", name="try_index_not_negative"),
         CheckConstraint("outcome IS NULL OR job_id IS NOT NULL", name="judged_when_linked"),
-        Index("ix_pipeline_job_case_id", "case_id"),
+        Index("ix_pipeline_job_task_id", "task_id"),
         Index("ix_pipeline_job_campaign_id_stage", "campaign_id", "stage"),
         Index("ix_pipeline_job_intents", "campaign_id", "id", postgresql_where=text("job_id IS NULL")),
     )
@@ -303,9 +344,9 @@ class PipelineJobRow(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(String(256), unique=True)  # also the job's idempotency key
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign.id", ondelete="CASCADE"))
-    case_id: Mapped[int] = mapped_column(ForeignKey("scenario_case.id", ondelete="CASCADE"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("campaign_task.id", ondelete="CASCADE"))
     stage: Mapped[PipelineStage] = mapped_column(enum_column(PipelineStage, "stage"))
-    run_index: Mapped[Optional[int]] = mapped_column(Integer)  # for the per-run stages
+    run_index: Mapped[Optional[int]] = mapped_column(Integer)  # for the per-run stages: the simulation task's run
     repeat_index: Mapped[Optional[int]] = mapped_column(Integer)
     try_index: Mapped[int] = mapped_column(Integer, server_default=text("0"))  # 0 for the first try of the task
     submission: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB)  # the JobSubmission to send, kept until the job is linked
@@ -334,11 +375,11 @@ class PipelineCursorRow(Base):
 
 
 class RunRecordRow(Base):
-    """One simulation run of a case: everything needed to repeat it and to trust it."""
+    """One simulation run, a repeat of a simulation task: everything needed to repeat it and to trust it."""
 
     __tablename__ = "run_record"
     __table_args__ = (
-        UniqueConstraint("case_id", "run_index", "repeat_index"),
+        UniqueConstraint("task_id", "repeat_index"),
         CheckConstraint("run_index >= 0 AND repeat_index >= 0", name="indexes_not_negative"),
         CheckConstraint("seed >= 0", name="seed_not_negative"),
         CheckConstraint("steps IS NULL OR steps >= 0", name="steps_not_negative"),
@@ -346,10 +387,10 @@ class RunRecordRow(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    case_id: Mapped[int] = mapped_column(ForeignKey("scenario_case.id", ondelete="CASCADE"))
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign.id", ondelete="CASCADE"))  # the case's, for queries
-    class_id: Mapped[str] = mapped_column(String(256))  # the case's, for queries
-    run_index: Mapped[int] = mapped_column(Integer)  # the run of the config's execution section
+    task_id: Mapped[int] = mapped_column(ForeignKey("campaign_task.id", ondelete="CASCADE"))
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign.id", ondelete="CASCADE"))  # the task's, for queries
+    class_id: Mapped[str] = mapped_column(String(256))  # the task's, for queries
+    run_index: Mapped[int] = mapped_column(Integer)  # the run of the config's execution section: the task's
     repeat_index: Mapped[int] = mapped_column(Integer)
     source: Mapped[RunSource] = mapped_column(enum_column(RunSource, "source"))
     # None when the trajectories came from an input item or a live session
@@ -371,11 +412,11 @@ class RunRecordRow(Base):
 
 
 class VerdictRow(Base):
-    """The judgement of one step of a case by its monitor: of the scene, of the trajectories, or of one run."""
+    """The judgement of one task by its monitor: of its scene, of its trajectories, or of its run."""
 
     __tablename__ = "verdict"
     __table_args__ = (
-        UniqueConstraint("case_id", "step", "run_index"),
+        UniqueConstraint("task_id"),
         CheckConstraint("run_index >= 0", name="run_index_not_negative"),
         CheckConstraint("step = 'simulation' OR run_index = 0", name="one_verdict_per_generation_step"),
         CheckConstraint("(state = 'unmonitored') = (monitor = 'empty')", name="unmonitored_by_the_empty_monitor"),
@@ -387,11 +428,11 @@ class VerdictRow(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    case_id: Mapped[int] = mapped_column(ForeignKey("scenario_case.id", ondelete="CASCADE"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("campaign_task.id", ondelete="CASCADE"))
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaign.id", ondelete="CASCADE"))
     class_id: Mapped[str] = mapped_column(String(256))
     step: Mapped[StepKind] = mapped_column(enum_column(StepKind, "step"))
-    run_index: Mapped[int] = mapped_column(Integer)  # 0 for the scene and trajectory steps
+    run_index: Mapped[int] = mapped_column(Integer)  # 0 for the scene and trajectory steps, the simulation task's run otherwise
     run_record_id: Mapped[Optional[int]] = mapped_column(ForeignKey("run_record.id", ondelete="SET NULL"))  # the run judged
     state: Mapped[VerdictState] = mapped_column(enum_column(VerdictState, "state"))
     monitor: Mapped[MonitorImplementation] = mapped_column(enum_column(MonitorImplementation, "monitor"))

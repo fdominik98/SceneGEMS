@@ -6,7 +6,7 @@ actual state is final (stopped or completed) changes no more.
 
 A campaign's kind (campaign or workbench entry) and origin come with its creation, outside
 its config, so they do not change the config hash. A final campaign can be deleted: its
-rows go, and with them the artifact references of the campaign, its cases and its runs, so
+rows go, and with them the artifact references of the campaign, its tasks and its runs, so
 the sweep frees what nothing else references.
 
 Every method takes an optional session (see store_session).
@@ -33,13 +33,13 @@ from scenegems_tool.persistence.schema import (
     CampaignKind,
     CampaignOrigin,
     CampaignRow,
+    CampaignTaskRow,
     RunRecordRow,
-    ScenarioCaseRow,
     VerdictRow,
 )
 from scenegems_tool.persistence.schema.artifact_tables import require_sha256_hex
 from scenegems_tool.persistence.stores.artifact_records import drop_references
-from scenegems_tool.persistence.stores.campaign_records import EXPLORATION_CLASS_ID, CampaignEventRecord, CampaignRecord, CampaignTotals, ClassSpec, ConfigVersionRecord
+from scenegems_tool.persistence.stores.campaign_records import CampaignEventRecord, CampaignRecord, CampaignTotals, ClassSpec, ConfigVersionRecord
 from scenegems_tool.persistence.stores.store_session import session_scope
 
 
@@ -121,11 +121,12 @@ class CampaignStore:
                     content_hash=spec.content_hash,
                     vessel_count=spec.vessel_count,
                     obstacle_count=spec.obstacle_count,
-                    quota=spec.quota,
+                    replicas=spec.replicas,
                     complete_count=0,
                     dropped_count=0,
                     in_flight_count=0,
                     state=CampaignClassState.OPEN,
+                    found_by=None if spec.found_by is None else [dict(entry) for entry in spec.found_by],
                     created_at=now,
                     updated_at=now,
                 )
@@ -175,24 +176,22 @@ class CampaignStore:
             return scope.execute(self._campaign_filtered(select(func.count()).select_from(CampaignRow), actual_states, kinds, origins, q)).scalar_one()
 
     def campaign_totals(self, campaign_ids: Collection[str], *, session: Optional[Session] = None) -> Dict[str, CampaignTotals]:
-        """Per campaign: its cases by state and its verdicts by step and state, in two queries for a whole page of campaigns.
+        """Per campaign: its tasks by step and state and its verdicts by step and state, in two queries for a whole page of campaigns.
 
-        The cases are the scenarios' cases: the one case of a design space exploration is not counted.
-        Every campaign asked for gets an entry, empty when it has no cases (or does not exist).
+        Every campaign asked for gets an entry, empty when it has no tasks (or does not exist).
         """
         ids = sorted(set(campaign_ids))
         totals: Dict[str, CampaignTotals] = {campaign_id: CampaignTotals() for campaign_id in ids}
         if not ids:
             return totals
         with session_scope(self._sessions, session) as scope:
-            # The case of the design space exploration is no scenario's case: the outputs and the findings leave it out as well (step_outputs_query)
-            cases = (
-                select(ScenarioCaseRow.campaign_id, ScenarioCaseRow.state, func.count())
-                .where(ScenarioCaseRow.campaign_id.in_(ids), ScenarioCaseRow.class_id != EXPLORATION_CLASS_ID)
-                .group_by(ScenarioCaseRow.campaign_id, ScenarioCaseRow.state)
+            tasks = (
+                select(CampaignTaskRow.campaign_id, CampaignTaskRow.step, CampaignTaskRow.state, func.count())
+                .where(CampaignTaskRow.campaign_id.in_(ids))
+                .group_by(CampaignTaskRow.campaign_id, CampaignTaskRow.step, CampaignTaskRow.state)
             )
-            for campaign_id, state, count in scope.execute(cases):
-                totals[campaign_id].cases[state] = count
+            for campaign_id, step, state, count in scope.execute(tasks):
+                totals[campaign_id].tasks.setdefault(step, {})[state] = count
             verdicts = (
                 select(VerdictRow.campaign_id, VerdictRow.step, VerdictRow.state, func.count())
                 .where(VerdictRow.campaign_id.in_(ids))
@@ -302,9 +301,9 @@ class CampaignStore:
     # Deletion
 
     def delete_campaign(self, campaign_id: str, *, session: Optional[Session] = None) -> List[str]:
-        """Deletes a final campaign with its config versions, classes, cases, jobs links, run records, verdicts and events.
+        """Deletes a final campaign with its config versions, classes, tasks, jobs links, run records, verdicts and events.
 
-        The artifact references the campaign, its cases and its runs hold go in the same
+        The artifact references the campaign, its tasks and its runs hold go in the same
         transaction; returns the hashes they referenced, sorted. Their artifacts stay until the
         sweep finds them unreferenced, so an artifact another campaign references survives.
         Raises UnknownCampaign, or CampaignStateConflict while the campaign is not final.
@@ -314,12 +313,12 @@ class CampaignStore:
             row = self._require(scope, campaign_id, lock=True)
             if not row.actual_state.is_final:
                 raise CampaignStateConflict(f"campaign {campaign_id} is {row.actual_state.value}; only a stopped or completed campaign can be deleted")
-            case_ids = select(cast(ScenarioCaseRow.id, String)).where(ScenarioCaseRow.campaign_id == campaign_id).scalar_subquery()
+            task_ids = select(cast(CampaignTaskRow.id, String)).where(CampaignTaskRow.campaign_id == campaign_id).scalar_subquery()
             run_ids = select(cast(RunRecordRow.id, String)).where(RunRecordRow.campaign_id == campaign_id).scalar_subquery()
             held = or_(
                 ArtifactReferenceRow.campaign_id == campaign_id,
                 (ArtifactReferenceRow.holder_kind == ArtifactHolderKind.CAMPAIGN) & (ArtifactReferenceRow.holder_id == campaign_id),
-                (ArtifactReferenceRow.holder_kind == ArtifactHolderKind.CASE) & ArtifactReferenceRow.holder_id.in_(case_ids),
+                (ArtifactReferenceRow.holder_kind == ArtifactHolderKind.TASK) & ArtifactReferenceRow.holder_id.in_(task_ids),
                 (ArtifactReferenceRow.holder_kind == ArtifactHolderKind.RUN) & ArtifactReferenceRow.holder_id.in_(run_ids),
             )
             released = drop_references(scope, [held], now)

@@ -2,7 +2,7 @@
 format: 4
 name: "Four-vessel encounters on the kinematic layer"
 description: >-
-  One case of every four-vessel FEC (84 FECs) through the whole chain with a kinematic replay
+  One scene of every four-vessel FEC (84 FECs) through the whole chain with a kinematic replay
   and the post hoc monitor. A heavier run for crowded waters: scene and trajectory generation take
   longer, so both timeouts are raised.
 steps: [scene_generation, trajectory_generation, simulation]

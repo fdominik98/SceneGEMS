@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, TextIO
 
 from scenegems_tool.assurance.cli.api_client import ApiError, OperatorApi
-from scenegems_tool.assurance.cli.render import OUTPUT_HEADERS, campaign_row, campaign_summary, coverage_table, findings_summary, output_row, table
+from scenegems_tool.assurance.cli.render import OUTPUT_HEADERS, TASK_HEADERS, campaign_row, campaign_summary, coverage_table, findings_summary, output_row, table, task_row, task_summary
 from scenegems_tool.cluster.protocol.routes import ARTIFACTS_PATH, CAMPAIGNS_PATH
 
 FINAL_STATES = ("stopped", "completed")
@@ -73,26 +73,34 @@ def delete(session: Session, arguments: Namespace) -> int:
     return 0
 
 
-def outputs(session: Session, arguments: Namespace) -> int:
-    found = session.api.get(campaign_path(arguments.campaign, "/outputs"), step=arguments.step, state=arguments.state, fec_id=arguments.fec_id, limit=arguments.limit, offset=arguments.offset)
+def tasks(session: Session, arguments: Namespace) -> int:
+    """The tasks of a campaign; with --step, the step's tasks with their outputs and monitor results."""
+    found = session.api.get(
+        campaign_path(arguments.campaign, "/tasks"),
+        step=arguments.step,
+        state=arguments.state,
+        fec_id=arguments.fec_id,
+        parent_id=arguments.parent_id,
+        limit=arguments.limit,
+        offset=arguments.offset,
+    )
     if not found:
-        session.say(f"no {arguments.step} outputs")
+        session.say(f"no {arguments.step} tasks" if arguments.step else "no tasks")
         return 0
-    session.say(table(OUTPUT_HEADERS, [output_row(o) for o in found]))
+    if arguments.step:
+        session.say(table(OUTPUT_HEADERS, [output_row(row) for row in found]))
+    else:
+        session.say(table(TASK_HEADERS, [task_row(row) for row in found]))
+    return 0
+
+
+def task(session: Session, arguments: Namespace) -> int:
+    session.say(task_summary(session.api.get(campaign_path(arguments.campaign, f"/tasks/{arguments.task_id}"))))
     return 0
 
 
 def findings(session: Session, arguments: Namespace) -> int:
     session.say(findings_summary(session.api.get(campaign_path(arguments.campaign, "/findings"), step=arguments.step)))
-    return 0
-
-
-def cases(session: Session, arguments: Namespace) -> int:
-    found = session.api.get(campaign_path(arguments.campaign, "/cases"), fec_id=arguments.fec_id, state=arguments.state, stage=arguments.stage, limit=arguments.limit, offset=arguments.offset)
-    if not found:
-        session.say("no cases")
-        return 0
-    session.say(table(["FEC", "index", "case", "stage", "state", "seed", "reason"], [[c["fec_id"], c["case_index"], c["case_id"], c["stage"], c["state"], c["seed"], c["reason"]] for c in found]))
     return 0
 
 
@@ -107,8 +115,8 @@ def verdicts(session: Session, arguments: Namespace) -> int:
     if not found:
         session.say("no monitor result summaries")
         return 0
-    rows = [[v["fec_id"], v["case_id"], v["run_index"], v["state"], ";".join(v["failed_rules"]), v["first_failure_time_s"], v["sensitive"]] for v in found]
-    session.say(table(["FEC", "case", "run", "state", "failed rules", "first failure s", "sensitive"], rows))
+    rows = [[v["fec_id"], v["task_id"], v["path"], v["step"], v["run_index"], v["state"], ";".join(v["failed_rules"]), v["first_failure_time_s"], v["sensitive"]] for v in found]
+    session.say(table(["FEC", "task", "path", "step", "run", "state", "failed rules", "first failure s", "sensitive"], rows))
     return 0
 
 

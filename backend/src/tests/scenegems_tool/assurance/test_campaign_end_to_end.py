@@ -3,9 +3,10 @@ installed from the release bundle's chart into k3d, campaigns through every stag
 restart in the middle.
 
 The cluster is deployed as the deployment tool deploys it (local_cluster.py: values from the roles, the chart
-installed with helm and waited for). One campaign has 20 cases (five two-vessel classes at quota 4) with straight
+installed with helm and waited for). One campaign has five two-vessel FECs with 4 scene replicas each, straight
 trajectories and three runs: replay with the post-hoc monitor, USV Navigation with the live monitor, replay with the
-empty monitor. A second, small campaign uses the monitor-driven RRT. Once some cases are complete the control node's
+empty monitor (per FEC 4 scene, 4 trajectory and 12 simulation tasks). A second, small campaign in format 1 uses the
+monitor-driven RRT. Once some tasks are complete the control node's
 pod is deleted (its Deployment scaled to none) and stays away until every lease has expired, then a new pod is
 created (scaled to one again); both campaigns must finish with their books in order. The operator API is reached
 through a port forward to the service control-node-api, opened again after the restart, as the console reaches it.
@@ -35,7 +36,8 @@ WORKER_NODE_PARAMETERS = {
 }
 STRAIGHT_CLASSES = [f"2vessel_0obstacle_scenarios/fec{index}" for index in range(5)]
 RRT_CLASSES = [f"2vessel_0obstacle_scenarios/fec{index}" for index in (5, 6)]
-QUOTA = 4
+REPLICAS = 4  # the scene generation's
+TASKS_PER_FEC = REPLICAS * (2 + 3)  # a scene and a trajectory task per replica, and a simulation task per run
 RUNS = ["replay_post_hoc", "usv_navigation_live", "replay_empty"]
 
 STRAIGHT_CAMPAIGN = f"""
@@ -44,7 +46,7 @@ name: local rehearsal, straight
 scope:
   - fecs: [{", ".join(STRAIGHT_CLASSES)}]
 scene_generation:
-  replicas: {QUOTA}
+  replicas: {REPLICAS}
   failure_budget: 8
 trajectories:
   generator: straight
@@ -219,7 +221,7 @@ def test_campaigns_through_every_stage_survive_a_control_node_restart(cluster, a
     straight = _create(api, STRAIGHT_CAMPAIGN)
     rrt = _create(api, RRT_CAMPAIGN)
 
-    _wait_for(lambda: _campaign(api, straight["campaign_id"])["totals"]["complete"] >= 6, 1200, "six complete cases before the restart", every_s=5)
+    _wait_for(lambda: _campaign(api, straight["campaign_id"])["totals"]["complete"] >= 18, 1200, "eighteen complete tasks before the restart", every_s=5)
     _restart_control_node_after_the_leases_expired(cluster, api)
 
     finished = {}
@@ -231,27 +233,27 @@ def test_campaigns_through_every_stage_survive_a_control_node_restart(cluster, a
             every_s=5,
         )
 
-    # The straight campaign: every class complete with exactly its quota, one verdict per case and run
+    # The straight campaign: every FEC complete with every planned task, one verdict per simulation task
     view = finished[straight["campaign_id"]]
     assert view["actual_state"] == "completed"
-    assert {entry["fec_id"]: (entry["state"], entry["complete"]) for entry in view["fecs"]} == {class_id: ("complete", QUOTA) for class_id in STRAIGHT_CLASSES}
+    assert {entry["fec_id"]: (entry["state"], entry["complete"]) for entry in view["fecs"]} == {class_id: ("complete", TASKS_PER_FEC) for class_id in STRAIGHT_CLASSES}
     verdicts = _all(api, f"/cluster/campaigns/{straight['campaign_id']}/verdicts")
-    assert len(verdicts) == len(STRAIGHT_CLASSES) * QUOTA * len(RUNS)
+    assert len(verdicts) == len(STRAIGHT_CLASSES) * REPLICAS * len(RUNS)
     states_by_run = {run_index: {verdict["state"] for verdict in verdicts if verdict["run_index"] == run_index} for run_index in range(len(RUNS))}
     assert states_by_run[0] <= {"passed", "failed"} and states_by_run[1] <= {"passed", "failed"} and states_by_run[2] == {"unmonitored"}
     assert {verdict["monitor"] for verdict in verdicts} == {"post_hoc", "live", "empty"}
-    cases = _all(api, f"/cluster/campaigns/{straight['campaign_id']}/cases")
-    assert all(case["state"] in ("complete", "dropped", "failed", "cancelled") for case in cases)  # nothing left active
-    assert sum(case["state"] == "complete" for case in cases) == len(STRAIGHT_CLASSES) * QUOTA
-    # A run record is written when its simulation ends: each complete case has exactly one per run, the
-    # rest belong to cases that were cut
+    tasks = _all(api, f"/cluster/campaigns/{straight['campaign_id']}/tasks")
+    assert all(task["state"] in ("complete", "dropped", "failed", "cancelled") for task in tasks)  # nothing left active
+    assert sum(task["state"] == "complete" for task in tasks) == len(STRAIGHT_CLASSES) * TASKS_PER_FEC
+    # A run record is written when its simulation ends: each complete simulation task has exactly one, the
+    # rest belong to tasks that were cut
     records = _all(api, f"/cluster/campaigns/{straight['campaign_id']}/run-records")
     assert all(record["state_digest"] for record in records)
-    assert len({(record["case_id"], record["run_index"], record["repeat_index"]) for record in records}) == len(records)
-    case_states = {case["case_id"]: case["state"] for case in cases}
-    complete_runs = sorted((record["case_id"], record["run_index"]) for record in records if case_states[record["case_id"]] == "complete")
-    assert complete_runs == sorted((case_id, run_index) for case_id, state in case_states.items() if state == "complete" for run_index in range(len(RUNS)))
-    assert {case_states[record["case_id"]] for record in records} <= {"complete", "cancelled"}
+    assert len({(record["task_id"], record["repeat_index"]) for record in records}) == len(records)
+    simulations = {task["task_id"]: task for task in tasks if task["step"] == "simulation"}
+    complete_runs = sorted((record["task_id"], record["run_index"]) for record in records if simulations[record["task_id"]]["state"] == "complete")
+    assert complete_runs == sorted((task_id, task["run_index"]) for task_id, task in simulations.items() if task["state"] == "complete")
+    assert {simulations[record["task_id"]]["state"] for record in records} <= {"complete", "cancelled"}
     events = _all(api, f"/cluster/campaigns/{straight['campaign_id']}/events")
     # The engine first started before the campaign existed, so its one engine_started is the restart's
     kinds = [event["kind"] for event in events]
@@ -267,8 +269,8 @@ def test_campaigns_through_every_stage_survive_a_control_node_restart(cluster, a
         left = [job for job in _all(api, "/cluster/jobs", state=state) if job["idempotency_key"].startswith("campaign:")]
         assert left == [], f"{len(left)} campaign jobs are still {state}"
 
-    # The RRT campaign finished too; a class ends partial when its case's searches find no complete plan
+    # The RRT campaign finished too; a FEC ends partial when its trajectory task's searches find no complete plan
     view = finished[rrt["campaign_id"]]
     assert view["actual_state"] == "completed"
     assert all(entry["state"] in ("complete", "partial") for entry in view["fecs"])
-    assert all(entry["complete"] == 1 for entry in view["fecs"] if entry["state"] == "complete")
+    assert all(entry["complete"] == 3 for entry in view["fecs"] if entry["state"] == "complete"), "a format 1 case runs as a chain of three tasks"

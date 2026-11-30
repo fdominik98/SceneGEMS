@@ -1,10 +1,10 @@
-"""Run records and verdicts of the cases, the coverage summary per class and the findings per step.
+"""Run records and verdicts of the tasks, the coverage summary per class and step and the findings per step.
 
 Writes are idempotent per key, so the engine may process an event twice: a second run
-record for the same case, run and repeat, or a second verdict for the same case, step and
-run, returns the stored one unchanged. The campaign and class of a result are copied from
-its case, for the API's queries. A verdict judges one step: the scene and the trajectories
-once per case (run index 0), the simulation once per run.
+record for the same task and repeat, or a second verdict for the same task, returns the
+stored one unchanged. The campaign and class of a result are copied from its task, for the
+API's queries. A verdict judges one task: a scene task's scene, a trajectory task's
+trajectories (run index 0) or a simulation task's run (its run index).
 
 Every method takes an optional session (see store_session).
 """
@@ -12,24 +12,26 @@ Every method takes an optional session (see store_session).
 import statistics
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, get_args
 
-from sqlalchemy import and_, case, column, distinct, extract, func, select, true
+from sqlalchemy import and_, case, column, extract, func, select, true
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from scenegems_tool.persistence.clock import Clock, utc_now
 from scenegems_tool.persistence.schema import (
     CampaignClassRow,
+    CampaignTaskRow,
     JobRow,
     MonitorImplementation,
     PipelineJobRow,
+    PipelineStage,
     RunRecordRow,
-    ScenarioCaseRow,
     StepKind,
+    TaskState,
+    TaskStep,
     VerdictRow,
     VerdictState,
 )
 from scenegems_tool.persistence.schema.artifact_tables import require_sha256_hex
-from scenegems_tool.persistence.stores.case_store import FIRST_STAGE_OF_STEP, UnknownCase, dropped_at_step, output_hash_of, step_outputs_query
 from scenegems_tool.persistence.stores.result_records import (
     ClassCoverage,
     ClassFindings,
@@ -41,10 +43,15 @@ from scenegems_tool.persistence.stores.result_records import (
     VerdictRecord,
 )
 from scenegems_tool.persistence.stores.store_session import session_scope
+from scenegems_tool.persistence.stores.task_store import UnknownTask, output_hash_of, task_filtered, task_outputs_query
 
 FAILED_RULE_SEPARATOR = ": "  # a verdict's failed rule reads "<relation>: <rule>"
-VerdictSort = Literal["fec_id", "state", "first_failure_time_s", "step", "run_index", "case_index", "created_at"]
+VerdictSort = Literal["fec_id", "state", "first_failure_time_s", "step", "run_index", "path", "created_at"]
 VERDICT_SORTS: Tuple[str, ...] = get_args(VerdictSort)  # the whitelist of list_verdicts' sort
+# The task step of each verdict step, and the stage its main job runs at
+TASK_STEP_OF = {StepKind.SCENE: TaskStep.SCENE_GENERATION, StepKind.TRAJECTORIES: TaskStep.TRAJECTORY_GENERATION, StepKind.SIMULATION: TaskStep.SIMULATION}
+FIRST_STAGE_OF_STEP = {StepKind.SCENE: PipelineStage.GENERATE_SCENE, StepKind.TRAJECTORIES: PipelineStage.GENERATE_TRAJECTORIES, StepKind.SIMULATION: PipelineStage.SIMULATE}
+TASK_COLUMNS = (CampaignTaskRow.path, CampaignTaskRow.replica_index)  # what a run record or verdict carries of its task
 
 
 def check_verdict(verdict: NewVerdict) -> None:
@@ -59,7 +66,7 @@ def check_verdict(verdict: NewVerdict) -> None:
         raise ValueError(f"a passed verdict has no failed rules, got {list(verdict.failed_rules)}")
     if verdict.step != StepKind.SIMULATION:
         if verdict.run_index != 0:
-            raise ValueError(f"the {verdict.step.value} step has one verdict per case, at run index 0, not {verdict.run_index}")
+            raise ValueError(f"a {verdict.step.value} task has one verdict, at run index 0, not {verdict.run_index}")
         if verdict.monitor == MonitorImplementation.LIVE:
             raise ValueError("the live monitor judges simulated runs only")
 
@@ -108,39 +115,37 @@ class ResultStore:
             require_sha256_hex(artifact_hash)
         values = dict(record.__dict__)
         with session_scope(self._sessions, session) as scope:
-            campaign_id, class_id = self._case_of(scope, record.case_id)
-            row_id = self._insert_once(scope, RunRecordRow, ["case_id", "run_index", "repeat_index"], dict(values, campaign_id=campaign_id, class_id=class_id, created_at=self._clock()))
-            row = scope.get(RunRecordRow, row_id) if row_id is not None else self._run_record_row(scope, record.case_id, record.run_index, record.repeat_index)
-            return RunRecord.from_row(row, self._case_index(scope, row.case_id))
+            campaign_id, class_id = self._task_of(scope, record.task_id)
+            row_id = self._insert_once(scope, RunRecordRow, ["task_id", "repeat_index"], dict(values, campaign_id=campaign_id, class_id=class_id, created_at=self._clock()))
+            row = scope.get(RunRecordRow, row_id) if row_id is not None else self._run_record_row(scope, record.task_id, record.repeat_index)
+            return RunRecord.from_row(row, *self._task_names(scope, row.task_id))
 
     def get_run_record(self, run_record_id: int, *, session: Optional[Session] = None) -> Optional[RunRecord]:
         with session_scope(self._sessions, session) as scope:
             row = scope.get(RunRecordRow, run_record_id)
-            return None if row is None else RunRecord.from_row(row, self._case_index(scope, row.case_id))
+            return None if row is None else RunRecord.from_row(row, *self._task_names(scope, row.task_id))
 
     def list_run_records(
         self,
         campaign_id: str,
         class_id: Optional[str] = None,
-        case_id: Optional[int] = None,
+        task_id: Optional[int] = None,
         run_index: Optional[int] = None,
         limit: Optional[int] = 100,
         offset: int = 0,
         *,
         session: Optional[Session] = None,
     ) -> List[RunRecord]:
-        """Run records of the campaign ordered by class, case, run and repeat, each with its case index."""
+        """Run records of the campaign ordered by class, task path and repeat, each with its task's path and replica index."""
         with session_scope(self._sessions, session) as scope:
-            query = self._filtered(
-                select(RunRecordRow, ScenarioCaseRow.case_index).join(ScenarioCaseRow, ScenarioCaseRow.id == RunRecordRow.case_id), RunRecordRow, campaign_id, class_id, case_id, run_index
-            )
-            query = query.order_by(RunRecordRow.class_id, ScenarioCaseRow.case_index, RunRecordRow.run_index, RunRecordRow.repeat_index).offset(offset).limit(limit)
-            return [RunRecord.from_row(row, case_index) for row, case_index in scope.execute(query)]
+            query = self._filtered(select(RunRecordRow, *TASK_COLUMNS).join(CampaignTaskRow, CampaignTaskRow.id == RunRecordRow.task_id), RunRecordRow, campaign_id, class_id, task_id, run_index)
+            query = query.order_by(RunRecordRow.class_id, CampaignTaskRow.path_key, RunRecordRow.repeat_index).offset(offset).limit(limit)
+            return [RunRecord.from_row(row, path, replica_index) for row, path, replica_index in scope.execute(query)]
 
-    def count_run_records(self, campaign_id: str, class_id: Optional[str] = None, case_id: Optional[int] = None, run_index: Optional[int] = None, *, session: Optional[Session] = None) -> int:
+    def count_run_records(self, campaign_id: str, class_id: Optional[str] = None, task_id: Optional[int] = None, run_index: Optional[int] = None, *, session: Optional[Session] = None) -> int:
         """How many run records list_run_records would return for the same filters without a page."""
         with session_scope(self._sessions, session) as scope:
-            return scope.execute(self._filtered(select(func.count()).select_from(RunRecordRow), RunRecordRow, campaign_id, class_id, case_id, run_index)).scalar_one()
+            return scope.execute(self._filtered(select(func.count()).select_from(RunRecordRow), RunRecordRow, campaign_id, class_id, task_id, run_index)).scalar_one()
 
     # Verdicts
 
@@ -148,20 +153,25 @@ class ResultStore:
         check_verdict(verdict)
         values = dict(verdict.__dict__, failed_rules=list(verdict.failed_rules))
         with session_scope(self._sessions, session) as scope:
-            campaign_id, class_id = self._case_of(scope, verdict.case_id)
-            row_id = self._insert_once(scope, VerdictRow, ["case_id", "step", "run_index"], dict(values, campaign_id=campaign_id, class_id=class_id, created_at=self._clock()))
+            campaign_id, class_id = self._task_of(scope, verdict.task_id)
+            row_id = self._insert_once(scope, VerdictRow, ["task_id"], dict(values, campaign_id=campaign_id, class_id=class_id, created_at=self._clock()))
             if row_id is None:
-                query = select(VerdictRow).where(VerdictRow.case_id == verdict.case_id, VerdictRow.step == verdict.step, VerdictRow.run_index == verdict.run_index)
-                row = scope.execute(query).scalar_one()
+                row = scope.execute(select(VerdictRow).where(VerdictRow.task_id == verdict.task_id)).scalar_one()
             else:
                 row = scope.get(VerdictRow, row_id)
-            return VerdictRecord.from_row(row, self._case_index(scope, row.case_id))
+            return VerdictRecord.from_row(row, *self._task_names(scope, row.task_id))
+
+    def verdict_of_task(self, task_id: int, *, session: Optional[Session] = None) -> Optional[VerdictRecord]:
+        """The verdict of a task; None while it has none."""
+        with session_scope(self._sessions, session) as scope:
+            row = scope.execute(select(VerdictRow).where(VerdictRow.task_id == task_id)).scalar_one_or_none()
+            return None if row is None else VerdictRecord.from_row(row, *self._task_names(scope, row.task_id))
 
     def list_verdicts(
         self,
         campaign_id: str,
         class_id: Optional[str] = None,
-        case_id: Optional[int] = None,
+        task_id: Optional[int] = None,
         state: Optional[VerdictState] = None,
         run_index: Optional[int] = None,
         sensitive: Optional[bool] = None,
@@ -173,9 +183,9 @@ class ResultStore:
         descending: bool = False,
         session: Optional[Session] = None,
     ) -> List[VerdictRecord]:
-        """Verdicts of the campaign, each with its case index; filter on class, case, state, run, sensitivity, step.
+        """Verdicts of the campaign, each with its task's path and replica index; filter on class, task, state, run, sensitivity, step.
 
-        The order is sort (fec_id: class, case, step and run, the default; or one of
+        The order is sort (fec_id: class, step and task path, the default; or one of
         VERDICT_SORTS), ascending or descending. A sort other than fec_id breaks ties by the
         default order and the verdict id, and nulls (first_failure_time_s) come last in
         either direction, so offset paging stays stable.
@@ -183,21 +193,21 @@ class ResultStore:
         if sort not in VERDICT_SORTS:
             raise ValueError(f"cannot sort verdicts by {sort}; use {', '.join(VERDICT_SORTS)}")
         with session_scope(self._sessions, session) as scope:
-            query = select(VerdictRow, ScenarioCaseRow.case_index).join(ScenarioCaseRow, ScenarioCaseRow.id == VerdictRow.case_id)
-            query = self._verdict_filtered(query, campaign_id, class_id, case_id, state, run_index, sensitive, step)
+            query = select(VerdictRow, *TASK_COLUMNS).join(CampaignTaskRow, CampaignTaskRow.id == VerdictRow.task_id)
+            query = self._verdict_filtered(query, campaign_id, class_id, task_id, state, run_index, sensitive, step)
             query = query.order_by(*self._verdict_order(sort, descending)).offset(offset).limit(limit)
-            return [VerdictRecord.from_row(row, case_index) for row, case_index in scope.execute(query)]
+            return [VerdictRecord.from_row(row, path, replica_index) for row, path, replica_index in scope.execute(query)]
 
     @staticmethod
     def _verdict_order(sort: str, descending: bool) -> list:
         step_order = case({StepKind.SCENE.value: 0, StepKind.TRAJECTORIES.value: 1}, value=VerdictRow.step, else_=2)
-        default_order = [VerdictRow.class_id, ScenarioCaseRow.case_index, step_order, VerdictRow.run_index]
+        default_order = [VerdictRow.class_id, step_order, CampaignTaskRow.path_key]
         keys = {
             "state": VerdictRow.state,
             "first_failure_time_s": VerdictRow.first_failure_time_s,
             "step": step_order,
             "run_index": VerdictRow.run_index,
-            "case_index": ScenarioCaseRow.case_index,
+            "path": CampaignTaskRow.path_key,
             "created_at": VerdictRow.created_at,
         }
         if sort == "fec_id":
@@ -212,7 +222,7 @@ class ResultStore:
         state: Optional[VerdictState] = None,
         *,
         class_id: Optional[str] = None,
-        case_id: Optional[int] = None,
+        task_id: Optional[int] = None,
         run_index: Optional[int] = None,
         sensitive: Optional[bool] = None,
         step: Optional[StepKind] = None,
@@ -220,13 +230,13 @@ class ResultStore:
     ) -> int:
         """How many verdicts list_verdicts would return for the same filters without a page."""
         with session_scope(self._sessions, session) as scope:
-            query = self._verdict_filtered(select(func.count()).select_from(VerdictRow), campaign_id, class_id, case_id, state, run_index, sensitive, step)
+            query = self._verdict_filtered(select(func.count()).select_from(VerdictRow), campaign_id, class_id, task_id, state, run_index, sensitive, step)
             return scope.execute(query).scalar_one()
 
     # Coverage
 
     def coverage(self, campaign_id: str, step: Optional[StepKind] = StepKind.SIMULATION, *, session: Optional[Session] = None) -> List[ClassCoverage]:
-        """Per class of the campaign, ordered by class id: state, quota, case counts and verdicts per run and state.
+        """Per class of the campaign, ordered by class id: state, replicas, task counts (in all, and per step and state) and verdicts per run and state.
 
         The verdicts are those of one step, the simulation's by default (None counts every step's).
         """
@@ -244,15 +254,24 @@ class ResultStore:
                 query = query.where(VerdictRow.step == step)
             for class_id, run_index, state, count in scope.execute(query):
                 verdicts[class_id].setdefault(run_index, {})[state] = count
+            tasks: Dict[str, Dict[TaskStep, Dict[TaskState, int]]] = {}
+            query = (
+                select(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state, func.count())
+                .where(CampaignTaskRow.campaign_id == campaign_id)
+                .group_by(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state)
+            )
+            for class_id, task_step, state, count in scope.execute(query):
+                tasks.setdefault(class_id, {}).setdefault(task_step, {})[state] = count
             return [
                 ClassCoverage(
                     class_id=row.class_id,
                     state=row.state,
-                    quota=row.quota,
+                    replicas=row.replicas,
                     complete=row.complete_count,
                     dropped=row.dropped_count,
                     in_flight=row.in_flight_count,
                     verdicts={run_index: dict(states) for run_index, states in sorted(verdicts[row.class_id].items())},
+                    tasks={task_step: dict(states) for task_step, states in tasks.get(row.class_id, {}).items()},
                 )
                 for row in classes
             ]
@@ -260,9 +279,9 @@ class ResultStore:
     # Findings
 
     def findings(self, campaign_id: str, step: StepKind, monitored: Optional[bool] = None, *, session: Optional[Session] = None) -> StepFindings:
-        """The summary of one step: its cases by state, outputs, verdicts, failed rules, classes and job durations.
+        """The summary of one step: its tasks by state, outputs, verdicts, failed rules, classes and job durations.
 
-        The cases are those that reached the step (as in CaseStore.list_outputs). monitored
+        The tasks are the step's (as in TaskStore.list_task_outputs). monitored
         comes from the campaign's config; when None, a step counts as monitored once it has a
         verdict of a monitor other than empty. An unmonitored step gets no verdicts and no
         failed rules (statistics only).
@@ -271,10 +290,10 @@ class ResultStore:
             if monitored is None:
                 query = select(func.count()).select_from(VerdictRow).where(VerdictRow.campaign_id == campaign_id, VerdictRow.step == step, VerdictRow.monitor != MonitorImplementation.EMPTY)
                 monitored = scope.execute(query).scalar_one() > 0
-            cases = {
-                state: count for state, count in scope.execute(step_outputs_query([ScenarioCaseRow.state, func.count(distinct(ScenarioCaseRow.id))], campaign_id, step).group_by(ScenarioCaseRow.state))
-            }
-            count, valid, complete = scope.execute(step_outputs_query(self._output_counts(step), campaign_id, step)).one()
+            task_step = TASK_STEP_OF[step]
+            query = task_filtered(select(CampaignTaskRow.state, func.count()), campaign_id, steps=[task_step]).group_by(CampaignTaskRow.state)
+            tasks = {state: number for state, number in scope.execute(query)}
+            count, valid, complete = scope.execute(task_outputs_query(self._output_counts(task_step), campaign_id, task_step)).one()
             verdicts: Dict[VerdictState, int] = {}
             failed_rules: Tuple[RuleFindings, ...] = ()
             encounter_types: Dict[str, int] = {}
@@ -288,7 +307,7 @@ class ResultStore:
             return StepFindings(
                 step=step,
                 monitored=monitored,
-                cases=cases,
+                tasks=tasks,
                 outputs_count=count or 0,
                 outputs_valid=valid or 0,
                 outputs_complete=complete or 0,
@@ -316,22 +335,22 @@ class ResultStore:
         return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
 
     @staticmethod
-    def _output_counts(step: StepKind) -> list:
-        """count, valid and complete over a step's output rows; a valid scene counts as complete."""
+    def _output_counts(step: TaskStep) -> list:
+        """count, valid and complete over a step's tasks with an output; a valid scene counts as complete."""
         output_hash = output_hash_of(step)
-        if step == StepKind.SIMULATION:
+        if step == TaskStep.SIMULATION:
             valid = output_hash.is_not(None)
             complete = and_(valid, RunRecordRow.trajectories_complete.is_(True))
         else:
-            valid = and_(output_hash.is_not(None), ~dropped_at_step(step))
-            complete = valid if step == StepKind.SCENE else and_(valid, ScenarioCaseRow.trajectories_complete.is_(True))
+            valid = and_(output_hash.is_not(None), CampaignTaskRow.state != TaskState.DROPPED)
+            complete = valid if step == TaskStep.SCENE_GENERATION else and_(valid, CampaignTaskRow.output_complete.is_(True))
         return [func.count(output_hash), func.sum(case((valid, 1), else_=0)), func.sum(case((complete, 1), else_=0))]
 
     @staticmethod
     def _class_findings(session: Session, campaign_id: str, step: StepKind, monitored: bool) -> Tuple[ClassFindings, ...]:
         class_ids = session.execute(select(CampaignClassRow.class_id).where(CampaignClassRow.campaign_id == campaign_id).order_by(CampaignClassRow.class_id)).scalars().all()
-        query = step_outputs_query([ScenarioCaseRow.class_id, func.count(distinct(ScenarioCaseRow.id))], campaign_id, step).group_by(ScenarioCaseRow.class_id)
-        cases = {class_id: count for class_id, count in session.execute(query)}
+        query = task_filtered(select(CampaignTaskRow.class_id, func.count()), campaign_id, steps=[TASK_STEP_OF[step]]).group_by(CampaignTaskRow.class_id)
+        tasks = {class_id: count for class_id, count in session.execute(query)}
         verdicts: Dict[str, Dict[VerdictState, int]] = {}
         if monitored:
             query = select(VerdictRow.class_id, VerdictRow.state, func.count()).where(VerdictRow.campaign_id == campaign_id, VerdictRow.step == step).group_by(VerdictRow.class_id, VerdictRow.state)
@@ -340,7 +359,7 @@ class ResultStore:
         return tuple(
             ClassFindings(
                 class_id=class_id,
-                cases=cases.get(class_id, 0),
+                tasks=tasks.get(class_id, 0),
                 passed=verdicts.get(class_id, {}).get(VerdictState.PASSED, 0),
                 failed=verdicts.get(class_id, {}).get(VerdictState.FAILED, 0),
             )
@@ -363,15 +382,17 @@ class ResultStore:
     # Helpers
 
     @staticmethod
-    def _case_of(session: Session, case_id: int) -> Tuple[str, str]:
-        found = session.execute(select(ScenarioCaseRow.campaign_id, ScenarioCaseRow.class_id).where(ScenarioCaseRow.id == case_id)).first()
+    def _task_of(session: Session, task_id: int) -> Tuple[str, str]:
+        found = session.execute(select(CampaignTaskRow.campaign_id, CampaignTaskRow.class_id).where(CampaignTaskRow.id == task_id)).first()
         if found is None:
-            raise UnknownCase(case_id)
+            raise UnknownTask(task_id)
         return found[0], found[1]
 
     @staticmethod
-    def _case_index(session: Session, case_id: int) -> Optional[int]:
-        return session.execute(select(ScenarioCaseRow.case_index).where(ScenarioCaseRow.id == case_id)).scalar_one_or_none()
+    def _task_names(session: Session, task_id: int) -> Tuple[Optional[str], Optional[int]]:
+        """The path and replica index of a task (None, None once it is gone)."""
+        found = session.execute(select(*TASK_COLUMNS).where(CampaignTaskRow.id == task_id)).first()
+        return (None, None) if found is None else (found[0], found[1])
 
     @classmethod
     def _verdict_filtered(
@@ -379,13 +400,13 @@ class ResultStore:
         query,
         campaign_id: str,
         class_id: Optional[str],
-        case_id: Optional[int],
+        task_id: Optional[int],
         state: Optional[VerdictState],
         run_index: Optional[int],
         sensitive: Optional[bool],
         step: Optional[StepKind] = None,
     ):
-        query = cls._filtered(query, VerdictRow, campaign_id, class_id, case_id, run_index)
+        query = cls._filtered(query, VerdictRow, campaign_id, class_id, task_id, run_index)
         if step is not None:
             query = query.where(VerdictRow.step == step)
         if state is not None:
@@ -400,17 +421,17 @@ class ResultStore:
         return session.execute(statement).scalar_one_or_none()
 
     @staticmethod
-    def _run_record_row(session: Session, case_id: int, run_index: int, repeat_index: int) -> RunRecordRow:
-        query = select(RunRecordRow).where(RunRecordRow.case_id == case_id, RunRecordRow.run_index == run_index, RunRecordRow.repeat_index == repeat_index)
+    def _run_record_row(session: Session, task_id: int, repeat_index: int) -> RunRecordRow:
+        query = select(RunRecordRow).where(RunRecordRow.task_id == task_id, RunRecordRow.repeat_index == repeat_index)
         return session.execute(query).scalar_one()
 
     @staticmethod
-    def _filtered(query, table, campaign_id: str, class_id: Optional[str], case_id: Optional[int], run_index: Optional[int]):
+    def _filtered(query, table, campaign_id: str, class_id: Optional[str], task_id: Optional[int], run_index: Optional[int]):
         query = query.where(table.campaign_id == campaign_id)
         if class_id is not None:
             query = query.where(table.class_id == class_id)
-        if case_id is not None:
-            query = query.where(table.case_id == case_id)
+        if task_id is not None:
+            query = query.where(table.task_id == task_id)
         if run_index is not None:
             query = query.where(table.run_index == run_index)
         return query

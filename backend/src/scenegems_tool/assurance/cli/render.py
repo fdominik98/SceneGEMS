@@ -47,12 +47,13 @@ def campaign_summary(campaign: Dict[str, Any]) -> str:
         verdicts = ", ".join(f"{state} {count}" for state, count in sorted(totals["verdicts"].items())) or "none yet"
         partial = totals.get("fecs_partial", 0)  # absent from an older control node
         lines.append(f"FECs {totals['fecs']}: open {totals['fecs_open']}, complete {totals['fecs_complete']}, partial {partial}, abandoned {totals['fecs_abandoned']}")
-        lines.append(f"cases: {totals['complete']} complete of quota {totals['quota']}, {totals['dropped']} dropped, {totals['in_flight']} in flight")
+        lines.append(f"tasks: {totals['complete']} complete, {totals['dropped']} lost, {totals['in_flight']} in flight; {totals['replicas']} first-step replicas")
         lines.append(f"monitor result summaries: {verdicts}")
     return "\n".join(lines)
 
 
-OUTPUT_HEADERS = ["FEC", "index", "case", "state", "valid", "complete", "run", "repeat", "monitor result summary", "artifact", "from"]
+OUTPUT_HEADERS = ["FEC", "task", "path", "seed", "state", "valid", "complete", "repeats", "monitor result summary", "artifact", "from"]
+TASK_HEADERS = ["FEC", "task", "step", "path", "seed", "stage", "state", "reason"]
 
 
 def _short(sha256: Optional[str]) -> Optional[str]:
@@ -60,40 +61,70 @@ def _short(sha256: Optional[str]) -> Optional[str]:
 
 
 def _source(source: Optional[Dict[str, Any]]) -> Optional[str]:
-    """Where an output's input came from: campaign and case, the file, or a deleted entry."""
+    """Where a task's input came from: campaign and task (case before format 4), the file, or a deleted entry."""
     if source is None:
         return None
     if "campaign_id" in source:
-        return f"{source['campaign_id']}#{source.get('case_id')}"
+        maker = source.get("task_id", source.get("case_id"))
+        return f"{source['campaign_id']}#{maker}"
     return source.get("file", "deleted")
 
 
+def _verdict_text(verdict: Optional[Dict[str, Any]]) -> Optional[str]:
+    return None if verdict is None else verdict["state"] + (f" ({';'.join(verdict['failed_rules'])})" if verdict["failed_rules"] else "")
+
+
+def task_row(task: Dict[str, Any]) -> List[Any]:
+    return [task["fec_id"], task["task_id"], task["step"], task["path"], task["seed"], task["stage"], task["state"], task["reason"]]
+
+
 def output_row(output: Dict[str, Any]) -> List[Any]:
-    verdict = output.get("verdict")
-    verdict_text = None if verdict is None else verdict["state"] + (f" ({';'.join(verdict['failed_rules'])})" if verdict["failed_rules"] else "")
+    """A task of a step with its output and monitor result."""
     artifact = output.get("artifact")
     return [
         output["fec_id"],
-        output["case_index"],
-        output["case_id"],
+        output["task_id"],
+        output["path"],
+        output["seed"],
         output["state"],
         output["valid"],
         output["complete"],
-        output["run_index"],
-        output["repeat_index"],
-        verdict_text,
+        output.get("repeats"),
+        _verdict_text(output.get("verdict")),
         _short(None if artifact is None else artifact["sha256"]),
         _source(output.get("input_source")),
     ]
 
 
+def task_summary(task: Dict[str, Any]) -> str:
+    """One task as text: where it sits, its state, its tries, its monitor result and its children."""
+    chain = " / ".join(f"{parent['step']} {parent['path']}" for parent in task.get("parents") or [])
+    lines = [
+        f"task {task['task_id']}: {task['step']} {task['path']} of FEC {task['fec_id']}, seed {task['seed']}",
+        f"state {task['state']} at {task['stage']}" + (f" ({task['reason']})" if task.get("reason") else ""),
+    ]
+    if chain:
+        lines.append(f"parents: {chain}")
+    jobs = task.get("jobs") or []
+    if jobs:
+        rows = [[job["stage"], job["run_index"], job["repeat_index"], job["try_index"], job["outcome"], (job.get("job") or {}).get("state"), job["outcome_reason"]] for job in jobs]
+        lines += ["", table(["stage", "run", "repeat", "try", "outcome", "job state", "reason"], rows)]
+    verdict = task.get("verdict")
+    if verdict is not None:
+        lines += ["", f"monitor result: {_verdict_text(verdict)}"]
+    children = task.get("children") or []
+    if children:
+        lines += ["", table(TASK_HEADERS, [task_row(child) for child in children])]
+    return "\n".join(lines)
+
+
 def findings_summary(findings: Dict[str, Any]) -> str:
-    """The findings of one step as text: cases, outputs, verdicts, failed rules, FECs and durations."""
-    cases = ", ".join(f"{state} {count}" for state, count in sorted(findings["cases"].items())) or "none"
+    """The findings of one step as text: tasks, outputs, verdicts, failed rules, FECs and durations."""
+    tasks = ", ".join(f"{state} {count}" for state, count in sorted(findings["tasks"].items())) or "none"
     outputs = findings["outputs"]
     lines = [
         f"{findings['step']}: {'monitored' if findings['monitored'] else 'not monitored (statistics only)'}",
-        f"cases: {cases}",
+        f"tasks: {tasks}",
         f"outputs: {outputs['count']}, valid {outputs['valid']}, complete {outputs['complete']}",
     ]
     if findings["monitored"]:
@@ -114,15 +145,15 @@ def findings_summary(findings: Dict[str, Any]) -> str:
         )
     if findings["fecs"]:
         lines.append("")
-        lines.append(table(["FEC", "cases", "passed", "failed"], [[c["fec_id"], c["cases"], c["passed"], c["failed"]] for c in findings["fecs"]]))
+        lines.append(table(["FEC", "tasks", "passed", "failed"], [[c["fec_id"], c["tasks"], c["passed"], c["failed"]] for c in findings["fecs"]]))
     return "\n".join(lines)
 
 
 def coverage_table(classes: List[Dict[str, Any]]) -> str:
     states = sorted({state for entry in classes for state in verdicts_of(entry)})
-    headers = ["FEC", "state", "quota", "complete", "dropped", "in flight"] + states
+    headers = ["FEC", "state", "replicas", "complete", "lost", "in flight"] + states
     rows = []
     for entry in classes:
         counts = verdicts_of(entry)
-        rows.append([entry["fec_id"], entry["state"], entry["quota"], entry["complete"], entry["dropped"], entry["in_flight"]] + [counts.get(state, 0) for state in states])
+        rows.append([entry["fec_id"], entry["state"], entry["replicas"], entry["complete"], entry["dropped"], entry["in_flight"]] + [counts.get(state, 0) for state in states])
     return table(headers, rows)

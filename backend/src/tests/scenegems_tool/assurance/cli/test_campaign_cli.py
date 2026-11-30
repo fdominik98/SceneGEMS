@@ -34,11 +34,11 @@ def campaign_json(**changes) -> dict:
 
 def detail_json(**changes) -> dict:
     classes = [
-        {"fec_id": CLASS_A, "state": "open", "quota": 5, "complete": 3, "dropped": 1, "in_flight": 2, "verdicts": {"0": {"passed": 2, "failed": 1}}},
+        {"fec_id": CLASS_A, "state": "open", "replicas": 5, "complete": 3, "dropped": 1, "in_flight": 2, "verdicts": {"0": {"passed": 2, "failed": 1}}},
         {
             "fec_id": "3vessel_0obstacle_scenarios/fec2",
             "state": "complete",
-            "quota": 5,
+            "replicas": 5,
             "complete": 5,
             "dropped": 0,
             "in_flight": 0,
@@ -53,7 +53,7 @@ def detail_json(**changes) -> dict:
         "fecs_complete": 1,
         "fecs_partial": 0,
         "fecs_abandoned": 0,
-        "quota": 10,
+        "replicas": 10,
         "complete": 8,
         "dropped": 1,
         "in_flight": 2,
@@ -148,9 +148,9 @@ def test_show_prints_the_summary_and_a_coverage_table():
     code, out, _ = run(server, "show", CAMPAIGN)
     assert code == 0
     assert "desired running, actual running" in out and "started 2026-10-25T12:05:00+00:00" in out
-    assert "cases: 8 complete of quota 10, 1 dropped, 2 in flight" in out and "monitor result summaries: failed 1, passed 7" in out
+    assert "tasks: 8 complete, 1 lost, 2 in flight; 10 first-step replicas" in out and "monitor result summaries: failed 1, passed 7" in out
     table_lines = out.split("\n\n", 1)[1].splitlines()
-    assert table_lines[0].split() == ["FEC", "state", "quota", "complete", "dropped", "in", "flight", "failed", "passed"], "a FEC has no failure budget"
+    assert table_lines[0].split() == ["FEC", "state", "replicas", "complete", "lost", "in", "flight", "failed", "passed"], "a FEC has no failure budget"
     assert table_lines[1].split() == [CLASS_A, "open", "5", "3", "1", "2", "1", "2"]
     assert table_lines[2].split()[-2:] == ["0", "5"]
 
@@ -186,30 +186,113 @@ def test_an_unknown_campaign_fails_with_the_404_text():
     assert code == 1 and err.startswith("error: HTTP 404: no route /cluster/campaigns/nope")
 
 
-def test_cases_send_their_filters_and_print_a_table():
-    cases = [{"fec_id": CLASS_A, "case_index": 3, "case_id": 17, "stage": "simulate", "state": "active", "seed": 99, "reason": None}]
-    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/cases"): json_response(cases)})
-    code, out, _ = run(server, "cases", CAMPAIGN, "--fec", CLASS_A, "--state", "active", "--stage", "simulate")
+def task_json(**changes) -> dict:
+    task = {
+        "task_id": 17,
+        "campaign_id": CAMPAIGN,
+        "fec_id": CLASS_A,
+        "step": "simulation",
+        "parent_id": 12,
+        "path": "3/0/0.1",
+        "replica_index": 1,
+        "scope_index": None,
+        "run_index": 0,
+        "seed": 99,
+        "config_version": 1,
+        "stage": "simulate",
+        "state": "active",
+        "output_artifact": None,
+        "output_complete": None,
+        "input_artifact": None,
+        "input_source": None,
+        "reason": None,
+        "created_at": "2026-10-25T12:00:00+00:00",
+        "updated_at": "2026-10-25T12:00:00+00:00",
+        "finished_at": None,
+    }
+    task.update(changes)
+    return task
+
+
+def test_tasks_send_their_filters_and_print_a_table():
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks"): json_response([task_json()])})
+    code, out, _ = run(server, "tasks", CAMPAIGN, "--fec", CLASS_A, "--state", "active", "--parent", "12", "--limit", "5", "--offset", "2")
     assert code == 0
     params = server.requests[0].url.params
-    assert (params["fec_id"], params["state"], params["stage"]) == (CLASS_A, "active", "simulate")
-    assert out.splitlines()[1].split() == [CLASS_A, "3", "17", "simulate", "active", "99", "-"]
+    assert (params["fec_id"], params["state"], params["parent_id"], params["limit"], params["offset"]) == (CLASS_A, "active", "12", "5", "2") and "step" not in params
+    lines = out.splitlines()
+    assert lines[0].split() == ["FEC", "task", "step", "path", "seed", "stage", "state", "reason"]
+    assert lines[1].split() == [CLASS_A, "17", "simulation", "3/0/0.1", "99", "simulate", "active", "-"]
 
 
-def test_cases_refuse_an_unknown_state():
-    with pytest.raises(SystemExit) as exit_info:
-        run(Server({}), "cases", CAMPAIGN, "--state", "bogus")
-    assert exit_info.value.code == 2
+def test_tasks_of_the_roots_send_parent_zero():
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks"): json_response([])})
+    code, out, _ = run(server, "tasks", CAMPAIGN, "--parent", "0")
+    assert code == 0 and out == "no tasks\n"
+    assert server.requests[0].url.params["parent_id"] == "0"  # 0 is sent, not dropped as a missing filter
+
+
+def test_tasks_refuse_an_unknown_state_or_parent():
+    for argv in (["tasks", CAMPAIGN, "--state", "bogus"], ["tasks", CAMPAIGN, "--parent", "x"], ["task", CAMPAIGN, "x"]):
+        with pytest.raises(SystemExit) as exit_info:
+            run(Server({}), *argv)
+        assert exit_info.value.code == 2
+
+
+def test_task_prints_its_place_tries_monitor_result_and_children():
+    detail = task_json(
+        step="trajectory_generation",
+        path="3/0",
+        run_index=None,
+        stage="verdict",
+        state="complete",
+        progress={},
+        parents=[task_json(task_id=12, step="scene_generation", path="3", parent_id=None)],
+        jobs=[
+            {"stage": "generate_trajectories", "run_index": None, "repeat_index": None, "try_index": 0, "outcome": "failed", "outcome_reason": "timed out", "job": {"state": "failed"}},
+            {"stage": "generate_trajectories", "run_index": None, "repeat_index": None, "try_index": 1, "outcome": "succeeded", "outcome_reason": None, "job": None},
+        ],
+        run_records=[],
+        verdict={"state": "failed", "failed_rules": ["rule_13"]},
+        children=[task_json(task_id=20, path="3/0/0.0", replica_index=0)],
+    )
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks/17"): json_response(detail)})
+    code, out, _ = run(server, "task", CAMPAIGN, "17")
+    assert code == 0 and server.requests[0].url.path == f"/cluster/campaigns/{CAMPAIGN}/tasks/17"
+    assert f"task 17: trajectory_generation 3/0 of FEC {CLASS_A}, seed 99" in out and "state complete at verdict" in out
+    assert "parents: scene_generation 3" in out and "monitor result: failed (rule_13)" in out
+    tries = [line.split() for line in out.splitlines() if line.startswith("generate_trajectories")]
+    assert tries == [["generate_trajectories", "-", "-", "0", "failed", "failed", "timed", "out"], ["generate_trajectories", "-", "-", "1", "succeeded", "-", "-"]]
+    assert [line.split()[:4] for line in out.splitlines() if line.startswith(CLASS_A)] == [[CLASS_A, "20", "simulation", "3/0/0.0"]]
+
+
+def test_a_task_of_another_campaign_fails_with_the_404_text():
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks/5"): json_response({"detail": f"no task 5 in campaign {CAMPAIGN}"}, 404)})
+    code, out, err = run(server, "task", CAMPAIGN, "5")
+    assert (code, out) == (1, "") and err == f"error: HTTP 404: no task 5 in campaign {CAMPAIGN}\n"
 
 
 def test_verdicts_print_a_page():
-    verdicts = [{"fec_id": CLASS_A, "case_id": 17, "run_index": 0, "state": "failed", "failed_rules": ["rule_15", "rule_16"], "first_failure_time_s": 4.5, "sensitive": True}]
+    verdicts = [
+        {
+            "fec_id": CLASS_A,
+            "task_id": 17,
+            "path": "3/0/0.1",
+            "step": "simulation",
+            "run_index": 0,
+            "state": "failed",
+            "failed_rules": ["rule_15", "rule_16"],
+            "first_failure_time_s": 4.5,
+            "sensitive": True,
+        }
+    ]
     server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/verdicts"): json_response(verdicts)})
     code, out, _ = run(server, "verdicts", CAMPAIGN, "--state", "failed", "--run", "0", "--sensitive")
     assert code == 0
     params = server.requests[0].url.params
     assert (params["state"], params["run_index"], params["sensitive"]) == ("failed", "0", "true") and "format" not in params
-    assert out.splitlines()[1].split() == [CLASS_A, "17", "0", "failed", "rule_15;rule_16", "4.5", "True"]
+    assert out.splitlines()[0].split() == ["FEC", "task", "path", "step", "run", "state", "failed", "rules", "first", "failure", "s", "sensitive"]
+    assert out.splitlines()[1].split() == [CLASS_A, "17", "3/0/0.1", "simulation", "0", "failed", "rule_15;rule_16", "4.5", "True"]
 
 
 def test_verdicts_pass_the_sort_and_order_on_and_leave_them_out_by_default(tmp_path):
@@ -218,13 +301,15 @@ def test_verdicts_pass_the_sort_and_order_on_and_leave_them_out_by_default(tmp_p
     assert "sort" not in server.requests[0].url.params and "order" not in server.requests[0].url.params
     run(server, "verdicts", CAMPAIGN, "--sort", "first_failure_time_s", "--order", "desc")
     assert (server.requests[1].url.params["sort"], server.requests[1].url.params["order"]) == ("first_failure_time_s", "desc")
+    run(server, "verdicts", CAMPAIGN, "--sort", "path")
+    assert server.requests[2].url.params["sort"] == "path"
     csv_server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/verdicts"): httpx.Response(200, content=b"verdict_id\n", headers={"content-type": "text/csv"})})
     run(csv_server, "verdicts", CAMPAIGN, "--csv", str(tmp_path / "out.csv"), "--sort", "state")
     assert (csv_server.requests[0].url.params["format"], csv_server.requests[0].url.params["sort"]) == ("csv", "state")
 
 
 def test_verdicts_refuse_a_sort_the_control_node_would_not_know():
-    for argv in (["verdicts", CAMPAIGN, "--sort", "margin"], ["verdicts", CAMPAIGN, "--order", "sideways"]):
+    for argv in (["verdicts", CAMPAIGN, "--sort", "margin"], ["verdicts", CAMPAIGN, "--sort", "case_index"], ["verdicts", CAMPAIGN, "--order", "sideways"]):
         with pytest.raises(SystemExit):
             build_parser().parse_args(argv)
 
@@ -421,42 +506,53 @@ def test_delete_shows_the_control_nodes_refusal():
 
 
 def output_json(**changes) -> dict:
-    output = {
-        "case_id": 5,
-        "case_index": 2,
-        "fec_id": CLASS_A,
-        "state": "complete",
-        "reason": None,
-        "artifact": {"sha256": "ab" * 32, "size_bytes": 10, "kind": "scene", "media_type": "application/json", "pointer": None},
-        "valid": True,
-        "complete": None,
-        "run_index": None,
-        "repeat_index": None,
-        "run_record_id": None,
-        "verdict": {"state": "failed", "failed_rules": ["rule_15", "rule_8"]},
-        "input_source": {"campaign_id": "c1", "case_id": 3, "step": "scene_generation"},
-    }
+    output = task_json(
+        task_id=5,
+        step="scene_generation",
+        parent_id=None,
+        path="2",
+        replica_index=2,
+        run_index=None,
+        seed=7,
+        stage="verdict",
+        state="complete",
+        input_source={"campaign_id": "c1", "task_id": 3, "step": "scene_generation"},
+        artifact={"sha256": "ab" * 32, "size_bytes": 10, "kind": "scene", "media_type": "application/json", "pointer": None},
+        valid=True,
+        complete=None,
+        run_record_id=None,
+        repeats=0,
+        verdict={"state": "failed", "failed_rules": ["rule_15", "rule_8"]},
+    )
     output.update(changes)
     return output
 
 
-def test_outputs_print_a_table_and_send_the_filters():
-    rows = [output_json(), output_json(case_id=6, artifact=None, valid=False, verdict=None, input_source={"file": "head_on.json"}), output_json(case_id=7, input_source={})]
-    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/outputs"): json_response(rows)})
-    code, out, _ = run(server, "outputs", CAMPAIGN, "--step", "scene_generation", "--fec", CLASS_A, "--state", "complete", "--limit", "3", "--offset", "1")
+def test_tasks_of_a_step_print_their_outputs_and_send_the_filters():
+    rows = [
+        output_json(),
+        output_json(task_id=6, artifact=None, valid=False, verdict=None, input_source={"file": "head_on.json"}),
+        output_json(task_id=7, input_source={}),
+        output_json(task_id=8, input_source={"campaign_id": "c0", "case_id": 4, "step": "scene_generation"}),  # a source made before format 4 names its case
+    ]
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks"): json_response(rows)})
+    code, out, _ = run(server, "tasks", CAMPAIGN, "--step", "scene_generation", "--fec", CLASS_A, "--state", "complete", "--limit", "3", "--offset", "1")
     assert code == 0
     params = server.requests[0].url.params
     assert (params["step"], params["fec_id"], params["state"], params["limit"], params["offset"]) == ("scene_generation", CLASS_A, "complete", "3", "1")
     lines = out.splitlines()
-    assert lines[0].split() == ["FEC", "index", "case", "state", "valid", "complete", "run", "repeat", "monitor", "result", "summary", "artifact", "from"] and len(lines) == 4
+    assert lines[0].split() == ["FEC", "task", "path", "seed", "state", "valid", "complete", "repeats", "monitor", "result", "summary", "artifact", "from"] and len(lines) == 5
+    assert lines[1].split()[:5] == [CLASS_A, "5", "2", "7", "complete"]
     assert "failed (rule_15;rule_8)" in lines[1] and "abababababab" in lines[1] and "c1#3" in lines[1]
     assert "head_on.json" in lines[2] and "False" in lines[2]
     assert lines[3].rstrip().endswith("deleted")
+    assert lines[4].rstrip().endswith("c0#4")
 
 
-def test_outputs_of_nothing():
-    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/outputs"): json_response([])})
-    assert run(server, "outputs", CAMPAIGN, "--step", "simulation")[1] == "no simulation outputs\n"
+def test_tasks_of_nothing():
+    server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/tasks"): json_response([])})
+    assert run(server, "tasks", CAMPAIGN, "--step", "simulation")[1] == "no simulation tasks\n"
+    assert run(server, "tasks", CAMPAIGN)[1] == "no tasks\n"
 
 
 def test_verdicts_of_nothing():
@@ -464,21 +560,23 @@ def test_verdicts_of_nothing():
     assert run(server, "verdicts", CAMPAIGN)[1] == "no monitor result summaries\n"
 
 
-def test_outputs_and_findings_need_a_known_step():
-    for argv in (["outputs", CAMPAIGN], ["outputs", CAMPAIGN, "--step", "scene"], ["findings", CAMPAIGN]):
+def test_tasks_and_findings_need_a_known_step():
+    for argv in (["tasks", CAMPAIGN, "--step", "scene"], ["findings", CAMPAIGN], ["findings", CAMPAIGN, "--step", "design_space_exploration"], ["outputs", CAMPAIGN, "--step", "simulation"]):
         with pytest.raises(SystemExit):
             build_parser().parse_args(argv)
+    assert build_parser().parse_args(["tasks", CAMPAIGN, "--step", "design_space_exploration"]).step == "design_space_exploration"
+    assert build_parser().parse_args(["tasks", CAMPAIGN]).step is None  # without a step: every task
 
 
 def findings_json(**changes) -> dict:
     findings = {
         "step": "trajectory_generation",
         "monitored": True,
-        "cases": {"complete": 5, "dropped": 1},
+        "tasks": {"complete": 5, "dropped": 1},
         "outputs": {"count": 5, "valid": 5, "complete": 3},
         "verdicts": {"passed": 3, "failed": 2, "unmonitored": 0},
         "failed_rules": [{"rule": "rule_15", "count": 2, "first_failure_time_s": {"min": 12.5, "median": 20.1}}],
-        "fecs": [{"fec_id": CLASS_A, "cases": 5, "passed": 3, "failed": 2}],
+        "fecs": [{"fec_id": CLASS_A, "tasks": 5, "passed": 3, "failed": 2}],
         "durations_s": {"median": 4.2, "p90": 9.8},
     }
     findings.update(changes)
@@ -489,7 +587,7 @@ def test_findings_print_the_summary_of_a_monitored_step():
     server = Server({("GET", f"/cluster/campaigns/{CAMPAIGN}/findings"): json_response(findings_json())})
     code, out, _ = run(server, "findings", CAMPAIGN, "--step", "trajectory_generation")
     assert code == 0 and server.requests[0].url.params["step"] == "trajectory_generation"
-    assert "trajectory_generation: monitored" in out and "cases: complete 5, dropped 1" in out and "outputs: 5, valid 5, complete 3" in out
+    assert "trajectory_generation: monitored" in out and "tasks: complete 5, dropped 1" in out and "outputs: 5, valid 5, complete 3" in out
     assert "monitor result summaries: passed 3, failed 2, unmonitored 0" in out and "job duration s: median 4.2, p90 9.8" in out
     assert "rule_15" in out and "12.5" in out and "20.1" in out and CLASS_A in out
 

@@ -1,7 +1,7 @@
 """What the engine knows of one campaign while it works on it: its record, its config, its stage graph and payload builder, the input per class."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,7 @@ from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadBuilder, environment_of, required_fingerprints, stack_key
 from scenegems_tool.assurance.pipeline.stage_graph import StageGraph
 from scenegems_tool.cluster.protocol.artifacts import TEXT_MEDIA_TYPE, ArtifactKind
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, AssuranceStores, CampaignRecord, CaseRecord
+from scenegems_tool.persistence.stores import AssuranceStores, CampaignRecord, TaskRecord
 
 
 @dataclass
@@ -22,7 +22,7 @@ class CampaignContext:
     builder: PayloadBuilder
     content_hashes: Dict[str, str] = field(default_factory=dict)  # class id to the content hash the campaign pinned
     explored: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # explored class id to the reference of its functional scenario artifact
-    exploration_case_id: Optional[int] = None  # the exploration case, once it exists: where the explored FECs came from
+    found_by: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # explored class id to the exploration tasks that found it
 
     @property
     def campaign_id(self) -> str:
@@ -32,25 +32,30 @@ class CampaignContext:
     def pinned(self) -> Dict[str, str]:
         return self.campaign.pinned_fingerprints
 
-    def scenario_name(self, case: CaseRecord) -> str:
-        """The case as a calibration reference and post-hoc scenario id: <class id>#<case index>."""
-        return f"{case.class_id}#{case.case_index}"
+    @staticmethod
+    def scenario_name(task: TaskRecord) -> str:
+        """The task as a calibration reference and post-hoc scenario id: <class id>#<path>."""
+        return f"{task.class_id}#{task.path}"
 
     def input_of(self, class_id: str) -> Optional[Union[FunctionalScenarioInput, InputItem]]:
         """The functional scenario or item a class stands for; None for a catalog class."""
         return input_of_class(self.config, class_id)
 
-    def case_input(self, class_id: str) -> Tuple[Optional[str], Optional[Dict]]:
-        """What a new case of the class records as its input: (input_artifact, input_source); (None, None) for a catalog class and for the exploration case."""
+    def task_input(self, class_id: str) -> Tuple[Optional[str], Optional[Dict]]:
+        """What a new root task of the class records as its input: (input_artifact, input_source); (None, None) for a catalog class and for an exploration task.
+
+        An explored FEC's source is the first exploration task that found it.
+        """
         if is_explored_class(class_id):
             source = None
-            if self.exploration_case_id is not None:
-                source = {"campaign_id": self.campaign_id, "case_id": self.exploration_case_id, "step": CampaignStep.DESIGN_SPACE_EXPLORATION.value}
+            found = self.found_by.get(class_id) or []
+            if found:
+                source = {"campaign_id": self.campaign_id, "task_id": found[0]["task_id"], "step": CampaignStep.DESIGN_SPACE_EXPLORATION.value}
             return self.content_hashes.get(class_id), source
-        found = self.input_of(class_id)
-        if found is None:
+        found_input = self.input_of(class_id)
+        if found_input is None:
             return None, None
-        return found.ref.sha256, input_source_of(found) if isinstance(found, InputItem) else None
+        return found_input.ref.sha256, input_source_of(found_input) if isinstance(found_input, InputItem) else None
 
     def stack(self, run_index: int) -> Dict:
         return stack_key(self.config, run_index)
@@ -70,8 +75,7 @@ class CampaignContexts:
         self._stores = stores
         self._catalog = catalog
         self._configs: Dict[Tuple[str, int], Tuple[CampaignConfig, StageGraph, PayloadBuilder]] = {}
-        self._hashes: Dict[str, Dict[str, str]] = {}
-        self._explored: Dict[str, Tuple[Dict[str, Dict[str, Any]], Optional[int]]] = {}
+        self._classes: Dict[str, Tuple[Dict[str, str], Dict[str, Dict[str, Any]], Dict[str, List[Dict[str, Any]]]]] = {}
         self._campaigns: Dict[str, CampaignRecord] = {}
 
     def refresh(self, campaigns) -> None:
@@ -83,9 +87,8 @@ class CampaignContexts:
             self._campaigns[campaign.campaign_id] = campaign
 
     def forget_classes(self, campaign_id: str) -> None:
-        """The campaign's classes changed (an exploration added its FECs): they are read again for the next context."""
-        self._hashes.pop(campaign_id, None)
-        self._explored.pop(campaign_id, None)
+        """The campaign's classes changed (its explorations added their FECs): they are read again for the next context."""
+        self._classes.pop(campaign_id, None)
 
     def campaign_ids(self):
         return list(self._campaigns)
@@ -102,30 +105,32 @@ class CampaignContexts:
             config = campaign_config_from_dict(record.config)
             cached = (config, StageGraph(config), PayloadBuilder(config, self._catalog))
             self._configs[(campaign_id, version)] = cached
-        hashes = self._hashes.get(campaign_id)
-        if hashes is None:
-            hashes = {record.class_id: record.content_hash for record in self._stores.cases.list_classes(campaign_id, session=session)}
-            self._hashes[campaign_id] = hashes
         config, graph, builder = cached
-        explored, exploration_case_id = self._explored_of(campaign_id, graph, hashes, session)
-        return CampaignContext(campaign=campaign, config=config, graph=graph, builder=builder, content_hashes=hashes, explored=explored, exploration_case_id=exploration_case_id)
+        hashes, explored, found_by = self._classes_of(campaign_id, graph, session)
+        return CampaignContext(campaign=campaign, config=config, graph=graph, builder=builder, content_hashes=hashes, explored=explored, found_by=found_by)
 
-    def _explored_of(self, campaign_id: str, graph: StageGraph, hashes: Dict[str, str], session: Session) -> Tuple[Dict[str, Dict[str, Any]], Optional[int]]:
-        """The references of the explored FECs' artifacts and the exploration case of a campaign that explores; kept once the FECs exist."""
-        if not graph.explores:
-            return {}, None
-        cached = self._explored.get(campaign_id)
+    def _classes_of(self, campaign_id: str, graph: StageGraph, session: Session):
+        """The content hashes of the campaign's classes and, for a campaign that explores, the references of the explored FECs' artifacts and who found them."""
+        cached = self._classes.get(campaign_id)
         if cached is not None:
             return cached
-        case = self._stores.cases.find_case(campaign_id, EXPLORATION_CLASS_ID, 0, session=session)
+        records = self._stores.tasks.list_classes(campaign_id, session=session)
+        hashes = {record.class_id: record.content_hash for record in records}
         references: Dict[str, Dict[str, Any]] = {}
-        for class_id, content_hash in hashes.items():
-            if not is_explored_class(class_id):
-                continue
-            record = self._stores.artifacts.get(content_hash, session=session)
-            if record is not None:
-                references[class_id] = {"sha256": content_hash, "size_bytes": record.size_bytes, "kind": ArtifactKind.FUNCTIONAL_SCENARIO.value, "media_type": record.media_type or TEXT_MEDIA_TYPE}
-        found = (references, None if case is None else case.case_id)
-        if references:
-            self._explored[campaign_id] = found  # complete from here on: an exploration adds its FECs once
+        found_by: Dict[str, List[Dict[str, Any]]] = {}
+        if graph.explores:
+            for record in records:
+                if not is_explored_class(record.class_id):
+                    continue
+                found_by[record.class_id] = [dict(entry) for entry in record.found_by or ()]
+                artifact = self._stores.artifacts.get(record.content_hash, session=session)
+                if artifact is not None:
+                    references[record.class_id] = {
+                        "sha256": record.content_hash,
+                        "size_bytes": artifact.size_bytes,
+                        "kind": ArtifactKind.FUNCTIONAL_SCENARIO.value,
+                        "media_type": artifact.media_type or TEXT_MEDIA_TYPE,
+                    }
+        found = (hashes, references, found_by)
+        self._classes[campaign_id] = found
         return found

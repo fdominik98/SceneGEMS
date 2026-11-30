@@ -1,7 +1,7 @@
-"""The link between cases and their jobs, and the engine's cursor over the job events.
+"""The link between tasks and their jobs, and the engine's cursor over the job events.
 
 Submission is two steps around JobStore.submit: add_intent writes the pipeline job with its
-idempotency key (in the transaction that moves the case), link_job records the job id once
+idempotency key (in the transaction that moves the task), link_job records the job id once
 the job store returned it. A crash in between leaves an intent without a job; the engine
 resubmits it under the same key, and the job store returns the job it may have created.
 Each try of a task is a pipeline job of its own (try_index); judge_try records how the engine
@@ -13,7 +13,7 @@ current state and result, and the position to advance to. It reads only events o
 transactions that have ended (older than the oldest running one), in (tx_id, id) order:
 an event that commits after a later id became visible is still read, so no event is skipped,
 and a batch never returns an event twice. advance_cursor moves the cursor in the caller's
-transaction, so case updates and the cursor commit together.
+transaction, so task updates and the cursor commit together.
 
 Every method takes an optional session (see store_session).
 """
@@ -41,7 +41,7 @@ class UnknownPipelineJob(LookupError):
 
 
 class PipelineJobConflict(ValueError):
-    """An intent is linked to another job already, or an idempotency key names another case or stage."""
+    """An intent is linked to another job already, or an idempotency key names another task or stage."""
 
 
 class CursorConflict(ValueError):
@@ -58,7 +58,7 @@ class PipelineStore:
     def add_intent(
         self,
         campaign_id: str,
-        case_id: int,
+        task_id: int,
         stage: PipelineStage,
         idempotency_key: str,
         run_index: Optional[int] = None,
@@ -68,11 +68,11 @@ class PipelineStore:
         *,
         session: Optional[Session] = None,
     ) -> IntentOutcome:
-        """Writes the intent to submit a job for the case's stage, once per idempotency key.
+        """Writes the intent to submit a job for the task's stage, once per idempotency key.
 
         submission is the JobSubmission as JSON, kept until the job is linked; try_index
         numbers the tries of the task. A second intent with the same key returns the first
-        one; one that names another case, stage, run or try raises PipelineJobConflict.
+        one; one that names another task, stage, run or try raises PipelineJobConflict.
         """
         if stage == PipelineStage.VERDICT:
             raise ValueError("the verdict stage runs no job")
@@ -83,7 +83,7 @@ class PipelineStore:
                 .values(
                     idempotency_key=idempotency_key,
                     campaign_id=campaign_id,
-                    case_id=case_id,
+                    task_id=task_id,
                     stage=stage,
                     run_index=run_index,
                     repeat_index=repeat_index,
@@ -96,8 +96,8 @@ class PipelineStore:
             )
             created = scope.execute(statement).scalar_one_or_none() is not None
             row = self._by_key(scope, idempotency_key)
-            if not created and (row.campaign_id, row.case_id, row.stage, row.run_index, row.repeat_index, row.try_index) != (campaign_id, case_id, stage, run_index, repeat_index, try_index):
-                raise PipelineJobConflict(f"idempotency key {idempotency_key!r} belongs to case {row.case_id}, stage {row.stage.value}, run {row.run_index}, try {row.try_index}")
+            if not created and (row.campaign_id, row.task_id, row.stage, row.run_index, row.repeat_index, row.try_index) != (campaign_id, task_id, stage, run_index, repeat_index, try_index):
+                raise PipelineJobConflict(f"idempotency key {idempotency_key!r} belongs to task {row.task_id}, stage {row.stage.value}, run {row.run_index}, try {row.try_index}")
             return IntentOutcome(pipeline_job=PipelineJobRecord.from_row(row), created=created)
 
     def link_job(self, idempotency_key: str, job_id: str, *, session: Optional[Session] = None) -> PipelineJobRecord:
@@ -144,9 +144,10 @@ class PipelineStore:
             row = scope.execute(select(PipelineJobRow).where(PipelineJobRow.job_id == job_id).execution_options(populate_existing=True)).scalar_one_or_none()
             return None if row is None else PipelineJobRecord.from_row(row)
 
-    def pipeline_jobs_of_case(self, case_id: int, *, session: Optional[Session] = None) -> List[PipelineJobRecord]:
+    def pipeline_jobs_of_task(self, task_id: int, *, session: Optional[Session] = None) -> List[PipelineJobRecord]:
+        """Every try of every job of the task, in the order they were written."""
         with session_scope(self._sessions, session) as scope:
-            query = select(PipelineJobRow).where(PipelineJobRow.case_id == case_id).order_by(PipelineJobRow.id).execution_options(populate_existing=True)
+            query = select(PipelineJobRow).where(PipelineJobRow.task_id == task_id).order_by(PipelineJobRow.id).execution_options(populate_existing=True)
             return [PipelineJobRecord.from_row(row) for row in scope.execute(query).scalars()]
 
     def job_ids_of_campaign(self, campaign_id: str, states: Optional[Collection[JobState]] = None, *, session: Optional[Session] = None) -> List[str]:

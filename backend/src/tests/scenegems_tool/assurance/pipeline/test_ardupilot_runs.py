@@ -9,10 +9,10 @@ from scenegems_tool.assurance.pipeline.pipeline_engine import WorkerNodeAvailabi
 from scenegems_tool.cluster.fingerprints.comparison import by_repository, repositories
 from scenegems_tool.cluster.fingerprints.components import MONITORING_IMAGE, SIMULATION_IMAGE
 from scenegems_tool.cluster.protocol.jobs import JobType
-from scenegems_tool.persistence.schema import CampaignActualState, CampaignDesiredState, CampaignEventKind, MonitorImplementation, PipelineStage, VerdictState
+from scenegems_tool.persistence.schema import CampaignActualState, CampaignDesiredState, CampaignEventKind, MonitorImplementation, PipelineStage, TaskStep, VerdictState
 from tests.scenegems_tool.assurance.pipeline.checks import assert_consistent
 from tests.scenegems_tool.assurance.pipeline.conftest import CLASS_A, config_dict, create_campaign, format2_dict, input_ref
-from tests.scenegems_tool.assurance.pipeline.fake_executor import EXPECTED, CaseScript
+from tests.scenegems_tool.assurance.pipeline.fake_executor import EXPECTED, TaskScript
 from tests.scenegems_tool.cluster.payloads import trajectories_data
 from tests.scenegems_tool.cluster.stack_images import GAZEBO_IMAGE, SITL_IMAGE
 
@@ -26,22 +26,24 @@ ON_GAZEBO = ["asv_system/replay", "control_layer/ardupilot", "simulation_layer/g
 NO_ARDUPILOT = ("asv_system/replay", "asv_system/usv_navigation", "control_layer/none", "simulation_layer/kinematic", "scene_generation", "trajectory_generation", "monitoring", "calibration")
 
 
-def _cases(harness, campaign):
-    return harness.stores.cases.list_cases(campaign.campaign_id)
+def _simulations(harness, campaign):
+    """The campaign's simulation tasks, one per run config of each trajectory task, in path order."""
+    return harness.stores.tasks.list_tasks(campaign.campaign_id, steps=[TaskStep.SIMULATION])
 
 
-def _jobs(harness, case):
-    return {(job.stage, job.run_index, job.repeat_index): harness.job_store.get(job.job_id) for job in harness.stores.pipeline.pipeline_jobs_of_case(case.case_id)}
+def _jobs(harness, *tasks):
+    return {(job.stage, job.run_index, job.repeat_index): harness.job_store.get(job.job_id) for task in tasks for job in harness.stores.pipeline.pipeline_jobs_of_task(task.task_id)}
 
 
 def test_each_run_is_simulated_by_a_job_needing_its_stacks_components_with_their_images(make_harness):
-    harness = make_harness(scripts={(CLASS_A, 0): CaseScript(tier="exact")})
+    harness = make_harness(scripts={(CLASS_A, 0): TaskScript(tier="exact")})
     runs = [{"name": "kinematic", "monitor": "post_hoc"}, SITL_RUN, GAZEBO_RUN]
     campaign = create_campaign(harness.stores, config_dict(quota=1, failure_budget=0, runs=runs, resources={"priority": 5}))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
-    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 1}
-    (case,) = _cases(harness, campaign)
-    jobs = _jobs(harness, case)
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 2 + 3}, "a scene, its trajectories and a simulation task per run"
+    simulations = _simulations(harness, campaign)
+    assert [(task.run_index, task.path) for task in simulations] == [(0, "0/0/0.0"), (1, "0/0/1.0"), (2, "0/0/2.0")]
+    jobs = _jobs(harness, *simulations)
     kinematic, sitl, world = (jobs[(SIMULATE, run, 0)] for run in range(3))
     assert [job.job_type for job in (kinematic, sitl, world)] == [JobType.SIMULATION] * 3
     # The Gazebo run is judged while it runs, so it also needs the monitoring subsystem
@@ -57,11 +59,11 @@ def test_each_run_is_simulated_by_a_job_needing_its_stacks_components_with_their
 
 
 def test_run_records_and_verdicts_of_an_ardupilot_run(make_harness):
-    harness = make_harness(references=True, scripts={(CLASS_A, 0): CaseScript(passed=False)})
+    harness = make_harness(references=True, scripts={(CLASS_A, 0): TaskScript(passed=False)})
     campaign = create_campaign(harness.stores, config_dict(quota=1, failure_budget=0, runs=[SITL_RUN, GAZEBO_RUN], policy={"seed": 7, "keep_frames": True}))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
-    (case,) = _cases(harness, campaign)
-    jobs = _jobs(harness, case)
+    simulations = _simulations(harness, campaign)
+    jobs = _jobs(harness, *simulations)
     sitl_record, world_record = harness.stores.results.list_run_records(campaign.campaign_id)
     for record, run, layer in ((sitl_record, 0, "ardupilot_sim"), (world_record, 1, "gazebo")):
         job = jobs[(SIMULATE, run, 0)]
@@ -78,11 +80,11 @@ def test_run_records_and_verdicts_of_an_ardupilot_run(make_harness):
     assert (verdicts[1].monitor, verdicts[1].state, verdicts[1].early_stop_time_s) == (MonitorImplementation.LIVE, VerdictState.FAILED, None)
     assert verdicts[1].failed_rules == ("OS_0 - TS_1: Rule 14",)
     assert verdicts[0].sensitive and verdicts[1].sensitive, "a bounded stack is sensitive until it is calibrated"
-    assert case.progress["runs"]["0"]["tier"] == case.progress["runs"]["1"]["tier"] == "bounded"
+    assert [task.progress["runs"][str(task.run_index)]["tier"] for task in simulations] == ["bounded", "bounded"]
 
 
 def test_a_result_without_a_tier_is_bounded_on_ardupilot_and_unknown_on_the_kinematic_layer(make_harness):
-    harness = make_harness(scripts={(CLASS_A, 0): CaseScript(omit_tier=True)})
+    harness = make_harness(scripts={(CLASS_A, 0): TaskScript(omit_tier=True)})
     campaign = create_campaign(harness.stores, config_dict(quota=1, failure_budget=0, runs=[{"monitor": "post_hoc"}, SITL_RUN]))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     kinematic, sitl = harness.stores.results.list_run_records(campaign.campaign_id)
@@ -95,8 +97,8 @@ def test_repeats_of_an_ardupilot_run_are_calibrated_against_the_images_it_ran_on
     campaign = create_campaign(harness.stores, config_dict(quota=1, failure_budget=0, runs=[run]))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert_consistent(harness.stores, campaign.campaign_id)
-    (case,) = _cases(harness, campaign)
-    jobs = _jobs(harness, case)
+    (simulation,) = _simulations(harness, campaign)
+    jobs = _jobs(harness, simulation)
     assert [jobs[(SIMULATE, 0, repeat)].requirements.components for repeat in range(3)] == [ON_SITL] * 3
     calibrate = jobs[(CALIBRATE, 0, None)]
     assert len(calibrate.payload["trajectories"]) == 3 and calibrate.payload["stack"]["simulation_layer"] == "ardupilot_sim"
@@ -118,8 +120,8 @@ def test_a_simulation_campaign_over_items_runs_on_ardupilot(make_harness):
     validated = validate_campaign_config(campaign_config_from_dict(config), artifact_exists=lambda sha: sha in documents, read_artifact=lambda sha: documents[sha])
     campaign = harness.stores.campaigns.create_campaign(validated.config.name, validated.config_json, validated.config_hash, validated.classes, desired_state=CampaignDesiredState.RUNNING)
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
-    (case,) = _cases(harness, campaign)
-    job = _jobs(harness, case)[(SIMULATE, 0, 0)]
+    (simulation,) = _simulations(harness, campaign)
+    job = _jobs(harness, simulation)[(SIMULATE, 0, 0)]
     assert job.requirements.components == ON_GAZEBO + ["monitoring"] and job.payload["trajectories"]["sha256"] == ref["sha256"]
     (record,) = harness.stores.results.list_run_records(campaign.campaign_id)
     assert (record.repeatability_tier, record.trajectory_generator, record.artifacts["trajectories"]) == ("bounded", None, ref["sha256"])

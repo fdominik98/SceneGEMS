@@ -1,14 +1,17 @@
-"""JSON views of campaigns and their FECs, cases, jobs, results and events for the operator API.
+"""JSON views of campaigns and their FECs, tasks, jobs, results and events for the operator API.
 
 Plain dictionaries with ISO times (UTC, as stored), in the style of views.py. Enum values
 are their wire strings, and a verdict count map is keyed by the run index as a string.
 
 The API calls what the stores call a class a FEC (functional equivalence class): fec_id,
 fecs, fecs_open and so on, and the event kinds fec_complete, fec_partial and fec_abandoned
-(stored as class_complete, class_partial and class_abandoned). A FEC starts its quota of
-cases: it is complete when they all complete, partial when they all ended with fewer
-complete, abandoned when the campaign stopped first. It has no failure budget: each step's
-failure budget gives its tasks new tries inside their case.
+(stored as class_complete, class_partial and class_abandoned). A FEC runs a tree of tasks: its
+replicas of the first step as roots, and per task the next step's replicas. It is complete when
+every planned task of every step completed, partial when no task is active any more and some
+were lost, abandoned when the campaign stopped first. A FEC view counts its tasks per step
+(planned, complete, lost, in flight, not reached); planned_tasks reads the plan from the stored
+config JSON. A task is named by its path in its FEC (2/1/0.3: scene replica 2, trajectories
+replica 1, run 0 replica 3).
 
 A list row (campaign_row_view) also says what the campaign's config says: the steps it runs, its input
 and the campaigns its items came from, read from the stored config JSON so that this module needs no
@@ -24,15 +27,15 @@ from scenegems_tool.persistence.stores import (
     CampaignEventRecord,
     CampaignRecord,
     CampaignTotals,
-    CaseRecord,
     ClassCoverage,
     ClassRecord,
     ConfigVersionRecord,
     JobRecord,
-    OutputRecord,
     PipelineJobRecord,
     RunRecord,
     StepFindings,
+    TaskOutputRecord,
+    TaskRecord,
     VerdictRecord,
 )
 
@@ -40,11 +43,17 @@ EXPLORATION_STEP_NAME = "design_space_exploration"  # the first step: its output
 DEFAULT_STEP_NAMES = ("scene_generation", "trajectory_generation", "simulation")  # the steps of a config that names none
 STEP_NAMES = (EXPLORATION_STEP_NAME,) + DEFAULT_STEP_NAMES  # the chain, as the config and the API name its steps
 
+# The config section of each step, where its replicas are (format 4)
+STEP_SECTIONS = {"design_space_exploration": "design_space_exploration", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
+TASK_STATES = ("active", "complete", "dropped", "failed", "cancelled")
+LOST_STATES = ("dropped", "failed")
+
 VERDICT_COLUMNS = (
     "verdict_id",
     "fec_id",
-    "case_id",
-    "case_index",
+    "task_id",
+    "path",
+    "replica_index",
     "step",
     "run_index",
     "state",
@@ -118,10 +127,56 @@ def config_view(config: Mapping[str, Any]) -> Dict[str, Any]:
     return {"steps": config_steps(config), "input": config_input(config), "made_from": config_made_from(config)}
 
 
+def config_replicas(config: Mapping[str, Any], step: str) -> int:
+    """A step's replicas as the stored config has them: its section's from format 4 on, 1 before (a stored campaign is a chain)."""
+    if int(config.get("format") or 1) < 4:
+        return 1
+    return int((config.get(STEP_SECTIONS[step]) or {}).get("replicas") or 1)
+
+
+def planned_tasks(config: Mapping[str, Any], replicas: int, fec_id: str) -> Dict[str, int]:
+    """The tasks a FEC plans per step once every task succeeds, read from the stored config JSON (as the engine's StageGraph.planned has them).
+
+    The exploration class plans its replicas per scope; any other FEC its replicas of the first step
+    a scenario runs (per run config for a first simulation), and per task of a step the next step's
+    replicas (per run config for the simulation).
+    """
+    steps = config_steps(config)
+    runs = len((config.get("execution") or {}).get("runs") or [{}]) if "simulation" in steps else 0
+    if fec_id == EXPLORATION_CLASS_ID and EXPLORATION_STEP_NAME in steps:
+        section = config.get("design_space_exploration") or {}
+        scopes = len(section.get("scopes") or []) or 1
+        return {EXPLORATION_STEP_NAME: replicas * scopes}
+    planned: Dict[str, int] = {}
+    count = 0
+    for position, step in enumerate(step for step in steps if step != EXPLORATION_STEP_NAME):
+        per_parent = replicas if position == 0 else config_replicas(config, step)
+        count = per_parent * (runs if step == "simulation" else 1) * (1 if position == 0 else count)
+        planned[step] = count
+    return planned
+
+
+def coverage_of_steps(planned: Mapping[str, int], tasks: Mapping[str, Mapping[str, int]]) -> Dict[str, Dict[str, int]]:
+    """Per step a FEC plans: planned, complete, lost (dropped or failed), in flight, cancelled, and not reached (planned but never started)."""
+    view = {}
+    for step, count in planned.items():
+        states = tasks.get(step, {})
+        started = sum(states.values())
+        view[step] = {
+            "planned": count,
+            "complete": states.get("complete", 0),
+            "lost": sum(states.get(state, 0) for state in LOST_STATES),
+            "in_flight": states.get("active", 0),
+            "cancelled": states.get("cancelled", 0),
+            "not_reached": max(0, count - started),
+        }
+    return view
+
+
 def totals_view(totals: CampaignTotals) -> Dict[str, Any]:
-    """Cases by state and verdicts by step and state, with the enum values as keys."""
+    """Tasks by step and state and verdicts by step and state, with the enum values as keys."""
     return {
-        "cases": {state.value: count for state, count in totals.cases.items()},
+        "tasks": {step.value: {state.value: count for state, count in states.items()} for step, states in totals.tasks.items()},
         "verdicts": {step.value: {state.value: count for state, count in states.items()} for step, states in totals.verdicts.items()},
     }
 
@@ -135,7 +190,10 @@ def verdict_counts(coverage: ClassCoverage) -> Dict[str, Dict[str, int]]:
     return {str(run_index): {state.value: count for state, count in states.items()} for run_index, states in coverage.verdicts.items()}
 
 
-def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None) -> Dict[str, Any]:
+def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None, config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A FEC with its replicas, task counts (in all; per step and state in tasks; per step planned, complete, lost, in flight and not reached
+    in steps, given the stored config), simulation verdicts per run and, for an explored FEC, the exploration tasks that found it."""
+    tasks = {} if coverage is None else {step.value: {state.value: count for state, count in states.items()} for step, states in coverage.tasks.items()}
     return {
         "fec_id": record.class_id,
         "state": record.state.value,
@@ -143,10 +201,13 @@ def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None) ->
         "content_hash": record.content_hash,
         "vessel_count": record.vessel_count,
         "obstacle_count": record.obstacle_count,
-        "quota": record.quota,
+        "replicas": record.replicas,
         "complete": record.complete_count,
         "dropped": record.dropped_count,
         "in_flight": record.in_flight_count,
+        "tasks": tasks,
+        "steps": {} if config is None else coverage_of_steps(planned_tasks(config, record.replicas, record.class_id), tasks),
+        "found_by": None if record.found_by is None else [dict(entry) for entry in record.found_by],
         "verdicts": {} if coverage is None else verdict_counts(coverage),
         "created_at": iso(record.created_at),
         "updated_at": iso(record.updated_at),
@@ -154,16 +215,16 @@ def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None) ->
     }
 
 
-def classes_view(records: Sequence[ClassRecord], coverage: Iterable[ClassCoverage]) -> List[Dict[str, Any]]:
+def classes_view(records: Sequence[ClassRecord], coverage: Iterable[ClassCoverage], config: Optional[Mapping[str, Any]] = None) -> List[Dict[str, Any]]:
     by_class = {entry.class_id: entry for entry in coverage}
-    return [class_view(record, by_class.get(record.class_id)) for record in records]
+    return [class_view(record, by_class.get(record.class_id), config) for record in records]
 
 
 def campaign_detail_view(campaign: CampaignRecord, classes: List[Dict[str, Any]], config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """The campaign with its FECs (counts and verdicts per run and state) and their totals; given its config, also steps, input and made_from.
 
-    The totals count the scenarios' FECs and cases: the class of a design space exploration, with its one case, is listed among the
-    FECs and left out of the totals, as the list row's totals and the outputs leave it out.
+    The totals count the scenarios' FECs and their tasks: the class of a design space exploration, with its exploration tasks, is
+    listed among the FECs and left out of the totals.
     """
     counted = [entry for entry in classes if entry["fec_id"] != EXPLORATION_CLASS_ID]
     verdicts: Dict[str, int] = {}
@@ -180,7 +241,7 @@ def campaign_detail_view(campaign: CampaignRecord, classes: List[Dict[str, Any]]
         "fecs_complete": sum(1 for entry in counted if entry["state"] == "complete"),
         "fecs_partial": sum(1 for entry in counted if entry["state"] == "partial"),
         "fecs_abandoned": sum(1 for entry in counted if entry["state"] == "abandoned"),
-        "quota": sum(entry["quota"] for entry in counted),
+        "replicas": sum(entry["replicas"] for entry in counted),
         "complete": sum(entry["complete"] for entry in counted),
         "dropped": sum(entry["dropped"] for entry in counted),
         "in_flight": sum(entry["in_flight"] for entry in counted),
@@ -190,34 +251,42 @@ def campaign_detail_view(campaign: CampaignRecord, classes: List[Dict[str, Any]]
     return view
 
 
-def case_view(case: CaseRecord) -> Dict[str, Any]:
+def task_view(task: TaskRecord) -> Dict[str, Any]:
+    """A task: its FEC, step, place in the tree (parent, path, replica, scope or run), seed, stage, state, output and input."""
     return {
-        "case_id": case.case_id,
-        "campaign_id": case.campaign_id,
-        "fec_id": case.class_id,
-        "case_index": case.case_index,
-        "seed": case.seed,
-        "config_version": case.config_version,
-        "stage": case.stage.value,
-        "state": case.state.value,
-        "scene_artifact": case.scene_artifact,
-        "trajectories_artifact": case.trajectories_artifact,
-        "trajectories_complete": case.trajectories_complete,
-        "input_artifact": case.input_artifact,
-        "input_source": case.input_source,
-        "reason": case.reason,
-        "created_at": iso(case.created_at),
-        "updated_at": iso(case.updated_at),
-        "finished_at": iso(case.finished_at),
+        "task_id": task.task_id,
+        "campaign_id": task.campaign_id,
+        "fec_id": task.class_id,
+        "step": task.step.value,
+        "parent_id": task.parent_id,
+        "path": task.path,
+        "replica_index": task.replica_index,
+        "scope_index": task.scope_index,
+        "run_index": task.run_index,
+        "seed": task.seed,
+        "config_version": task.config_version,
+        "stage": task.stage.value,
+        "state": task.state.value,
+        "output_artifact": task.output_artifact,
+        "output_complete": task.output_complete,
+        "input_artifact": task.input_artifact,
+        "input_source": task.input_source,
+        "reason": task.reason,
+        "created_at": iso(task.created_at),
+        "updated_at": iso(task.updated_at),
+        "finished_at": iso(task.finished_at),
     }
 
 
-def case_job_view(pipeline_job: PipelineJobRecord, job: Optional[JobRecord]) -> Dict[str, Any]:
-    """A case's job: the pipeline link, and the job's state without its payload and result (GET /cluster/jobs/<id> has those)."""
+def task_job_view(pipeline_job: PipelineJobRecord, job: Optional[JobRecord]) -> Dict[str, Any]:
+    """One try of a task's job: the pipeline link with its try and how the engine judged it, and the job's state without its payload and result (GET /cluster/jobs/<id> has those)."""
     view: Dict[str, Any] = {
         "stage": pipeline_job.stage.value,
         "run_index": pipeline_job.run_index,
         "repeat_index": pipeline_job.repeat_index,
+        "try_index": pipeline_job.try_index,
+        "outcome": None if pipeline_job.outcome is None else pipeline_job.outcome.value,
+        "outcome_reason": pipeline_job.outcome_reason,
         "idempotency_key": pipeline_job.idempotency_key,
         "job_id": pipeline_job.job_id,
         "intent": pipeline_job.is_intent,
@@ -245,8 +314,9 @@ def case_job_view(pipeline_job: PipelineJobRecord, job: Optional[JobRecord]) -> 
 def run_record_view(record: RunRecord) -> Dict[str, Any]:
     return {
         "run_record_id": record.run_record_id,
-        "case_id": record.case_id,
-        "case_index": record.case_index,
+        "task_id": record.task_id,
+        "path": record.path,
+        "replica_index": record.replica_index,
         "campaign_id": record.campaign_id,
         "fec_id": record.class_id,
         "run_index": record.run_index,
@@ -273,8 +343,9 @@ def run_record_view(record: RunRecord) -> Dict[str, Any]:
 def verdict_view(verdict: VerdictRecord) -> Dict[str, Any]:
     return {
         "verdict_id": verdict.verdict_id,
-        "case_id": verdict.case_id,
-        "case_index": verdict.case_index,
+        "task_id": verdict.task_id,
+        "path": verdict.path,
+        "replica_index": verdict.replica_index,
         "campaign_id": verdict.campaign_id,
         "fec_id": verdict.class_id,
         "step": verdict.step.value,
@@ -313,8 +384,8 @@ def event_view(event: CampaignEventRecord) -> Dict[str, Any]:
     return {"event_id": event.event_id, "at": iso(event.at), "kind": EVENT_KIND_NAMES.get(event.kind.value, event.kind.value), "fec_id": event.class_id, "detail": detail}
 
 
-def output_verdict_view(output: OutputRecord) -> Optional[Dict[str, Any]]:
-    """The step's verdict of an output, in short: enough for the monitor result summary of a row, the rule outcomes stay with the verdict route."""
+def output_verdict_view(output: TaskOutputRecord) -> Optional[Dict[str, Any]]:
+    """The task's verdict, in short: enough for the monitor result summary of a row, the rule outcomes stay with the verdict route."""
     if output.verdict_state is None:
         return None
     return {
@@ -326,41 +397,43 @@ def output_verdict_view(output: OutputRecord) -> Optional[Dict[str, Any]]:
     }
 
 
-def output_view(output: OutputRecord, source_exists: Callable[[str], bool] = lambda campaign_id: True) -> Dict[str, Any]:
-    """An output of a step. The artifact is None while the step has none or once its record is gone; an input source whose campaign was deleted since reads as {}.
+def _source_view(source: Optional[Dict[str, Any]], source_exists: Callable[[str], bool]) -> Optional[Dict[str, Any]]:
+    """An input source; one whose campaign was deleted since reads as {}."""
+    if source is not None and source.get("campaign_id") is not None and not source_exists(source["campaign_id"]):
+        return {}
+    return source
 
-    A FEC a design space exploration found also carries vessel_count and obstacle_count.
+
+def task_row_view(task: TaskRecord, source_exists: Callable[[str], bool] = lambda campaign_id: True) -> Dict[str, Any]:
+    """A task as a row of the task list: its input source reads {} once the campaign it names was deleted."""
+    return {**task_view(task), "input_source": _source_view(task.input_source, source_exists)}
+
+
+def task_output_view(output: TaskOutputRecord, source_exists: Callable[[str], bool] = lambda campaign_id: True) -> Dict[str, Any]:
+    """A task of a step with its output and verdict. The artifact is None while the task has none or once its record is gone.
+
+    A simulation task's output is the state log of its first repeat (run_record_id), the run its verdict judges; repeats counts its run records.
     """
     artifact = output.artifact
     reference = None
     if artifact is not None and artifact.size_bytes is not None and artifact.kind is not None:
         reference = {"sha256": artifact.sha256, "size_bytes": artifact.size_bytes, "kind": artifact.kind, "media_type": artifact.media_type, "pointer": artifact.pointer}
-    source = output.input_source
-    if source is not None and source.get("campaign_id") is not None and not source_exists(source["campaign_id"]):
-        source = {}
-    view = {
-        "case_id": output.case_id,
-        "case_index": output.case_index,
-        "fec_id": output.class_id,
-        "state": output.state.value,
-        "reason": output.reason,
-        "artifact": reference,
-        "valid": output.valid,
-        "complete": output.complete,
-        "run_index": output.run_index,
-        "repeat_index": output.repeat_index,
-        "run_record_id": output.run_record_id,
-        "verdict": output_verdict_view(output),
-        "input_source": source,
-    }
-    if output.vessel_count is not None:  # a FEC a design space exploration found
-        view.update(vessel_count=output.vessel_count, obstacle_count=output.obstacle_count)
+    view = task_view(output.task)
+    view.update(
+        input_source=_source_view(output.task.input_source, source_exists),
+        artifact=reference,
+        valid=output.valid,
+        complete=output.complete,
+        run_record_id=output.run_record_id,
+        repeats=output.repeats,
+        verdict=output_verdict_view(output),
+    )
     return view
 
 
-def source_campaigns(outputs: Iterable[OutputRecord]) -> Set[str]:
-    """The campaigns the outputs' input sources name."""
-    return {output.input_source["campaign_id"] for output in outputs if output.input_source is not None and output.input_source.get("campaign_id") is not None}
+def source_campaigns(tasks: Iterable[TaskRecord]) -> Set[str]:
+    """The campaigns the tasks' input sources name."""
+    return {task.input_source["campaign_id"] for task in tasks if task.input_source is not None and task.input_source.get("campaign_id") is not None}
 
 
 def findings_view(step: str, findings: StepFindings) -> Dict[str, Any]:
@@ -369,20 +442,20 @@ def findings_view(step: str, findings: StepFindings) -> Dict[str, Any]:
     return {
         "step": step,
         "monitored": findings.monitored,
-        "cases": {state.value: count for state, count in findings.cases.items()},
+        "tasks": {state.value: count for state, count in findings.tasks.items()},
         "outputs": {"count": findings.outputs_count, "valid": findings.outputs_valid, "complete": findings.outputs_complete},
         "verdicts": {"passed": verdicts.get("passed", 0), "failed": verdicts.get("failed", 0), "unmonitored": verdicts.get("unmonitored", 0)},
         "failed_rules": [
             {"rule": rule.rule, "count": rule.count, "first_failure_time_s": {"min": rule.first_failure_time_min_s, "median": rule.first_failure_time_median_s}} for rule in findings.failed_rules
         ],
         "encounter_types": findings.encounter_types,
-        "fecs": [{"fec_id": entry.class_id, "cases": entry.cases, "passed": entry.passed, "failed": entry.failed} for entry in findings.classes],
+        "fecs": [{"fec_id": entry.class_id, "tasks": entry.tasks, "passed": entry.passed, "failed": entry.failed} for entry in findings.classes],
         "durations_s": {"median": findings.duration_median_s, "p90": findings.duration_p90_s},
     }
 
 
 def validated_campaign_view(validated: Any) -> Dict[str, Any]:
-    """What validating a config found: its hash, the FECs it selects and the runs it plans (a ValidatedCampaign; nothing is stored)."""
+    """What validating a config found: its hash, the FECs it selects with their replicas, the tasks it plans per step and the runs (a ValidatedCampaign; nothing is stored)."""
     return {
         "valid": True,
         "name": validated.config.name,
@@ -393,11 +466,11 @@ def validated_campaign_view(validated: Any) -> Dict[str, Any]:
                 "content_hash": spec.content_hash,
                 "vessel_count": spec.vessel_count,
                 "obstacle_count": spec.obstacle_count,
-                "quota": spec.quota,
+                "replicas": spec.replicas,
             }
             for spec in validated.classes
         ],
-        "cases_planned": validated.total_quota,
+        "tasks_planned": {step.value: count for step, count in validated.tasks_planned.items()},
         "runs": [
             {"run_index": stacks.run_index, "name": validated.config.execution.runs[stacks.run_index].name, "repeatability_tier": stacks.repeatability_tier, "warnings": list(stacks.warnings)}
             for stacks in validated.runs

@@ -33,8 +33,8 @@ CLASS_C = "3vessel_0obstacle_scenarios/fec0"
 def config_dict(classes=(CLASS_A,), quota: int = 2, failure_budget: Union[int, str] = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
     """A small format 1 campaign: the classes with one quota and budget, straight trajectories unless sections say otherwise.
 
-    The budget is a format 1 field that nothing reads any more: a FEC starts its quota of cases, and a format 1 job retries
-    with its three attempts (format4_dict gives each step its tries)."""
+    The budget is a format 1 field that nothing reads any more: a FEC's quota is its replicas of the first step, and a format 1 job retries
+    with its three attempts (format4_dict gives each step its tries). Each FEC starts quota root tasks, every later step one replica."""
     config: Dict[str, Any] = {
         "name": "pipeline test",
         "scope": [{"classes": list(classes), "quota": quota, "failure_budget": failure_budget}],
@@ -63,7 +63,7 @@ FIRST_STEP_SECTIONS = {"scene_generation": "scene_generation", "trajectory_gener
 
 
 def format4_dict(steps=FULL_CHAIN, classes=(CLASS_A,), replicas: int = 2, budget: int = 2, runs: Optional[List[Dict[str, Any]]] = None, **sections: Any) -> Dict[str, Any]:
-    """A small format 4 campaign: the first step with the replicas given (each FEC's cases until the task engine), each step with the failure budget given, straight trajectories; a campaign that starts after scene generation has no scope."""
+    """A small format 4 campaign: the first step with the replicas given (every later step 1 unless sections say otherwise), each step with the failure budget given, straight trajectories; a campaign that starts after scene generation has no scope."""
     config: Dict[str, Any] = {
         "name": "pipeline test",
         "format": 4,
@@ -150,7 +150,7 @@ class Harness:
         """Ticks until a tick read no event and submitted nothing."""
         for _ in range(limit):
             report = self.tick(engine)
-            if report.stopped or (report.events_read == 0 and report.submitted == 0 and report.cases_started == 0 and report.cancelled == 0):
+            if report.stopped or (report.events_read == 0 and report.submitted == 0 and report.tasks_started == 0 and report.cancelled == 0):
                 return report
         raise AssertionError(f"the engine did not settle in {limit} ticks")
 

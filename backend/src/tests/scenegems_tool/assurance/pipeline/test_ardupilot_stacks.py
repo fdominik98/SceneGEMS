@@ -141,7 +141,7 @@ def test_the_submission_has_the_runs_components_the_images_and_the_stage_priorit
     assert [set(job.requirements.fingerprints) for job in jobs] == [
         set(repositories(images)) for images in ([SIMULATION_IMAGE], [SIMULATION_IMAGE, SITL_IMAGE], [SIMULATION_IMAGE, SITL_IMAGE, GAZEBO_IMAGE, MONITORING_IMAGE])
     ]
-    assert {job.priority for job in jobs} == {12} and jobs[1].idempotency_key == "campaign:c1:case:1:simulate:1:0"
+    assert {job.priority for job in jobs} == {12} and jobs[1].idempotency_key == "campaign:c1:task:1:simulate:1:0"
 
 
 def test_the_post_hoc_monitor_and_the_calibration_take_the_observed_trajectories():

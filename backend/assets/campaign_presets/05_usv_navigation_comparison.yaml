@@ -2,7 +2,7 @@
 format: 4
 name: "USV Navigation against the planned trajectories"
 description: >-
-  Three cases of every two- and three-vessel FEC, each simulated twice on the kinematic layer:
+  Three scene replicas of every two- and three-vessel FEC, each simulated twice on the kinematic layer:
   once replaying the planned trajectories and once with USV Navigation steering the own ship.
   Comparing the verdicts of the two runs shows where the controller departs from a compliant plan.
 steps: [scene_generation, trajectory_generation, simulation]

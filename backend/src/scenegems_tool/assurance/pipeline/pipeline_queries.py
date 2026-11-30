@@ -1,7 +1,7 @@
 """Queries the engine needs beyond the store API, on the session of the engine's transaction.
 
-They read jobs by id or key (a whole job, for the next try of its task), retire an intent whose case ended before it was submitted, pin
-a campaign's fingerprints, and find the jobs of final cases that still run. Each takes the
+They read jobs by id or key (a whole job, for the next try of its task), retire an intent whose task ended before it was submitted, pin
+a campaign's fingerprints, and find the jobs of final tasks that still run. Each takes the
 caller's session, so it joins the engine's transaction.
 """
 
@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Collection, Dict, List, Mapping, Optional, Tuple
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from scenegems_tool.cluster.protocol.jobs import JobState
-from scenegems_tool.persistence.schema import CampaignRow, CaseState, JobRow, PipelineJobRow, ScenarioCaseRow
+from scenegems_tool.persistence.schema import CampaignRow, CampaignTaskRow, JobRow, PipelineJobRow, TaskState
 from scenegems_tool.persistence.stores import JobRecord
 
 UNFINISHED_JOB_STATES = (JobState.QUEUED, JobState.LEASED, JobState.RUNNING)
@@ -104,32 +104,27 @@ def pin_fingerprints(session: Session, campaign_id: str, fingerprints: Mapping[s
     return session.execute(statement).rowcount > 0
 
 
-def unfinished_jobs_of_cases(session: Session, case_ids: Collection[int]) -> List[str]:
-    if not case_ids:
+def unfinished_jobs_of_tasks(session: Session, task_ids: Collection[int]) -> List[str]:
+    """The jobs of the tasks that are still queued, leased or running (not those of their children)."""
+    if not task_ids:
         return []
-    query = select(PipelineJobRow.job_id).join(JobRow, JobRow.id == PipelineJobRow.job_id).where(PipelineJobRow.case_id.in_(sorted(set(case_ids))), JobRow.state.in_(list(UNFINISHED_JOB_STATES)))
+    query = select(PipelineJobRow.job_id).join(JobRow, JobRow.id == PipelineJobRow.job_id).where(PipelineJobRow.task_id.in_(sorted(set(task_ids))), JobRow.state.in_(list(UNFINISHED_JOB_STATES)))
     return sorted(session.execute(query).scalars())
 
 
-def unfinished_jobs_of_final_cases(session: Session, campaign_id: str) -> List[str]:
-    """Jobs still queued or running for cases that ended: left over when a cancel did not happen before a crash."""
+def unfinished_jobs_of_final_tasks(session: Session, campaign_id: str) -> List[str]:
+    """Jobs still queued or running for tasks that ended: left over when a cancel did not happen before a crash."""
     query = (
         select(PipelineJobRow.job_id)
         .join(JobRow, JobRow.id == PipelineJobRow.job_id)
-        .join(ScenarioCaseRow, ScenarioCaseRow.id == PipelineJobRow.case_id)
-        .where(PipelineJobRow.campaign_id == campaign_id, ScenarioCaseRow.state != CaseState.ACTIVE, JobRow.state.in_(list(UNFINISHED_JOB_STATES)))
+        .join(CampaignTaskRow, CampaignTaskRow.id == PipelineJobRow.task_id)
+        .where(PipelineJobRow.campaign_id == campaign_id, CampaignTaskRow.state != TaskState.ACTIVE, JobRow.state.in_(list(UNFINISHED_JOB_STATES)))
     )
     return sorted(session.execute(query).scalars())
 
 
-def next_case_indexes(session: Session, campaign_id: str) -> Dict[str, int]:
-    """Per class with cases, one past its highest case index."""
-    query = select(ScenarioCaseRow.class_id, func.max(ScenarioCaseRow.case_index)).where(ScenarioCaseRow.campaign_id == campaign_id).group_by(ScenarioCaseRow.class_id)
-    return {class_id: highest + 1 for class_id, highest in session.execute(query)}
-
-
-def case_states(session: Session, case_ids: Collection[int]) -> Dict[int, CaseState]:
-    if not case_ids:
+def task_states(session: Session, task_ids: Collection[int]) -> Dict[int, TaskState]:
+    if not task_ids:
         return {}
-    query = select(ScenarioCaseRow.id, ScenarioCaseRow.state).where(ScenarioCaseRow.id.in_(sorted(set(case_ids))))
-    return {case_id: state for case_id, state in session.execute(query)}
+    query = select(CampaignTaskRow.id, CampaignTaskRow.state).where(CampaignTaskRow.id.in_(sorted(set(task_ids))))
+    return {task_id: state for task_id, state in session.execute(query)}

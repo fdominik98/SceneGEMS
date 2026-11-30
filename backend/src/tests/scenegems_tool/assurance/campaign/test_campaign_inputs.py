@@ -5,7 +5,7 @@ import pytest
 from scenegems_tool.assurance.campaign import ClassCatalog, campaign_config_from_dict
 from scenegems_tool.assurance.campaign.campaign_inputs import (
     InputContentError,
-    class_quota,
+    class_replicas,
     input_of_class,
     input_source_of,
     item_class_id,
@@ -66,7 +66,7 @@ def test_a_scenario_given_as_content_is_a_class_of_its_own():
     config = _config(["scene_generation"], scenarios=[{"name": "my_head_on", "ref": {"sha256": SHA, "size_bytes": len(content), "kind": "functional_scenario"}, "quota": 3, "failure_budget": 1}])
     (scenario,) = config.input.functional_scenarios
     spec = scenario_class_spec(scenario, content.replace("\n", "\r\n").encode("utf-8"))
-    assert spec == ClassSpec(class_id="scenario/my_head_on", content_hash=SHA, vessel_count=3, obstacle_count=1, quota=3)
+    assert spec == ClassSpec(class_id="scenario/my_head_on", content_hash=SHA, vessel_count=3, obstacle_count=1, replicas=3)
     assert scenario_class_id("my_head_on") == "scenario/my_head_on"
     assert input_of_class(config, "scenario/my_head_on") == scenario and input_of_class(config, "scenario/other") is None
 
@@ -111,28 +111,28 @@ def test_an_items_source_as_a_case_stores_it():
     assert input_source_of(upload) == {"file": "scene.json"}
 
 
-# Format 4: the first step's replicas are every class's quota
+# Format 4: the first step's replicas are every class's replicas
 
 
 def _format4(steps, items=(), scenarios=(), **sections):
     return campaign_config_from_dict({"format": 4, "name": "inputs", "steps": steps, "input": {"items": list(items), "functional_scenarios": list(scenarios)}, **sections})
 
 
-def test_from_format_4_on_every_class_takes_the_first_steps_replicas_as_its_quota():
+def test_from_format_4_on_every_class_takes_the_first_steps_replicas():
     scenes = _format4(["scene_generation"], scene_generation={"replicas": 4})
-    assert class_quota(scenes, None) == 4 and class_quota(scenes, 9) == 4
+    assert class_replicas(scenes, None) == 4 and class_replicas(scenes, 9) == 4
     trajectories = _format4(["trajectory_generation"], items=[_item(source={"campaign_id": "c-1", "task_id": 12, "step": "scene_generation"})], trajectories={"replicas": 3})
     (item,) = trajectories.input.items
-    spec = item_class_spec(0, item, _bytes({"best_scene": scene(2)}), class_quota(trajectories, 1))
+    spec = item_class_spec(0, item, _bytes({"best_scene": scene(2)}), class_replicas(trajectories, 1))
     assert spec == ClassSpec("item/0", SHA, 2, 0, 3)
     assert input_source_of(item) == {"campaign_id": "c-1", "task_id": 12, "step": "scene_generation"}
 
 
 def test_before_format_4_a_class_keeps_its_quota_and_an_item_one_case():
     config = _config(["trajectory_generation"], items=[_item()])
-    assert class_quota(config, 5) == 5 and class_quota(config, 1) == 1
+    assert class_replicas(config, 5) == 5 and class_replicas(config, 1) == 1
     with pytest.raises(ValueError, match="a class needs a quota before format 4"):
-        class_quota(config, None)
+        class_replicas(config, None)
 
 
 def test_a_format_4_scenario_given_as_content_takes_the_quota_it_is_given():
@@ -140,4 +140,4 @@ def test_a_format_4_scenario_given_as_content_takes_the_quota_it_is_given():
     config = _format4(["scene_generation"], scenarios=[{"name": "mine", "ref": {"sha256": SHA, "size_bytes": len(content), "kind": "functional_scenario"}}], scene_generation={"replicas": 2})
     (scenario,) = config.input.functional_scenarios
     assert scenario.quota is None
-    assert scenario_class_spec(scenario, content.encode("utf-8"), class_quota(config, scenario.quota)).quota == 2
+    assert scenario_class_spec(scenario, content.encode("utf-8"), class_replicas(config, scenario.quota)).replicas == 2

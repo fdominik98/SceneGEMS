@@ -13,7 +13,7 @@ CAMPAIGN_TABLES = {
     "campaign",
     "campaign_config_version",
     "campaign_class",
-    "scenario_case",
+    "campaign_task",
     "pipeline_job",
     "pipeline_cursor",
     "run_record",

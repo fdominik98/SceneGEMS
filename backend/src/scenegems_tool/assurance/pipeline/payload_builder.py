@@ -1,26 +1,26 @@
-"""The payload of each pipeline job, from the campaign's config, the case's input and its earlier results.
+"""The payload of each pipeline job, from the campaign's config, the task's input and its parent's results.
 
-    design_space_exploration  the config's specification as the problem, its scope's entries, the cap
-                            and the time limit, the exploration case's seed
+    design_space_exploration  the config's specification as the problem, the entries of the task's scope,
+                            the cap and the time limit, the exploration task's seed
     scene_generation        a catalog class's content from the catalog (checked against the hash
                             the campaign pinned), or a functional scenario given as content or an
                             explored FEC as its
                             reference (kind functional_scenario, which the worker node resolves); the
                             domain contents, the scene timeout (CampaignConfig.scene_timeout_s),
-                            enforce_low_tcpa, the case seed
+                            enforce_low_tcpa, the task seed
     monitoring.post_hoc     (monitor_scene) the scene result's evaluation_data as scene, a
                             reference when the result holds one
     trajectory_generation   the scene result's evaluation_data as scenario_content (a reference
                             when the result holds one, otherwise its JSON text), or an input
-                            item's scene reference; the generator choice in params, the case
+                            item's scene reference; the generator choice in params, the task
                             seed, the timeout
     monitoring.post_hoc     (monitor_trajectories) the planned trajectories, as the simulation
                             gets them
     simulation              runner kinematic: the trajectory result's trajectories (a reference into its
                             trajectory_data with pointer /trajectories, or the inline list), or an
                             input item's trajectories reference; the stack's mode and parameters,
-                            the run's seed (the case seed unless the run fixes one), the live
-                            monitor options
+                            the run's seed (run_seed: the task seed, or the run's fixed seed counted up
+                            by the task's replica index), the live monitor options
                             runner ardupilot: the same trajectories for a run on an ArduPilot stack: its simulation layer,
                             speedup, geofence, dt, steps and the run seed; the observed run comes back
                             as trajectories (include_trajectories), with the live monitor options when
@@ -31,7 +31,8 @@
                             these three take execution.timeout_s as timeout_s when the config sets
                             it (format 4); an attended run keeps the timeouts of its stack section
     monitoring.post_hoc     (monitor) the simulation result's trajectories, the COLREGS constants
-    calibration.deviation   the trajectories of the run's repeats
+    calibration.deviation   the trajectories of the run's repeats; its reference is the task's scenario name
+                            (<FEC>#<path>)
 
 Every monitoring payload sets include_frames from policy.keep_frames. From format 4 on every
 monitoring payload carries the monitor timeout of its step (CampaignConfig.monitor_timeout_of)
@@ -43,11 +44,11 @@ artifact store) or with references in their declared fields; both work. Every pa
 checked with its job type's model (references for shape only) before the engine writes the
 intent, so a payload the control node would refuse never reaches the queue.
 
-Every submission has the config's max_attempts: 1 from format 4 on, where a failed task starts
-over as a new try in its case (retry_submission), and the job default of 3 attempts with the
+Every submission has the config's max_attempts: 1 from format 4 on, where a failed job starts
+over as a new try of its task (retry_submission), and the job default of 3 attempts with the
 same seed before. A new try copies the previous try's job (payload, requirements, priority,
 worker nodes) under its own key; only the seed of a generation stage changes, to
-try_seed(case seed, try), so a simulation, a monitor and a calibration run as they did.
+try_seed(task seed, try), so a simulation, a monitor and a calibration run as they did.
 """
 
 import hashlib
@@ -66,6 +67,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     InputItem,
     InputRef,
     RunConfig,
+    replica_seed,
     stack_with_retired_entry,
     try_seed,
 )
@@ -83,7 +85,7 @@ TRAJECTORIES_POINTER = "/trajectories"
 
 
 class PayloadError(ValueError):
-    """A payload that cannot be built from the case's results, or that its job type's model refuses."""
+    """A payload that cannot be built from the task's input or its parent's results, or that its job type's model refuses."""
 
 
 def _wire(reference: Any) -> Dict[str, Any]:
@@ -152,6 +154,13 @@ def validate_payload(job_type: JobType, payload: Mapping[str, Any]) -> Tuple[Com
         raise PayloadError(f"invalid {job_type.value} payload: {problems}") from error
 
 
+def run_seed(run: RunConfig, task_seed: int, replica_index: int = 0) -> int:
+    """The seed a simulation task's run uses: its task's seed, or the run's fixed seed counted up by the task's replica index (replica_seed), so replicas differ there too."""
+    if run.seed is None:
+        return task_seed
+    return replica_seed(run.seed, CampaignStep.SIMULATION, replica_index)
+
+
 def required_fingerprints(components: Collection[ComponentId], pinned: Mapping[str, str]) -> Dict[str, str]:
     """The pinned fingerprints of the images of these components, keyed by repository; a pin under another tag (an older release's) holds."""
     return fingerprints_of(images_of(components), pinned)
@@ -167,11 +176,11 @@ class PayloadBuilder:
 
     # Payloads
 
-    def design_space_exploration(self, case_seed: int, scope_index: int = 0) -> Dict[str, Any]:
+    def design_space_exploration(self, task_seed: int, scope_index: int = 0) -> Dict[str, Any]:
         """The exploration of the config's specification within one of its scopes (exploration_scopes); the seed fixes the order the FECs are found in.
 
-        The payload's scopes are the entries of that one scope, as the generator takes them. Until
-        the task engine starts one exploration per scope, a campaign explores its first scope.
+        The payload's scopes are the entries of that one scope, as the generator takes them: each
+        exploration task explores the scope of its scope index.
         """
         section = self.config.design_space_exploration
         if section is None:
@@ -179,12 +188,12 @@ class PayloadBuilder:
         scopes = self.config.exploration_scopes
         if not 0 <= scope_index < len(scopes):
             raise PayloadError(f"the exploration has {len(scopes)} scopes, no scope {scope_index}")
-        payload: Dict[str, Any] = {"problem": section.specification, "scopes": list(parse_scope(scopes[scope_index])), "random_seed": case_seed, "timeout_s": section.timeout_s}
+        payload: Dict[str, Any] = {"problem": section.specification, "scopes": list(parse_scope(scopes[scope_index])), "random_seed": task_seed, "timeout_s": section.timeout_s}
         if section.max_fecs is not None:
             payload["max_models"] = section.max_fecs
         return payload
 
-    def scene_generation(self, class_id: str, content_hash: str, case_seed: int, explored: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    def scene_generation(self, class_id: str, content_hash: str, task_seed: int, explored: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """A catalog class's content, or the reference of a functional scenario given as content or of an explored FEC (explored, its artifact reference)."""
         domain = self.config.domain
         scenario = input_of_class(self.config, class_id)
@@ -207,19 +216,19 @@ class PayloadBuilder:
             "obstacle_types_content": domain.obstacle_types,
             "timeout_s": self.config.scene_timeout_s,
             "enforce_low_tcpa": domain.enforce_low_tcpa,
-            "seed": case_seed,
+            "seed": task_seed,
         }
 
-    def trajectory_generation(self, case_seed: int, scene_result: Mapping[str, Any]) -> Dict[str, Any]:
-        return self._trajectory_generation(case_seed, scenario_content_of(scene_result))
+    def trajectory_generation(self, task_seed: int, scene_result: Mapping[str, Any]) -> Dict[str, Any]:
+        return self._trajectory_generation(task_seed, scenario_content_of(scene_result))
 
-    def trajectory_generation_of_item(self, case_seed: int, item: InputItem) -> Dict[str, Any]:
+    def trajectory_generation_of_item(self, task_seed: int, item: InputItem) -> Dict[str, Any]:
         """Trajectory generation over an input item: a scene or a scene generation's EvaluationData."""
         if item.ref.kind != InputArtifactKind.SCENE:
             raise PayloadError(f"item {item.name} is a {item.ref.kind.value}, not a scene")
-        return self._trajectory_generation(case_seed, input_reference(item.ref))
+        return self._trajectory_generation(task_seed, input_reference(item.ref))
 
-    def _trajectory_generation(self, case_seed: int, scenario_content: Any) -> Dict[str, Any]:
+    def _trajectory_generation(self, task_seed: int, scenario_content: Any) -> Dict[str, Any]:
         trajectories = self.config.trajectories
         if trajectories.generator == TrajectoryGeneratorImplementation.STRAIGHT:
             params: Dict[str, Any] = {"generator": trajectories.generator.value, "timespan": trajectories.timespan_s}
@@ -229,27 +238,28 @@ class PayloadBuilder:
             "scenario_content": scenario_content,
             "colregs_constraints_content": self.config.domain.colregs_constants,
             "params": params,
-            "seed": case_seed,
+            "seed": task_seed,
             "timeout_s": trajectories.timeout_s,
         }
 
-    def simulation(self, case_seed: int, run_index: int, trajectory_result: Mapping[str, Any]) -> Dict[str, Any]:
-        return self._simulation(case_seed, run_index, trajectories_of_trajectory_result(trajectory_result))
+    def simulation(self, task_seed: int, run_index: int, trajectory_result: Mapping[str, Any], replica_index: int = 0) -> Dict[str, Any]:
+        return self._simulation(task_seed, run_index, trajectories_of_trajectory_result(trajectory_result), replica_index)
 
-    def simulation_of_item(self, case_seed: int, run_index: int, item: InputItem) -> Dict[str, Any]:
+    def simulation_of_item(self, task_seed: int, run_index: int, item: InputItem, replica_index: int = 0) -> Dict[str, Any]:
         """A run over an input item's trajectories."""
-        return self._simulation(case_seed, run_index, item_trajectories(item))
+        return self._simulation(task_seed, run_index, item_trajectories(item), replica_index)
 
-    def _simulation(self, case_seed: int, run_index: int, trajectories: Any) -> Dict[str, Any]:
+    def _simulation(self, task_seed: int, run_index: int, trajectories: Any, replica_index: int = 0) -> Dict[str, Any]:
         run = self.config.execution.runs[run_index]
+        seed = run_seed(run, task_seed, replica_index)
         if isinstance(run.stack, ArdupilotStackConfig):
-            return self._ardupilot_simulation(run, run.stack, run.seed_for(case_seed), trajectories)
+            return self._ardupilot_simulation(run, run.stack, seed, trajectories)
         if isinstance(run.stack, CustomStackConfig):
-            return self._custom_simulation(run, run.stack, run.seed_for(case_seed), trajectories)
+            return self._custom_simulation(run, run.stack, seed, trajectories)
         if isinstance(run.stack, AttendedStackConfig):
-            return self._attended_simulation(run, run.stack, run.seed_for(case_seed), trajectories)
+            return self._attended_simulation(run, run.stack, seed, trajectories)
         stack = run.stack
-        payload: Dict[str, Any] = {"runner": SimulationRunner.KINEMATIC.value, "mode": stack.mode.value, "trajectories": trajectories, "seed": run.seed_for(case_seed)}
+        payload: Dict[str, Any] = {"runner": SimulationRunner.KINEMATIC.value, "mode": stack.mode.value, "trajectories": trajectories, "seed": seed}
         self._asv_system_parameters(stack, payload)
         if stack.dt is not None:
             payload["dt"] = stack.dt
@@ -377,10 +387,10 @@ class PayloadBuilder:
             allowed_worker_nodes=list(resources.worker_nodes),
         )
 
-    def retry_submission(self, step: Step, previous: Any, try_index: int, case_seed: int, key: str) -> JobSubmission:
-        """The job of a new try of the step's task, from the previous try's job (a JobRecord): the same payload, requirements, priority and worker nodes, under the new key.
+    def retry_submission(self, step: Step, previous: Any, try_index: int, task_seed: int, key: str) -> JobSubmission:
+        """The job of a new try of the step, from the previous try's job (a JobRecord): the same payload, requirements, priority and worker nodes, under the new key.
 
-        A generation stage gets the seed try_seed(case_seed, try_index); every other stage keeps the
+        A generation stage gets the seed try_seed(task_seed, try_index); every other stage keeps the
         previous payload as it was. The payload is checked again, as at the first try.
         """
         if try_index < 1:
@@ -390,7 +400,7 @@ class PayloadBuilder:
         payload = dict(previous.payload)
         seed_field = SEED_FIELDS.get(step.stage)
         if seed_field is not None:
-            payload[seed_field] = try_seed(case_seed, try_index)
+            payload[seed_field] = try_seed(task_seed, try_index)
         validate_payload(previous.job_type, payload)
         return JobSubmission(
             job_type=previous.job_type,

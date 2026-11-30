@@ -14,8 +14,8 @@ from scenegems_tool.cluster.control_node.scheduling.fingerprint_policy import Ex
 from scenegems_tool.cluster.fingerprints.comparison import by_repository
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.cluster.protocol.routes import CAMPAIGNS_PATH, JOBS_PATH
-from scenegems_tool.persistence.schema import CampaignActualState, CaseState, MonitorImplementation, PipelineStage, TrajectoryGeneratorImplementation, VerdictState
-from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewCase, NewRunRecord, NewVerdict, WorkerNodeStore
+from scenegems_tool.persistence.schema import CampaignActualState, MonitorImplementation, PipelineStage, TaskState, TaskStep, TrajectoryGeneratorImplementation, VerdictState
+from scenegems_tool.persistence.stores import AssuranceStores, JobStore, NewRunRecord, NewTask, NewVerdict, WorkerNodeStore
 from tests.scenegems_tool.cluster.control_node.conftest import EXPECTED
 from tests.scenegems_tool.cluster.control_node.fake_stores import InMemoryJobStore, InMemoryWorkerNodeStore
 from tests.scenegems_tool.cluster.payloads import valid_payload
@@ -64,15 +64,22 @@ def create(client, text=None, **query):
     return client.post(CAMPAIGNS_PATH, content=small_config() if text is None else text, headers=YAML, params=query)
 
 
-def seed_cases(stores, campaign_id):
-    """Class A: case 0 complete with a passed verdict, case 1 complete with a failed one. Class B: case 0 active, in flight."""
-    a0, a1 = stores.cases.create_cases(campaign_id, [NewCase(CLASS_A, 0, 100), NewCase(CLASS_A, 1, 101)])
-    (b0,) = stores.cases.create_cases(campaign_id, [NewCase(CLASS_B, 0, 200)])
-    for case, verdict, rules, sensitive in ((a0, VerdictState.PASSED, (), False), (a1, VerdictState.FAILED, ("rule_15",), True)):
-        record = stores.results.add_run_record(NewRunRecord(case.case_id, 0, TrajectoryGeneratorImplementation.MONITOR_DRIVEN_RRT, True, {"mode": "usv_navigation"}, {}, case.seed, steps=10))
+def _complete(stores, task):
+    return stores.tasks.move_task(task.task_id, task.version, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
+
+
+def seed_tasks(stores, campaign_id):
+    """Class A: two complete chains (scene, trajectories, simulation), the run of replica 0 with a passed verdict, that of replica 1 with a failed one.
+    Class B: replica 0's scene task, active. Returns the two simulation tasks of class A and class B's scene task."""
+    simulations = []
+    for replica, seed, verdict, rules, sensitive in ((0, 100, VerdictState.PASSED, (), False), (1, 101, VerdictState.FAILED, ("rule_15",), True)):
+        (scene,) = stores.tasks.create_tasks(campaign_id, [NewTask(CLASS_A, TaskStep.SCENE_GENERATION, replica, seed)])
+        (trajectories,) = stores.tasks.create_tasks(campaign_id, [NewTask(CLASS_A, TaskStep.TRAJECTORY_GENERATION, 0, seed, scene.task_id, scene.path, stage=PipelineStage.GENERATE_TRAJECTORIES)])
+        (simulation,) = stores.tasks.create_tasks(campaign_id, [NewTask(CLASS_A, TaskStep.SIMULATION, 0, seed, trajectories.task_id, trajectories.path, run_index=0, stage=PipelineStage.SIMULATE)])
+        record = stores.results.add_run_record(NewRunRecord(simulation.task_id, 0, TrajectoryGeneratorImplementation.MONITOR_DRIVEN_RRT, True, {"mode": "usv_navigation"}, {}, seed, steps=10))
         stores.results.add_verdict(
             NewVerdict(
-                case.case_id,
+                simulation.task_id,
                 0,
                 verdict,
                 MonitorImplementation.POST_HOC,
@@ -83,8 +90,11 @@ def seed_cases(stores, campaign_id):
                 encounters={"OS_0 - TS_1": ["HEAD_ON", "OTHER"]} if rules else None,
             )
         )
-        stores.cases.move_case(case.case_id, case.version, stage=PipelineStage.VERDICT, state=CaseState.COMPLETE)
-    return a0, a1, b0
+        for task in (scene, trajectories, simulation):
+            _complete(stores, task)
+        simulations.append(stores.tasks.get_task(simulation.task_id))
+    (b0,) = stores.tasks.create_tasks(campaign_id, [NewTask(CLASS_B, TaskStep.SCENE_GENERATION, 0, 200)])
+    return simulations[0], simulations[1], b0
 
 
 def test_creating_a_campaign_from_yaml_pins_the_expected_fingerprints_and_waits_paused(client, stores):
@@ -95,7 +105,7 @@ def test_creating_a_campaign_from_yaml_pins_the_expected_fingerprints_and_waits_
     assert view["pinned_fingerprints"] == by_repository(EXPECTED)
     assert view["name"] == "phase 4 exit campaign"
     assert [entry["fec_id"] for entry in view["fecs"]] == [CLASS_A, CLASS_B]
-    assert view["totals"]["quota"] == 4 and view["totals"]["fecs_open"] == 2
+    assert view["totals"]["replicas"] == 4 and view["totals"]["fecs_open"] == 2
     stored = stores.campaigns.get_campaign(view["campaign_id"])
     assert stored is not None and stores.campaigns.config_version(view["campaign_id"]).config["scope"][0]["quota"] == 2
 
@@ -116,7 +126,7 @@ def test_creating_from_a_json_body(client):
 
 def test_creating_the_full_exit_campaign(client):
     view = create(client, EXIT_CAMPAIGN.read_text(encoding="utf-8")).json()
-    assert view["totals"]["fecs"] == 70 and view["totals"]["quota"] == 1050
+    assert view["totals"]["fecs"] == 70 and view["totals"]["replicas"] == 1050
 
 
 def test_a_control_node_without_a_listing_stores_no_fingerprints(session_factory, clock, stores):
@@ -185,13 +195,18 @@ def test_listing_campaigns_filters_by_state_and_pages(client, stores):
 
 def test_showing_a_campaign_gives_coverage_per_class(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     view = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}").json()
     by_class = {entry["fec_id"]: entry for entry in view["fecs"]}
-    assert by_class[CLASS_A]["complete"] == 2 and by_class[CLASS_A]["verdicts"] == {"0": {"passed": 1, "failed": 1}}
+    assert by_class[CLASS_A]["complete"] == 6 and by_class[CLASS_A]["verdicts"] == {"0": {"passed": 1, "failed": 1}}, "complete counts the tasks of every step"
+    assert by_class[CLASS_A]["tasks"] == {"scene_generation": {"complete": 2}, "trajectory_generation": {"complete": 2}, "simulation": {"complete": 2}}
+    planned = {"planned": 2, "complete": 2, "lost": 0, "in_flight": 0, "cancelled": 0, "not_reached": 0}
+    assert by_class[CLASS_A]["steps"] == {"scene_generation": planned, "trajectory_generation": planned, "simulation": planned}
+    assert by_class[CLASS_B]["steps"]["scene_generation"] == {"planned": 2, "complete": 0, "lost": 0, "in_flight": 1, "cancelled": 0, "not_reached": 1}
+    assert by_class[CLASS_A]["replicas"] == 2 and by_class[CLASS_A]["found_by"] is None
     assert by_class[CLASS_B]["in_flight"] == 1 and by_class[CLASS_B]["verdicts"] == {} and by_class[CLASS_B]["state"] == "open"
     assert "failure_budget" not in by_class[CLASS_A] and "failure_budget_left" not in by_class[CLASS_A], "a FEC has no failure budget"
-    assert view["totals"]["verdicts"] == {"passed": 1, "failed": 1} and view["totals"]["complete"] == 2
+    assert view["totals"]["verdicts"] == {"passed": 1, "failed": 1} and view["totals"]["complete"] == 6
     assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json() == view["fecs"]
 
 
@@ -201,56 +216,76 @@ def test_a_stored_unlimited_failure_budget_stays_in_the_config_and_reaches_no_vi
     assert validated["fecs"][0]["fec_id"] == CLASS_A and "failure_budget" not in validated["fecs"][0]
     campaign_id = create(client, config).json()["campaign_id"]
     (entry,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json()
-    assert entry["quota"] == 2 and "failure_budget" not in entry and "failure_budget_left" not in entry
+    assert entry["replicas"] == 2 and "failure_budget" not in entry and "failure_budget_left" not in entry
     (version,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/config").json()["versions"]
     assert version["config"]["scope"][0]["failure_budget"] == "unlimited"
 
 
 def test_unknown_campaigns_answer_404_on_every_route(client):
-    for suffix in ("", "/fecs", "/cases", "/cases/1", "/verdicts", "/run-records", "/events", "/config"):
+    for suffix in ("", "/fecs", "/tasks", "/tasks/1", "/verdicts", "/run-records", "/events", "/config"):
         assert client.get(f"{CAMPAIGNS_PATH}/no-such{suffix}").status_code == 404, suffix
     assert client.post(f"{CAMPAIGNS_PATH}/no-such/pause").status_code == 404
 
 
-def test_cases_are_filtered_and_paged(client, stores):
+def test_tasks_are_filtered_and_paged(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
-    cases = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases").json()
-    assert [(case["fec_id"], case["case_index"]) for case in cases] == [(CLASS_A, 0), (CLASS_A, 1), (CLASS_B, 0)]
-    assert cases[0]["state"] == "complete" and cases[0]["stage"] == "verdict" and cases[0]["seed"] == 100
-    assert [case["case_index"] for case in client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases", params={"fec_id": CLASS_B}).json()] == [0]
-    assert len(client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases", params={"state": "active"}).json()) == 1
-    assert len(client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases", params={"stage": "generate_scene"}).json()) == 1
-    assert len(client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases", params={"limit": 2, "offset": 1}).json()) == 2
-    assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases", params={"stage": "bogus"}).status_code == 422
+    a0, _, _ = seed_tasks(stores, campaign_id)
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    tasks = client.get(path).json()
+    order = [(CLASS_A, "0"), (CLASS_A, "1"), (CLASS_A, "0/0"), (CLASS_A, "1/0"), (CLASS_A, "0/0/0.0"), (CLASS_A, "1/0/0.0"), (CLASS_B, "0")]
+    assert [(task["fec_id"], task["path"]) for task in tasks] == order, "by FEC, then step, then path"
+    first = tasks[0]
+    assert (first["step"], first["state"], first["stage"], first["seed"], first["parent_id"], first["replica_index"]) == ("scene_generation", "complete", "verdict", 100, None, 0)
+    assert tasks[4]["run_index"] == 0 and tasks[4]["task_id"] == a0.task_id and tasks[4]["parent_id"] == tasks[2]["task_id"]
+    assert [task["path"] for task in client.get(path, params={"fec_id": CLASS_B}).json()] == ["0"]
+    assert len(client.get(path, params={"state": "active"}).json()) == 1
+    assert [task["path"] for task in client.get(path, params={"parent_id": 0}).json()] == ["0", "1", "0"], "parent 0: the roots"
+    assert [task["path"] for task in client.get(path, params={"parent_id": tasks[0]["task_id"]}).json()] == ["0/0"]
+    assert len(client.get(path, params={"limit": 2, "offset": 1}).json()) == 2
+    assert client.get(path, params={"state": "bogus"}).status_code == 422
+    assert client.get(path, params={"parent_id": -1}).status_code == 422
 
 
-def test_a_case_shows_its_jobs_run_records_and_verdicts(client, stores, plane):
+def test_tasks_of_a_step_carry_their_output_and_verdict(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, a1, b0 = seed_cases(stores, campaign_id)
-    job = client.post(JOBS_PATH, json={"job_type": JobType.SCENE_GENERATION.value, "payload": valid_payload(JobType.SCENE_GENERATION, seed=1)}).json()
-    stores.pipeline.add_intent(campaign_id, a1.case_id, PipelineStage.GENERATE_SCENE, "key-scene", None, None, {"job_type": "scene_generation"})
-    stores.pipeline.link_job("key-scene", job["job_id"])
-    stores.pipeline.add_intent(campaign_id, a1.case_id, PipelineStage.SIMULATE, "key-sim", 0, 0, {"job_type": "simulation"})
-    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases/{a1.case_id}").json()
-    assert detail["case_id"] == a1.case_id and detail["state"] == "complete"
+    a0, a1, _ = seed_tasks(stores, campaign_id)
+    rows = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "simulation"}).json()
+    assert [row["task_id"] for row in rows] == [a0.task_id, a1.task_id]
+    assert [row["verdict"]["state"] for row in rows] == ["passed", "failed"] and rows[1]["verdict"]["failed_rules"] == ["rule_15"]
+    assert all(row["repeats"] == 1 and row["run_record_id"] is not None for row in rows)
+    assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "nowhere"}).status_code == 422
+
+
+def test_a_task_shows_its_parents_jobs_run_records_verdict_and_children(client, stores, plane):
+    campaign_id = create(client).json()["campaign_id"]
+    a0, a1, b0 = seed_tasks(stores, campaign_id)
+    job = client.post(JOBS_PATH, json={"job_type": JobType.SIMULATION.value, "payload": valid_payload(JobType.SIMULATION, seed=1)}).json()
+    stores.pipeline.add_intent(campaign_id, a1.task_id, PipelineStage.SIMULATE, "key-sim", 0, 0, {"job_type": "simulation"})
+    stores.pipeline.link_job("key-sim", job["job_id"])
+    stores.pipeline.add_intent(campaign_id, a1.task_id, PipelineStage.MONITOR, "key-monitor", 0, None, {"job_type": "monitoring_post_hoc"})
+    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{a1.task_id}").json()
+    assert (detail["task_id"], detail["state"], detail["step"], detail["path"]) == (a1.task_id, "complete", "simulation", "1/0/0.0")
     assert detail["input_artifact"] is None and detail["input_source"] is None  # a catalog class
-    scene, simulate = detail["jobs"]
-    assert scene["stage"] == "generate_scene" and scene["job_id"] == job["job_id"] and scene["intent"] is False
-    assert scene["job"]["state"] == "queued" and scene["job"]["job_type"] == "scene_generation" and "payload" not in scene["job"]
-    assert simulate["intent"] is True and simulate["job"] is None and simulate["run_index"] == 0
+    assert [(parent["step"], parent["path"]) for parent in detail["parents"]] == [("scene_generation", "1"), ("trajectory_generation", "1/0")]
+    assert detail["children"] == [] and detail["progress"] == {}
+    simulate, monitor = detail["jobs"]
+    assert simulate["stage"] == "simulate" and simulate["job_id"] == job["job_id"] and simulate["intent"] is False and simulate["try_index"] == 0
+    assert simulate["job"]["state"] == "queued" and simulate["job"]["job_type"] == "simulation" and "payload" not in simulate["job"]
+    assert monitor["intent"] is True and monitor["job"] is None and monitor["run_index"] == 0 and monitor["outcome"] is None
     (record,) = detail["run_records"]
     assert record["steps"] == 10 and record["stack"] == {"mode": "usv_navigation"} and record["trajectory_generator"] == "monitor_driven_rrt"
-    (verdict,) = detail["verdicts"]
+    verdict = detail["verdict"]
     assert verdict["state"] == "failed" and verdict["failed_rules"] == ["rule_15"] and verdict["first_failure_time_s"] == 4.5 and verdict["sensitive"] is True
+    scene = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{detail['parents'][0]['task_id']}").json()
+    assert [child["path"] for child in scene["children"]] == ["1/0"] and scene["parents"] == [] and scene["verdict"] is None
     other = create(client).json()["campaign_id"]
-    assert client.get(f"{CAMPAIGNS_PATH}/{other}/cases/{a1.case_id}").status_code == 404
-    assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases/999999").status_code == 404
+    assert client.get(f"{CAMPAIGNS_PATH}/{other}/tasks/{a1.task_id}").status_code == 404
+    assert client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/999999").status_code == 404
 
 
 def test_verdicts_are_filtered_and_paged(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts"
     assert [verdict["state"] for verdict in client.get(path).json()] == ["passed", "failed"]
     assert [verdict["state"] for verdict in client.get(path, params={"state": "failed"}).json()] == ["failed"]
@@ -264,25 +299,26 @@ def test_verdicts_are_filtered_and_paged(client, stores):
 
 def test_verdicts_carry_their_encounter_types(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     verdicts = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts").json()
     assert [verdict["encounters"] for verdict in verdicts] == [None, {"OS_0 - TS_1": ["HEAD_ON", "OTHER"]}]  # null for a verdict stored without them
 
 
 def test_verdicts_are_sorted_in_either_direction_with_nulls_last(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts"
     states = lambda **params: [verdict["state"] for verdict in client.get(path, params=params).json()]  # noqa: E731
     assert states(sort="fec_id") == states() == ["passed", "failed"]
     assert states(sort="fec_id", order="desc") == ["failed", "passed"]
     assert states(sort="state") == ["failed", "passed"] and states(sort="state", order="desc") == ["passed", "failed"]
     assert states(sort="first_failure_time_s") == states(sort="first_failure_time_s", order="desc") == ["failed", "passed"]  # the passed verdict has none: last either way
-    assert states(sort="case_index", order="desc", limit=1, offset=1) == ["passed"]
+    assert states(sort="path", order="desc", limit=1, offset=1) == ["passed"]
     assert states(sort="created_at", order="asc") == ["passed", "failed"]
-    for sort in ("fec_id", "state", "first_failure_time_s", "step", "run_index", "case_index", "created_at"):
+    for sort in ("fec_id", "state", "first_failure_time_s", "step", "run_index", "path", "created_at"):
         assert client.get(path, params={"sort": sort}).status_code == 200
     assert client.get(path, params={"sort": "margin"}).status_code == 422
+    assert client.get(path, params={"sort": "case_index"}).status_code == 422, "the path took the case index's place"
     assert client.get(path, params={"order": "sideways"}).status_code == 422
     assert total(client.get(path, params={"sort": "state", "limit": 1})) == 2
 
@@ -292,7 +328,7 @@ def test_the_csv_follows_the_sort_and_carries_the_encounters(client, stores, mon
 
     monkeypatch.setattr(campaign_routes, "CSV_PAGE", 1)  # one verdict per page: the order must hold across pages
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts"
     rows = lambda **params: list(csv.DictReader(io.StringIO(client.get(path, params={"format": "csv", **params}).text)))  # noqa: E731
     assert [row["state"] for row in rows(sort="state")] == ["failed", "passed"]
@@ -304,7 +340,7 @@ def test_the_csv_follows_the_sort_and_carries_the_encounters(client, stores, mon
 
 def test_verdicts_stream_as_csv(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     response = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts", params={"format": "csv"})
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
     assert response.headers["content-disposition"] == f'attachment; filename="monitor-summaries-{campaign_id}.csv"'
@@ -323,7 +359,7 @@ def test_the_csv_pages_through_every_verdict(client, stores, monkeypatch):
 
     monkeypatch.setattr(campaign_routes, "CSV_PAGE", 1)
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     response = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts", params={"format": "csv"})
     assert [row["state"] for row in csv.DictReader(io.StringIO(response.text))] == ["passed", "failed"]
     limited = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts", params={"format": "csv", "limit": 1, "offset": 1})
@@ -332,7 +368,7 @@ def test_the_csv_pages_through_every_verdict(client, stores, monkeypatch):
 
 def test_run_records_are_filtered(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/run-records"
     assert len(client.get(path).json()) == 2
     assert client.get(path, params={"fec_id": CLASS_B}).json() == []
@@ -344,8 +380,9 @@ def test_a_partial_fec_is_counted_in_the_totals_and_its_event_is_fec_partial(cli
     from scenegems_tool.persistence.schema import CampaignClassState, CampaignEventKind
 
     campaign_id = create(client).json()["campaign_id"]
-    stores.cases.set_class_state(campaign_id, CLASS_A, CampaignClassState.PARTIAL, "1 of 2 cases complete, 1 dropped or failed")
-    stores.campaigns.append_event(campaign_id, CampaignEventKind.CLASS_PARTIAL, {"reason": "1 of 2 cases complete, 1 dropped or failed"}, class_id=CLASS_A)
+    reason = "1 of 2 planned tasks complete: scene generation 1 of 2, 1 lost"
+    stores.tasks.set_class_state(campaign_id, CLASS_A, CampaignClassState.PARTIAL, reason)
+    stores.campaigns.append_event(campaign_id, CampaignEventKind.CLASS_PARTIAL, {"reason": reason}, class_id=CLASS_A)
     view = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}").json()
     assert (view["totals"]["fecs_partial"], view["totals"]["fecs_open"], view["totals"]["fecs_abandoned"]) == (1, 1, 0)
     assert {entry["fec_id"]: entry["state"] for entry in view["fecs"]}[CLASS_A] == "partial"
@@ -417,7 +454,7 @@ def test_without_the_campaign_stores_the_routes_answer_503():
             client.get(CAMPAIGNS_PATH),
             client.post(CAMPAIGNS_PATH, content="x", headers=YAML),
             client.post(f"{CAMPAIGNS_PATH}/validate", content="x", headers=YAML),
-            client.get(f"{CAMPAIGNS_PATH}/abc/cases"),
+            client.get(f"{CAMPAIGNS_PATH}/abc/tasks"),
             client.post(f"{CAMPAIGNS_PATH}/abc/stop"),
         ):
             assert response.status_code == 503 and "campaign stores" in response.json()["detail"]
@@ -433,9 +470,9 @@ def test_validating_a_config_creates_nothing_and_describes_what_a_campaign_would
     view = response.json()
     assert view["valid"] is True and view["name"] == "phase 4 exit campaign"
     assert len(view["config_hash"]) == 64
-    assert [(entry["fec_id"], entry["quota"]) for entry in view["fecs"]] == [(CLASS_A, 2), (CLASS_B, 2)]
+    assert [(entry["fec_id"], entry["replicas"]) for entry in view["fecs"]] == [(CLASS_A, 2), (CLASS_B, 2)]
     assert all(len(entry["content_hash"]) == 64 and entry["vessel_count"] == 2 and entry["obstacle_count"] == 0 for entry in view["fecs"])
-    assert view["cases_planned"] == 4
+    assert view["tasks_planned"] == {"scene_generation": 4, "trajectory_generation": 4, "simulation": 4}
     assert [(run["run_index"], run["repeatability_tier"], run["warnings"]) for run in view["runs"]] == [(0, "exact", [])]
     assert stores.campaigns.list_campaigns() == []
     assert client.get(CAMPAIGNS_PATH).headers["x-total-count"] == "0"
@@ -446,7 +483,7 @@ def test_the_hash_of_a_validated_config_is_the_one_the_campaign_gets(client):
     created = create(client).json()
     version = client.get(f"{CAMPAIGNS_PATH}/{created['campaign_id']}/config").json()["versions"][0]
     assert version["config_hash"] == validated["config_hash"]
-    assert created["totals"]["quota"] == validated["cases_planned"]
+    assert created["totals"]["replicas"] == validated["tasks_planned"]["scene_generation"]
 
 
 def test_validating_takes_the_bodies_create_takes(client):
@@ -497,23 +534,23 @@ def test_campaigns_have_their_filtered_total(client, stores):
     assert total(client.get(CAMPAIGNS_PATH, params={"state": "completed"})) == 0
 
 
-def test_cases_have_their_filtered_total(client, stores):
+def test_tasks_have_their_filtered_total(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
-    path = f"{CAMPAIGNS_PATH}/{campaign_id}/cases"
-    assert total(client.get(path)) == 3
-    assert total(client.get(path, params={"limit": 1})) == 3
-    assert total(client.get(path, params={"fec_id": CLASS_A})) == 2
+    seed_tasks(stores, campaign_id)
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+    assert total(client.get(path)) == 7
+    assert total(client.get(path, params={"limit": 1})) == 7
+    assert total(client.get(path, params={"fec_id": CLASS_A})) == 6
     assert total(client.get(path, params={"state": "active"})) == 1
     assert total(client.get(path, params={"state": ["active", "complete"], "fec_id": CLASS_B})) == 1
-    assert total(client.get(path, params={"stage": "generate_scene"})) == 1
-    assert total(client.get(path, params={"stage": ["verdict", "generate_scene"]})) == 3
-    assert total(client.get(path, params={"stage": "monitor"})) == 0
+    assert total(client.get(path, params={"parent_id": 0})) == 3
+    assert total(client.get(path, params={"step": "simulation"})) == 2
+    assert total(client.get(path, params={"step": "scene_generation", "state": "active"})) == 1
 
 
 def test_verdicts_have_their_filtered_total(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts"
     assert total(client.get(path)) == 2
     assert total(client.get(path, params={"limit": 1, "offset": 1})) == 2
@@ -528,7 +565,7 @@ def test_verdicts_have_their_filtered_total(client, stores):
 
 def test_run_records_have_their_filtered_total(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    seed_cases(stores, campaign_id)
+    seed_tasks(stores, campaign_id)
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/run-records"
     assert total(client.get(path)) == 2
     assert total(client.get(path, params={"limit": 1})) == 2
@@ -566,24 +603,24 @@ def test_the_newest_events_answer_oldest_first_with_the_total(client):
         assert client.get(path, params={"newest": newest_value}).status_code == 422
 
 
-# Case index
+# Task, path and replica
 
 
-def test_verdicts_and_run_records_carry_the_index_of_their_case(client, stores):
+def test_verdicts_and_run_records_carry_their_task_path_and_replica(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, a1, _ = seed_cases(stores, campaign_id)
+    a0, a1, _ = seed_tasks(stores, campaign_id)
     verdicts = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts").json()
-    assert [(verdict["case_id"], verdict["case_index"]) for verdict in verdicts] == [(a0.case_id, 0), (a1.case_id, 1)]
+    assert [(verdict["task_id"], verdict["path"], verdict["replica_index"]) for verdict in verdicts] == [(a0.task_id, "0/0/0.0", 0), (a1.task_id, "1/0/0.0", 0)]
     records = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/run-records").json()
-    assert [(record["case_id"], record["case_index"]) for record in records] == [(a0.case_id, 0), (a1.case_id, 1)]
-    detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/cases/{a1.case_id}").json()
-    assert detail["verdicts"][0]["case_index"] == 1 and detail["run_records"][0]["case_index"] == 1 and detail["case_index"] == 1
+    assert [(record["task_id"], record["path"]) for record in records] == [(a0.task_id, "0/0/0.0"), (a1.task_id, "1/0/0.0")]
+    assert [verdict["task_id"] for verdict in client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts", params={"task_id": a1.task_id}).json()] == [a1.task_id]
+    assert len(client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/run-records", params={"task_id": a0.task_id}).json()) == 1
 
 
-def test_the_csv_has_the_case_index_beside_the_case_id(client, stores):
+def test_the_csv_has_the_path_and_replica_beside_the_task_id(client, stores):
     campaign_id = create(client).json()["campaign_id"]
-    a0, a1, _ = seed_cases(stores, campaign_id)
+    a0, a1, _ = seed_tasks(stores, campaign_id)
     response = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/verdicts", params={"format": "csv"})
     header = response.text.splitlines()[0].split(",")
-    assert header[header.index("case_id") + 1] == "case_index"
-    assert [(row["case_id"], row["case_index"]) for row in csv.DictReader(io.StringIO(response.text))] == [(str(a0.case_id), "0"), (str(a1.case_id), "1")]
+    assert header[header.index("task_id") + 1 : header.index("task_id") + 3] == ["path", "replica_index"]
+    assert [(row["task_id"], row["path"]) for row in csv.DictReader(io.StringIO(response.text))] == [(str(a0.task_id), "0/0/0.0"), (str(a1.task_id), "1/0/0.0")]

@@ -1,6 +1,6 @@
 """Verdicts, run records, calibration results and artifact references, from the jobs' results.
 
-A verdict judges one step of a case: a run of the simulation step, or the generated scene or
+A verdict judges one task: a simulation task's run, or a scene or trajectory task's scene or
 trajectory set when the campaign monitors that step (StepKind scene, trajectories; run index
 0). A run's verdict comes from its monitor:
 
@@ -10,8 +10,8 @@ trajectory set when the campaign monitors that step (StepKind scene, trajectorie
     empty     unmonitored, judging nothing
 
 A scene or trajectory verdict always comes from a monitoring.post_hoc result; an unmonitored
-generation step gets no verdict. Each waits in the case's progress as a pending verdict (JSON)
-until the coverage controller completes the case; new_verdict turns it into the stored one,
+generation step gets no verdict. Each waits in the task's progress as a pending verdict (JSON)
+until the coverage controller completes the task; new_verdict turns it into the stored one,
 with its sensitivity then: false on an exact stack and for the generation steps, and on a
 bounded stack true while no calibration result exists for the stack on the run's
 fingerprints.
@@ -21,7 +21,7 @@ and state digest, its artifacts as {role: sha256} for referenced ones, the job, 
 that held its lease, its fingerprints and the job's durations. A run recorded from a live
 session has source live_session and no job.
 
-Every reference in a result gets an artifact reference for its holder (the case for the
+Every reference in a result gets an artifact reference for its holder (the task for the
 scene, the generated trajectories and the frames of the scene and trajectory monitors, the
 run record for the state log and frames), so the sweep keeps the file. The artifact store
 records an upload as held by its job (role result:<field>) until then; the engine takes the
@@ -48,10 +48,10 @@ RESULT_FIELD_ROLES = {
     "frames": "frames",
 }
 RESULT_ROLE_PREFIX = "result:"  # the job's own reference to an uploaded result field (persistence/artifacts/recorded_artifacts.py)
-# The frames of the scene and trajectory monitors, held by the case
+# The frames of the scene and trajectory monitors, held by the scene or trajectory task
 STEP_FRAME_ROLES = {StepKind.SCENE: "scene_frames", StepKind.TRAJECTORIES: "trajectory_frames"}
-# Roles retention may remove: the generated trajectories and the generation monitors' frames (held by the case) and what the runs produced
-CASE_TRAJECTORY_ROLES = ("trajectory_data",)
+# Roles retention may remove: the generated trajectories and the generation monitors' frames (held by their task) and what the runs produced
+TRAJECTORY_ROLES = ("trajectory_data",)
 RUN_LOG_ROLES = ("state_log", "frames")
 
 
@@ -110,10 +110,10 @@ def pending_unmonitored() -> Dict[str, Any]:
     }
 
 
-def new_verdict(case_id: int, run_index: int, pending: Mapping[str, Any], run_record_id: Optional[int], sensitive: bool, step: StepKind = StepKind.SIMULATION) -> NewVerdict:
+def new_verdict(task_id: int, run_index: int, pending: Mapping[str, Any], run_record_id: Optional[int], sensitive: bool, step: StepKind = StepKind.SIMULATION) -> NewVerdict:
     return NewVerdict(
         step=step,
-        case_id=case_id,
+        task_id=task_id,
         run_index=run_index,
         state=VerdictState(pending["state"]),
         monitor=MonitorImplementation(pending["monitor"]),
@@ -144,7 +144,7 @@ def referenced_hash(value: Any) -> Optional[str]:
 
 
 def new_run_record(
-    case_id: int,
+    task_id: int,
     run_index: int,
     repeat_index: int,
     generator: Optional[TrajectoryGeneratorImplementation],
@@ -170,7 +170,7 @@ def new_run_record(
         artifacts["state_log"] = state_log
     steps = simulation_result.get("steps", record.get("steps"))
     return NewRunRecord(
-        case_id=case_id,
+        task_id=task_id,
         run_index=run_index,
         repeat_index=repeat_index,
         trajectory_generator=generator,
@@ -245,5 +245,5 @@ def record_references(
 
 
 def release_job_references(stores: AssuranceStores, session: Session, job_id: str) -> None:
-    """Drops the references the artifact store recorded for the job's uploads, once the case or run holds what it needs."""
+    """Drops the references the artifact store recorded for the job's uploads, once the task or run holds what it needs."""
     stores.artifacts.remove_references_of(ArtifactHolderKind.JOB, job_id, session=session)

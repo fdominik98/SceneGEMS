@@ -119,7 +119,7 @@ def test_the_shipped_presets_count_their_first_steps_replicas_instead_of_quotas(
         assert all(config.replicas_of(step) == 1 for step in config.steps[1:]), preset.preset_id
         if config.first_step == CampaignStep.SCENE_GENERATION:
             assert data["scene_generation"]["replicas"] == config.first_step_replicas, preset.preset_id
-            assert {spec.quota for spec in validate_campaign_config(config).classes} == {config.first_step_replicas}, preset.preset_id
+            assert {spec.replicas for spec in validate_campaign_config(config).classes} == {config.first_step_replicas}, preset.preset_id
 
 
 def test_the_exploration_preset_lists_its_scopes():

@@ -1,7 +1,7 @@
 """Artifact records, their references, and calibration results.
 
 An artifact is a content-addressed file in the control node's artifact store (P4.3); its row
-records what the store holds. A reference names who needs the artifact (a case, a run, a
+records what the store holds. A reference names who needs the artifact (a task, a run, a
 job, a calibration, an upload that expires), so retention can delete what nothing references
 any more. Hashes are
 sha256 as 64 lowercase hex characters everywhere, also in the columns of other tables.
@@ -37,7 +37,7 @@ def require_sha256_hex(value: str) -> str:
 
 class ArtifactHolderKind(str, Enum):
     CAMPAIGN = "campaign"
-    CASE = "case"  # holder_id is the scenario_case id
+    TASK = "task"  # holder_id is the campaign_task id
     RUN = "run"  # holder_id is the run_record id
     JOB = "job"  # holder_id is the job id, for inputs and outputs of a job in flight
     CALIBRATION = "calibration"  # holder_id is the calibration_result id

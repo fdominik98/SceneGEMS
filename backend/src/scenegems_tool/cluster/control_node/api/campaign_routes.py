@@ -6,7 +6,8 @@ pipeline engine in the control node (P4.4) converges a campaign onto the desired
 routes set. Without Postgres stores the control node mounts unavailable_router instead.
 
     POST CAMPAIGNS_PATH/validate           the same body as create, nothing is created: 200 with {"valid": true, "name", "config_hash",
-                                           "fecs" (fec_id, content hash, counts, quota), "cases_planned" (the quotas' sum),
+                                           "fecs" (fec_id, content hash, counts, replicas), "tasks_planned" (per step, over the FECs;
+                                           an exploring campaign's later steps plan none before its FECs are found),
                                            "runs" (index, name, repeatability tier, warnings)}, or the 422 create answers
     POST CAMPAIGNS_PATH?name=&start=&kind=&origin=       create from a config; 201 with the campaign. The body is the config as
                                            YAML text (Content-Type application/yaml, text/yaml or application/x-yaml;
@@ -26,48 +27,49 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
                                            catalog, the artifact store or the vessel stack resolver refuses
     GET  CAMPAIGNS_PATH?state=&kind=&origin=&q=&limit=&offset=      campaigns, newest first; state, kind and origin are repeatable,
                                            q is a case-insensitive part of the name. A row adds steps, input (first_step, item_count),
-                                           made_from (campaign ids of its items) and totals (cases by state, verdicts by step and state;
-                                           the cases are the scenarios': the one case of a design space exploration is not counted)
+                                           made_from (campaign ids of its items) and totals (tasks by step and state, verdicts by step and state)
     DELETE <id>                            deletes a final campaign with its rows and references: 204, 404, or 409 until it is
                                            stopped or completed
-    GET  <id>                              the campaign with its FECs (fecs: counts, state, verdicts per run and state) and totals
-                                           (fecs, fecs_open, fecs_complete, fecs_partial, fecs_abandoned, ...); a FEC has no failure
-                                           budget (it starts its quota of cases). The class of a design space exploration (exploration) is listed
-                                           in fecs and left out of the totals
-    GET  <id>/fecs                         the FECs alone
-    GET  <id>/cases?fec_id=&state=&stage=&limit=&offset=      cases by FEC and index
-    GET  <id>/cases/<case id>              the case with its jobs, run records and verdicts. A case names its input_artifact (the
-                                           functional scenario or item it started from, null for a catalog FEC) and input_source
-    GET  <id>/outputs?step=&state=&fec_id=&limit=&offset=      the outputs of a step (scene_generation, trajectory_generation or
-                                           simulation) by FEC and case: the artifact, whether it is valid and complete, the step's verdict
-                                           and where the input came from; a row per run record for the simulation, of which only the repeat
-                                           the run's verdict judged (the first) has the verdict. 422 for a step the campaign does not run.
-                                           step=design_space_exploration lists the FECs the exploration found, in the same row shape: a row per
-                                           explored FEC (fec_id explored/<index>, case_index the index, case_id the exploration case) with its
-                                           functional scenario as the artifact and its vessel_count and obstacle_count; empty until the
-                                           exploration has finished; state and fec_id do not narrow it
+    GET  <id>                              the campaign with its FECs (fecs: replicas, task counts in all, per step and state (tasks) and
+                                           per step planned, complete, lost, in flight, cancelled and not reached (steps), found_by,
+                                           state, verdicts per run and state) and totals (fecs, fecs_open, fecs_complete, fecs_partial,
+                                           fecs_abandoned, ...). The class of a design space exploration (exploration) is listed in fecs and
+                                           left out of the totals
+    GET  <id>/fecs                         the FECs alone; an explored FEC (explored/<index>) names the exploration tasks that found it
+                                           (found_by: task_id, path, scope_index, replica_index, index in that task's result)
+    GET  <id>/tasks?step=&fec_id=&state=&parent_id=&limit=&offset=      tasks by FEC and path (with step, also in path order within
+                                           it). Without step a row is the task: FEC, step, parent, path, replica, scope or run index, seed,
+                                           stage, state, reason, output_artifact, input. With step (design_space_exploration,
+                                           scene_generation, trajectory_generation or simulation; 422 for a step the campaign does not run)
+                                           a row adds the output as an artifact reference, whether it is valid and complete, the task's
+                                           verdict in short and, for the simulation, the first repeat's run record (run_record_id, its state
+                                           log as the artifact) and repeats. parent_id=0 lists the roots. An input source whose campaign was
+                                           deleted reads as {}
+    GET  <id>/tasks/<task id>              the task with its progress, its chain of parents (parents, root first), every try of its jobs
+                                           (jobs: try_index, outcome, outcome_reason, the job's state), its run records, its verdict (null
+                                           while it has none) and its children
     GET  <id>/findings?step=               (422 for design_space_exploration, which no monitor judges)
-                                           the summary of a step for Results: cases by state, outputs, verdicts, failed rules, encounter_types (vessel
+                                           the summary of a step for Results: tasks by state, outputs, verdicts, failed rules, encounter_types (vessel
                                            pairs by the first encounter type of each), FECs (fecs), durations; statistics only for a step the config
                                            does not monitor
-    GET  <id>/verdicts?fec_id=&state=&run_index=&sensitive=&step=&sort=&order=&limit=&offset=&format=       verdicts, by default by FEC, case, step and run;
-                                           step is scene, trajectories or simulation; sort is fec_id (that default order), state,
-                                           first_failure_time_s, step, run_index, case_index or created_at, order asc (default) or desc;
+    GET  <id>/verdicts?fec_id=&task_id=&state=&run_index=&sensitive=&step=&sort=&order=&limit=&offset=&format=       verdicts, by default by
+                                           FEC, step and task path; step is scene, trajectories or simulation; sort is fec_id (that default
+                                           order), state, first_failure_time_s, step, run_index, path or created_at, order asc (default) or desc;
                                            nulls come last in both directions and the verdict id breaks ties, so offset paging is stable.
                                            A verdict carries encounters (per relation as in rule_outcomes, the situation types by first
                                            appearance; null for older verdicts). format=csv answers every matching verdict as a CSV stream
                                            (limit, offset, sort and order still apply when given; encounters is a JSON cell)
-    GET  <id>/run-records?fec_id=&run_index=&limit=&offset=      rows carry source (job or live_session); trajectory_generator is null for a live session
+    GET  <id>/run-records?fec_id=&task_id=&run_index=&limit=&offset=      rows carry source (job or live_session); trajectory_generator is null for a live session
     GET  <id>/events?after=&limit=&newest=         the audit trail after an event id, oldest first; newest=N (1 to 1000) answers the N newest events
                                            after that id instead (limit does not apply), still oldest first
     GET  <id>/config                       the current config and every config version
     POST <id>/start | resume               desired state running
-    POST <id>/pause                        desired state paused: queued jobs held, no new cases
-    POST <id>/drain                        desired state draining: started cases finish, no new ones
+    POST <id>/pause                        desired state paused: queued jobs held, no new tasks
+    POST <id>/drain                        desired state draining: started root tasks finish with their subtrees, no new ones
     POST <id>/stop                         desired state stopped; final. 409 for any change of a stopped or finished campaign
 
-The lists (campaigns, cases, outputs, verdicts, run records, events) answer the number of entries that match their filters without the
-page in the X-Total-Count header. Verdicts and run records carry the case's index in its FEC (case_index) and the FEC as fec_id.
+The lists (campaigns, tasks, verdicts, run records, events) answer the number of entries that match their filters without the
+page in the X-Total-Count header. Verdicts and run records carry their task (task_id, its path and replica_index) and the FEC as fec_id.
 
 Control routes answer 200 with the campaign. The actual state follows when the engine has converged.
 
@@ -94,16 +96,17 @@ from scenegems_tool.cluster.control_node.api.campaign_views import (
     campaign_detail_view,
     campaign_row_view,
     campaign_view,
-    case_job_view,
-    case_view,
     classes_view,
     config_monitored,
     config_version_view,
     event_view,
     findings_view,
-    output_view,
     run_record_view,
     source_campaigns,
+    task_job_view,
+    task_output_view,
+    task_row_view,
+    task_view,
     validated_campaign_view,
     verdict_row,
     verdict_view,
@@ -115,12 +118,12 @@ from scenegems_tool.persistence.schema import (
     CampaignDesiredState,
     CampaignKind,
     CampaignOrigin,
-    CaseState,
-    PipelineStage,
     StepKind,
+    TaskState,
+    TaskStep,
     VerdictState,
 )
-from scenegems_tool.persistence.stores import AssuranceStores, CampaignRecord, CampaignStateConflict, UnknownCampaign
+from scenegems_tool.persistence.stores import UNSET, AssuranceStores, CampaignRecord, CampaignStateConflict, UnknownCampaign
 from scenegems_tool.persistence.stores.result_store import VerdictSort
 
 MAX_LISTED = 1000
@@ -290,14 +293,18 @@ async def _campaign_or_404(stores: AssuranceStores, campaign_id: str) -> Campaig
 
 
 def _classes_of(stores: AssuranceStores, campaign_id: str) -> List[dict]:
-    return classes_view(stores.cases.list_classes(campaign_id), stores.results.coverage(campaign_id))
+    """The FEC views of a campaign, their steps' coverage read with its current config."""
+    with stores.transaction() as session:
+        configs = stores.campaigns.current_configs([campaign_id], session=session)
+        config = configs[campaign_id].config if campaign_id in configs else None
+        return classes_view(stores.tasks.list_classes(campaign_id, session=session), stores.results.coverage(campaign_id, session=session), config)
 
 
 def campaign_router(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
     router = APIRouter()
     router.include_router(_create_routes(stores, plane))
     router.include_router(_campaign_routes(stores))
-    router.include_router(_case_routes(stores, plane))
+    router.include_router(_task_routes(stores, plane))
     router.include_router(_output_routes(stores))
     router.include_router(_result_routes(stores))
     router.include_router(_control_routes(stores))
@@ -411,38 +418,77 @@ def _campaign_routes(stores: AssuranceStores) -> APIRouter:
     return router
 
 
-def _case_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
+def _step_of_campaign(stores: AssuranceStores, campaign_id: str, step: str) -> dict:
+    """The current config of a campaign for a step it runs; 422 for a step that is none or that it does not run."""
+    if step not in STEP_NAMES:
+        raise HTTPException(status_code=422, detail=f"step is one of {', '.join(STEP_NAMES)}, not {step!r}")
+    configs = stores.campaigns.current_configs([campaign_id])
+    config = configs[campaign_id].config if campaign_id in configs else {}
+    if step not in (config.get("steps") or DEFAULT_STEP_NAMES):
+        raise HTTPException(status_code=422, detail=f"campaign {campaign_id} does not run {step}")
+    return config
+
+
+def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
     router = APIRouter()
 
-    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/cases")
-    async def list_cases(
+    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/tasks")
+    async def list_tasks(
         response: Response,
         campaign_id: str,
+        step: Optional[str] = None,
         fec_id: Optional[str] = None,
-        state: Optional[List[CaseState]] = Query(None),
-        stage: Optional[List[PipelineStage]] = Query(None),
+        state: Optional[List[TaskState]] = Query(None),
+        parent_id: Optional[int] = Query(None, ge=0),
         limit: int = 100,
         offset: int = 0,
     ) -> list:
         await _campaign_or_404(stores, campaign_id)
-        cases = await _run(stores.cases.list_cases, campaign_id, fec_id, state, stage, _page(limit), max(0, offset))
-        _with_total(response, await _run(stores.cases.count_cases, campaign_id, state, class_id=fec_id, stages=stage))
-        return [case_view(case) for case in cases]
+        parent: Any = UNSET if parent_id is None else (None if parent_id == 0 else parent_id)  # 0: the roots
+        if step is not None:
+            await _run(_step_of_campaign, stores, campaign_id, step)
 
-    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/cases/{case_id}")
-    async def get_case(campaign_id: str, case_id: int) -> dict:
-        case = await _run(stores.cases.get_case, case_id)
-        if case is None or case.campaign_id != campaign_id:
-            raise HTTPException(status_code=404, detail=f"no case {case_id} in campaign {campaign_id}")
+        def read() -> tuple:
+            with stores.transaction() as session:
+                if step is None:
+                    tasks = stores.tasks.list_tasks(campaign_id, fec_id, state, None, _page(limit), max(0, offset), parent_id=parent, session=session)
+                    total = stores.tasks.count_tasks(campaign_id, state, class_id=fec_id, parent_id=parent, session=session)
+                    outputs = None
+                else:
+                    outputs = stores.tasks.list_task_outputs(campaign_id, TaskStep(step), state, fec_id, _page(limit), max(0, offset), parent_id=parent, session=session)
+                    total = stores.tasks.count_task_outputs(campaign_id, TaskStep(step), state, fec_id, parent_id=parent, session=session)
+                    tasks = [output.task for output in outputs]
+                sources = source_campaigns(tasks)
+                existing = set(stores.campaigns.current_configs(sorted(sources), session=session)) if sources else set()
+            return tasks, outputs, total, existing
+
+        tasks, outputs, total, existing = await _run(read)
+        _with_total(response, total)
+        if outputs is not None:
+            return [task_output_view(output, existing.__contains__) for output in outputs]
+        return [task_row_view(task, existing.__contains__) for task in tasks]
+
+    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/tasks/{task_id}")
+    async def get_task(campaign_id: str, task_id: int) -> dict:
+        task = await _run(stores.tasks.get_task, task_id)
+        if task is None or task.campaign_id != campaign_id:
+            raise HTTPException(status_code=404, detail=f"no task {task_id} in campaign {campaign_id}")
 
         def gather() -> dict:
-            links = stores.pipeline.pipeline_jobs_of_case(case_id)
+            with stores.transaction() as session:
+                links = stores.pipeline.pipeline_jobs_of_task(task_id, session=session)
+                parents = stores.tasks.ancestors_of(task, session=session)
+                children = stores.tasks.children_of(task_id, session=session)
+                records = stores.results.list_run_records(campaign_id, task_id=task_id, limit=None, session=session)
+                verdict = stores.results.verdict_of_task(task_id, session=session)
             return {
-                **case_view(case),
-                "progress": case.progress,
-                "jobs": [case_job_view(link, None if link.job_id is None else plane.jobs.get(link.job_id)) for link in links],
-                "run_records": [run_record_view(record) for record in stores.results.list_run_records(campaign_id, case_id=case_id, limit=None)],
-                "verdicts": [verdict_view(verdict) for verdict in stores.results.list_verdicts(campaign_id, case_id=case_id, limit=None)],
+                **task_view(task),
+                "progress": task.progress,
+                "parents": [task_view(parent) for parent in parents],
+                "jobs": [task_job_view(link, None if link.job_id is None else plane.jobs.get(link.job_id)) for link in links],
+                "run_records": [run_record_view(record) for record in records],
+                "verdict": None if verdict is None else verdict_view(verdict),
+                "children": [task_view(child) for child in children],
             }
 
         return await _run(gather)
@@ -453,55 +499,11 @@ def _case_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
 def _output_routes(stores: AssuranceStores) -> APIRouter:
     router = APIRouter()
 
-    async def step_of_campaign(campaign_id: str, step: str, explored: bool = False) -> tuple:
-        """The verdict step and the current config of a campaign for a step it runs; 404 for no campaign, 422 for a step it does not run.
-
-        explored: the step may be the design space exploration, which has no verdict step (None).
-        """
-        await _campaign_or_404(stores, campaign_id)
-        kind = None if explored else _step_kind(step)
-        configs = await _run(stores.campaigns.current_configs, [campaign_id])
-        config = configs[campaign_id].config if campaign_id in configs else {}
-        if step not in (config.get("steps") or DEFAULT_STEP_NAMES):
-            raise HTTPException(status_code=422, detail=f"campaign {campaign_id} does not run {step}")
-        return kind, config
-
-    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/outputs")
-    async def list_outputs(
-        response: Response,
-        campaign_id: str,
-        step: str,
-        state: Optional[List[CaseState]] = Query(None),
-        fec_id: Optional[str] = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list:
-        kind, _config = await step_of_campaign(campaign_id, step, explored=step == EXPLORATION_STEP_NAME)
-
-        def read_explored() -> tuple:
-            with stores.transaction() as session:
-                return stores.cases.list_explored(campaign_id, _page(limit), max(0, offset), session=session), stores.cases.count_explored(campaign_id, session=session)
-
-        if kind is None:
-            explored_fecs, total = await _run(read_explored)
-            _with_total(response, total)
-            return [output_view(output) for output in explored_fecs]
-
-        def read() -> tuple:
-            with stores.transaction() as session:
-                outputs = stores.cases.list_outputs(campaign_id, kind, state, fec_id, _page(limit), max(0, offset), session=session)
-                total = stores.cases.count_outputs(campaign_id, kind, state, fec_id, session=session)
-                sources = source_campaigns(outputs)
-                existing = set(stores.campaigns.current_configs(sorted(sources), session=session)) if sources else set()
-            return outputs, total, existing
-
-        outputs, total, existing = await _run(read)
-        _with_total(response, total)
-        return [output_view(output, existing.__contains__) for output in outputs]
-
     @router.get(CAMPAIGNS_PATH + "/{campaign_id}/findings")
     async def get_findings(campaign_id: str, step: str) -> dict:
-        kind, config = await step_of_campaign(campaign_id, step)
+        await _campaign_or_404(stores, campaign_id)
+        kind = _step_kind(step)
+        config = await _run(_step_of_campaign, stores, campaign_id, step)
         findings = await _run(stores.results.findings, campaign_id, kind, config_monitored(config, step))
         return findings_view(step, findings)
 
@@ -536,6 +538,7 @@ def _result_routes(stores: AssuranceStores) -> APIRouter:
         response: Response,
         campaign_id: str,
         fec_id: Optional[str] = None,
+        task_id: Optional[int] = None,
         state: Optional[VerdictState] = None,
         run_index: Optional[int] = None,
         sensitive: Optional[bool] = None,
@@ -549,9 +552,9 @@ def _result_routes(stores: AssuranceStores) -> APIRouter:
         await _campaign_or_404(stores, campaign_id)
         if format not in ("json", "csv"):
             raise HTTPException(status_code=422, detail="format is json or csv")
-        filters = (fec_id, None, state, run_index, sensitive)  # FEC, case, state, run, sensitivity: the case filter is not offered here
+        filters = (fec_id, task_id, state, run_index, sensitive)  # FEC, task, state, run, sensitivity
         descending = order == "desc"
-        total = await _run(partial(stores.results.count_verdicts, campaign_id, state, class_id=fec_id, run_index=run_index, sensitive=sensitive, step=step))
+        total = await _run(partial(stores.results.count_verdicts, campaign_id, state, class_id=fec_id, task_id=task_id, run_index=run_index, sensitive=sensitive, step=step))
         _with_total(response, total)
         if format == "json":
             verdicts = await _run(partial(stores.results.list_verdicts, campaign_id, *filters, _page(100 if limit is None else limit), max(0, offset), step=step, sort=sort, descending=descending))
@@ -560,10 +563,12 @@ def _result_routes(stores: AssuranceStores) -> APIRouter:
         return StreamingResponse(csv_rows(campaign_id, filters, step, limit, max(0, offset), sort, descending), media_type="text/csv", headers=headers)
 
     @router.get(CAMPAIGNS_PATH + "/{campaign_id}/run-records")
-    async def list_run_records(response: Response, campaign_id: str, fec_id: Optional[str] = None, run_index: Optional[int] = None, limit: int = 100, offset: int = 0) -> list:
+    async def list_run_records(
+        response: Response, campaign_id: str, fec_id: Optional[str] = None, task_id: Optional[int] = None, run_index: Optional[int] = None, limit: int = 100, offset: int = 0
+    ) -> list:
         await _campaign_or_404(stores, campaign_id)
-        records = await _run(stores.results.list_run_records, campaign_id, fec_id, None, run_index, _page(limit), max(0, offset))
-        _with_total(response, await _run(stores.results.count_run_records, campaign_id, fec_id, None, run_index))
+        records = await _run(stores.results.list_run_records, campaign_id, fec_id, task_id, run_index, _page(limit), max(0, offset))
+        _with_total(response, await _run(stores.results.count_run_records, campaign_id, fec_id, task_id, run_index))
         return [run_record_view(record) for record in records]
 
     return router

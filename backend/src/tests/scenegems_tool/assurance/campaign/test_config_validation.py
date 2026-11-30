@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from scenegems_tool.assurance.campaign import CampaignConfigRejected, ClassCatalog, campaign_config_from_dict, load_campaign_config, validate_campaign_config
+from scenegems_tool.assurance.campaign.campaign_config import CampaignStep
 from scenegems_tool.assurance.campaign.config_validation import OWN_SHIP, TARGET_SHIP, vessel_stacks
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import KinematicMode
 from scenegems_tool.persistence.stores import AssuranceStores, ClassSpec
@@ -25,10 +26,10 @@ def _rejection(config, **arguments) -> str:
     return "\n".join(rejected.value.reasons)
 
 
-def test_the_exit_campaign_has_70_classes_and_1050_cases():
+def test_the_exit_campaign_has_70_classes_and_1050_tasks_per_step():
     validated = validate_campaign_config(load_campaign_config(EXIT_CAMPAIGN))
-    assert len(validated.classes) == 70 and validated.total_quota == 1050
-    assert {spec.quota for spec in validated.classes} == {15}
+    assert len(validated.classes) == 70 and validated.tasks_planned == {CampaignStep.SCENE_GENERATION: 1050, CampaignStep.TRAJECTORY_GENERATION: 1050, CampaignStep.SIMULATION: 1050}
+    assert {spec.replicas for spec in validated.classes} == {15}
     assert {spec.vessel_count for spec in validated.classes} == {2, 3}
     catalog = ClassCatalog.default()
     assert all(spec.content_hash == catalog.get(spec.class_id).content_hash for spec in validated.classes)
@@ -41,12 +42,12 @@ def test_the_exit_campaign_has_70_classes_and_1050_cases():
 
 def test_classes_come_as_the_store_takes_them():
     (spec,) = validate_campaign_config(_config()).classes
-    assert spec == ClassSpec(class_id=CLASS, content_hash=ClassCatalog.default().get(CLASS).content_hash, vessel_count=2, obstacle_count=0, quota=2)
+    assert spec == ClassSpec(class_id=CLASS, content_hash=ClassCatalog.default().get(CLASS).content_hash, vessel_count=2, obstacle_count=0, replicas=2)
 
 
 def test_a_failure_budget_of_a_scope_entry_before_format_4_loads_but_does_not_reach_the_store():
     (spec,) = validate_campaign_config(_config([{"classes": [CLASS], "quota": 2, "failure_budget": "unlimited"}])).classes
-    assert spec.quota == 2 and not hasattr(spec, "failure_budget"), "a FEC starts its quota of cases; it has no failure budget"
+    assert spec.replicas == 2 and not hasattr(spec, "failure_budget"), "a FEC starts its replicas as root tasks; it has no failure budget"
 
 
 def test_a_class_named_twice_in_one_entry_counts_once():
@@ -100,8 +101,8 @@ def test_a_validated_campaign_is_stored_and_read_back_to_the_same_hash(session_f
     stored = stores.campaigns.config_version(campaign.campaign_id)
     assert stored.config_hash == validated.config_hash
     assert campaign_config_from_dict(stored.config).config_hash() == validated.config_hash
-    classes = stores.cases.list_classes(campaign.campaign_id)
-    assert len(classes) == 70 and sum(item.quota for item in classes) == 1050
+    classes = stores.tasks.list_classes(campaign.campaign_id)
+    assert len(classes) == 70 and sum(item.replicas for item in classes) == 1050
 
 
 # Partial campaigns (format 2)
@@ -167,7 +168,7 @@ def test_scene_generation_takes_catalog_classes_and_scenarios_given_as_content()
     validated = _validate(config)
     catalog_class, scenario = validated.classes
     assert catalog_class.class_id == CLASS
-    assert scenario == ClassSpec(class_id="scenario/my_head_on", content_hash=SCENARIO_SHA, vessel_count=2, obstacle_count=0, quota=2)
+    assert scenario == ClassSpec(class_id="scenario/my_head_on", content_hash=SCENARIO_SHA, vessel_count=2, obstacle_count=0, replicas=2)
     assert validated.runs == ()  # no simulation, no runs resolved
     assert validated.config_json["steps"] == ["scene_generation"] and validated.config_hash == config.config_hash()
 
@@ -175,7 +176,7 @@ def test_scene_generation_takes_catalog_classes_and_scenarios_given_as_content()
 def test_a_scenario_given_as_content_still_loads_with_an_unlimited_failure_budget_before_format_4():
     scenario = dict(_scenario(), failure_budget="unlimited")
     (spec,) = _validate(_partial(["scene_generation"], input={"functional_scenarios": [scenario]})).classes
-    assert (spec.class_id, spec.quota) == ("scenario/my_head_on", 2)
+    assert (spec.class_id, spec.replicas) == ("scenario/my_head_on", 2)
 
 
 def test_scenarios_alone_need_no_scope():
@@ -185,7 +186,7 @@ def test_scenarios_alone_need_no_scope():
 
 def test_trajectory_generation_takes_scene_items():
     validated = _validate(_partial(["trajectory_generation"], input={"items": [_item(), _item(name="second")]}))
-    assert [(spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.quota) for spec in validated.classes] == [
+    assert [(spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.replicas) for spec in validated.classes] == [
         ("item/0", SCENE_SHA, 2, 1, 1),
         ("item/1", SCENE_SHA, 2, 1, 1),
     ]
@@ -263,26 +264,28 @@ def _item_by_task(sha256=SCENE_SHA, kind="scene", name="an item", pointer=None):
     return dict(_item(sha256, kind, name, pointer), source={"campaign_id": "c-1", "task_id": 4, "step": "scene_generation"})
 
 
-def test_format_4_fecs_take_the_scene_generations_replicas_as_their_quota():
+def test_format_4_fecs_take_the_scene_generations_replicas():
     scenario = {key: value for key, value in _scenario().items() if key not in ("quota", "failure_budget")}
     config = _format4(["scene_generation"], scope=[{"fecs": [CLASS]}], input={"functional_scenarios": [scenario]}, scene_generation={"replicas": 3})
     catalog_class, scenario_class = _validate(config).classes
-    assert (catalog_class.class_id, catalog_class.quota, scenario_class.class_id, scenario_class.quota) == (CLASS, 3, "scenario/my_head_on", 3)
-    assert _validate(config).total_quota == 6
+    assert (catalog_class.class_id, catalog_class.replicas, scenario_class.class_id, scenario_class.replicas) == (CLASS, 3, "scenario/my_head_on", 3)
+    assert _validate(config).tasks_planned == {CampaignStep.SCENE_GENERATION: 6}
 
 
-def test_format_4_items_take_their_first_steps_replicas_as_their_quota():
+def test_format_4_items_take_their_first_steps_replicas():
     trajectories = _validate(_format4(["trajectory_generation"], input={"items": [_item_by_task(), _item_by_task(name="second")]}, trajectories={"replicas": 2}))
-    assert [(spec.class_id, spec.quota) for spec in trajectories.classes] == [("item/0", 2), ("item/1", 2)]
+    assert [(spec.class_id, spec.replicas) for spec in trajectories.classes] == [("item/0", 2), ("item/1", 2)]
     runs = _validate(_format4(["simulation"], input={"items": [_item_by_task(TRAJECTORIES_SHA, "trajectory_data", pointer="/trajectories")]}, execution={"replicas": 5}))
-    assert [spec.quota for spec in runs.classes] == [5]
+    assert [spec.replicas for spec in runs.classes] == [5]
     default = _validate(_format4(["simulation"], input={"items": [_item_by_task(TRAJECTORIES_SHA, "trajectory_data", pointer="/trajectories")]}))
-    assert [spec.quota for spec in default.classes] == [1]
+    assert [spec.replicas for spec in default.classes] == [1]
 
 
-def test_the_later_steps_replicas_do_not_change_the_classes_until_the_task_engine():
+def test_the_later_steps_replicas_plan_tasks_under_each_parent():
     config = _format4(
         list(("scene_generation", "trajectory_generation", "simulation")), scope=[{"fecs": [CLASS]}], trajectories={"generator": "straight", "timespan_s": 10, "replicas": 4}, execution={"replicas": 5}
     )
     (spec,) = validate_campaign_config(config).classes
-    assert spec.quota == 1, "each FEC starts its first step's replicas (1) as cases; the later steps' replicas are not used yet"
+    assert spec.replicas == 1, "each FEC starts its first step's replicas (1) as root tasks"
+    runs = len(config.execution.runs)
+    assert validate_campaign_config(config).tasks_planned == {CampaignStep.SCENE_GENERATION: 1, CampaignStep.TRAJECTORY_GENERATION: 4, CampaignStep.SIMULATION: 4 * 5 * runs}

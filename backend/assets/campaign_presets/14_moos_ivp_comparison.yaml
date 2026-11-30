@@ -2,7 +2,7 @@
 format: 4
 name: "MOOS-IvP against the planned trajectories"
 description: >-
-  Three cases of every two-vessel FEC, each simulated twice on the kinematic layer: once replaying
+  Three scene replicas of every two-vessel FEC, each simulated twice on the kinematic layer: once replaying
   the planned trajectories and once with MOOS-IvP's helm steering the own ship with its COLREGS
   behaviour. Comparing the verdicts of the two runs shows where the helm departs from a compliant
   plan. The worker node needs the MOOS-IvP layer (asv_system/moos_ivp).

@@ -136,9 +136,9 @@ def parts() -> Tuple[Part, ...]:
             LANE_OUTPUT,
             "FEC sources",
             "Every model as Refinery source: the metamodel and the constraints as given, followed by the model's instances and relations, which the functional model parser of the scene generation reads. "
-            "Each is stored as a functional scenario artifact; in a campaign each becomes a FEC explored/<index> whose cases start at scene generation.",
+            "Each is stored as a functional scenario artifact; in a campaign each becomes a FEC explored/<index> whose tasks start at scene generation.",
             META_FECS,
-            "scenegems_tool/assurance/pipeline/case_machine.py",
+            "scenegems_tool/assurance/pipeline/task_machine.py",
         ),
     )
 

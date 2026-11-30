@@ -1,12 +1,13 @@
-"""The pipeline engine: runs the cases of every unfinished campaign as jobs, in the control node process.
+"""The pipeline engine: runs the tasks of every unfinished campaign as jobs, in the control node process.
 
-stage_graph.py          the stages and jobs of a case, idempotency keys, priorities, the case's progress
-payload_builder.py      each job's payload from the config and the earlier results (inline or referenced)
+stage_graph.py          the tasks of a FEC (roots, children, planned), the stages and jobs of a task, idempotency keys, priorities, a task's progress
+payload_builder.py      each job's payload from the config, the task's input and its parent's results (inline or referenced)
 campaign_context.py     a campaign's record, parsed config, stage graph and payload builder
-case_machine.py         one job event applied to its case: moves, intents, drops, quarantine
-coverage_controller.py  which cases a class starts, completes and cuts; backpressure
+task_machine.py         one job event applied to its task: moves, intents, children, drops, quarantine, the merge of explored FECs
+explored_fecs.py        the FECs of the exploration tasks merged by content hash, numbered, with found_by (pure)
+coverage_controller.py  which root tasks a class starts, which tasks complete, when a FEC closes; backpressure
 verdicts.py             verdicts, run records, calibration results, artifact references
-retention.py            which artifact references a case keeps once judged
+retention.py            which artifact references a task keeps once judged, and a trajectory task once its subtree ended
 pipeline_queries.py     the engine's queries beyond the store API
 pipeline_engine.py      the tick: events, desired and actual states, submissions, restart
 engine_leadership.py    one engine per database: the advisory lock the leading engine holds
