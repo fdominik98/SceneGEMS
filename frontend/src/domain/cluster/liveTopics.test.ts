@@ -78,6 +78,7 @@ describe("live topic reducers", () => {
       fecs_abandoned: 0,
       fecs_partial: 0,
       quota: 15,
+      replicas: 0,
       complete: 10,
       dropped: 1,
       in_flight: 1,

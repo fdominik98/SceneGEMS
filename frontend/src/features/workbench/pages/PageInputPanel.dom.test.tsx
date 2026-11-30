@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
-import { sampleCampaignRow, sampleSceneOutput, sampleWorkbenchRow, SCENE_SHA } from "../../../test/fixtures/historyViews";
+import { sampleCampaignRow, sampleTaskRow, sampleWorkbenchRow, SCENE_SHA } from "../../../test/fixtures/historyViews";
 import { PageInputPanel } from "./PageInputPanel";
 
 function fakeClient(): OperatorClient {
@@ -11,7 +11,7 @@ function fakeClient(): OperatorClient {
       if (path === "/cluster/campaigns") {
         return { data: [sampleWorkbenchRow({ name: "Scene generation: head_on", steps: ["scene_generation"] }), sampleCampaignRow({ campaign_id: "c9", name: "Sims only", steps: ["simulation"] })], total: 2 };
       }
-      return { data: [sampleSceneOutput()], total: 1 };
+      return { data: [sampleTaskRow()], total: 1 };
     }),
     artifactUrl: (sha256: string) => `http://control-node/cluster/artifacts/${sha256}`,
   } as unknown as OperatorClient;
@@ -73,10 +73,10 @@ describe("PageInputPanel in the DOM", () => {
     expect(await screen.findByText("Scene generation: head_on")).toBeVisible();
     expect(screen.queryByText("Sims only")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Scene generation: head_on/ }));
-    await user.click(await screen.findByRole("button", { name: /class-a, case 3/ }));
+    await user.click(await screen.findByRole("button", { name: /class-a, task 1/ }));
     await vi.waitFor(() => expect(onPickHistory).toHaveBeenCalledTimes(1));
     const [input, document] = onPickHistory.mock.calls[0];
-    expect(input).toMatchObject({ origin: "history", ref: { sha256: SCENE_SHA }, source: { case_id: 5, step: "scene_generation" } });
+    expect(input).toMatchObject({ origin: "history", ref: { sha256: SCENE_SHA }, source: { task_id: 11, step: "scene_generation" } });
     expect(document).toEqual(scene);
     vi.unstubAllGlobals();
   });

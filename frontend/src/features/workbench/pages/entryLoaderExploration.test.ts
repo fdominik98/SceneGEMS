@@ -1,31 +1,29 @@
 import { describe, expect, it, vi } from "vitest";
-import { caseDetailSchema, jobDetailSchema } from "../../../domain/cluster/schemas";
-import { sampleCase } from "../../../test/fixtures/clusterViews";
+import { jobDetailSchema, taskDetailSchema } from "../../../domain/cluster/schemas";
+import { sampleClass, sampleTaskDetail, sampleTaskJob } from "../../../test/fixtures/clusterViews";
 import { EntryEndedError } from "./entryFollower";
-import { loadEntryOutput, type LoaderClient } from "./entryLoader";
+import { exploredFecsOfTask, loadEntryOutput, type LoaderClient } from "./entryLoader";
 import { sceneInputSpecification } from "./inputSpecification";
 
 /** Loading an exploration for its page, and the specification of a scene of an explored FEC. */
 
-const TARGET = { page: "designSpaceExploration", campaignId: "c1", caseId: 4, step: "design_space_exploration" } as const;
+const TARGET = { page: "designSpaceExploration", campaignId: "c1", taskId: 4, step: "design_space_exploration" } as const;
 
 function detail(state: string, withJob = true) {
-  return caseDetailSchema.parse({
-    ...sampleCase,
-    case_id: 4,
-    case_index: 0,
-    fec_id: "exploration",
-    stage: state === "active" ? "explore_design_space" : "verdict",
-    state,
-    scene_artifact: null,
-    trajectories_artifact: null,
-    progress: {},
-    jobs: withJob
-      ? [{ stage: "explore_design_space", run_index: null, repeat_index: null, idempotency_key: "k", job_id: "x1", intent: true, created_at: "2026-11-10T09:00:00+00:00", submitted_at: null, job: null }]
-      : [],
-    run_records: [],
-    verdicts: [],
-  });
+  return taskDetailSchema.parse(
+    sampleTaskDetail({
+      task_id: 4,
+      fec_id: "exploration",
+      step: "design_space_exploration",
+      path: "0.0",
+      replica_index: 0,
+      scope_index: 0,
+      stage: state === "active" ? "explore_design_space" : "verdict",
+      state,
+      output_artifact: null,
+      jobs: withJob ? [sampleTaskJob({ stage: "explore_design_space", idempotency_key: "k", job_id: "x1", job: null })] : [],
+    })
+  );
 }
 
 function job(result: Record<string, unknown> | null) {
@@ -63,10 +61,10 @@ const RESULT = {
   functional_scenarios: [],
 };
 
-function client(state: string, result: Record<string, unknown> | null, rows: unknown[] = []) {
-  const request = vi.fn(async () => ({ data: rows, total: rows.length }));
+function client(state: string, result: Record<string, unknown> | null, fecs: unknown[] = [], withJob = true) {
+  const request = vi.fn(async () => ({ data: fecs, total: fecs.length }));
   const loader = {
-    getCase: async () => detail(state),
+    getTask: async () => detail(state, withJob),
     getJob: async () => job(result),
     artifactUrl: (sha: string) => `http://control-node/cluster/artifacts/${sha}`,
     request,
@@ -75,17 +73,38 @@ function client(state: string, result: Record<string, unknown> | null, rows: unk
 }
 
 describe("loading an exploration", () => {
-  it("reads the job's result and the outputs of the step, which are empty for a specification without a model", async () => {
+  it("reads the result of the task's job, which names no FEC for a specification without a model", async () => {
     const { loader, request } = client("dropped", RESULT);
     const loaded = await loadEntryOutput(loader, TARGET);
-    expect(loaded).toMatchObject({ step: "design_space_exploration", fecs: [], caseIndex: 0, result: { stop_reason: "unsatisfiable" } });
-    expect(request).toHaveBeenCalledWith("GET", "/cluster/campaigns/c1/outputs", expect.anything(), expect.objectContaining({ query: expect.objectContaining({ step: "design_space_exploration" }) }));
+    expect(loaded).toMatchObject({ step: "design_space_exploration", fecs: [], taskPath: "0.0", result: { stop_reason: "unsatisfiable" } });
+    expect(request).not.toHaveBeenCalled();
   });
 
-  it("lists the FECs a result names when the outputs have none", async () => {
+  it("lists the FECs the task's result names", async () => {
     const result = { ...RESULT, stop_reason: "exhausted", models_found: 1, fecs: [{ index: 0, vessel_count: 1, obstacle_count: 0 }] };
     const loaded = await loadEntryOutput(client("complete", result).loader, TARGET);
     expect(loaded.step === "design_space_exploration" && loaded.fecs.map((fec) => fec.fecId)).toEqual(["explored/00000"]);
+  });
+
+  it("lists the FECs of the entry that name the task as a finder when its job is gone", async () => {
+    const finder = (taskId: number, index: number) => ({ task_id: taskId, path: "0.0", scope_index: 0, replica_index: 0, index });
+    const fecs = [
+      sampleClass({ fec_id: "exploration", found_by: null }),
+      sampleClass({ fec_id: "explored/00000", vessel_count: 3, obstacle_count: 1, found_by: [finder(4, 1)] }),
+      sampleClass({ fec_id: "explored/00001", found_by: [finder(8, 0), finder(4, 0)] }),
+      sampleClass({ fec_id: "explored/00002", found_by: [finder(8, 1)] }),
+    ];
+    const { loader, request } = client("complete", null, fecs, false);
+    const loaded = await loadEntryOutput(loader, TARGET);
+    expect(request).toHaveBeenCalledWith("GET", "/cluster/campaigns/c1/fecs", expect.anything(), expect.anything());
+    if (loaded.step !== "design_space_exploration") throw new Error("wrong step");
+    expect(loaded.result).toBeNull();
+    // In the order the task found them; another task's FEC is not this task's
+    expect(loaded.fecs).toEqual([
+      { fecId: "explored/00001", index: 0, vesselCount: 2, obstacleCount: 0, artifact: null },
+      { fecId: "explored/00000", index: 1, vesselCount: 3, obstacleCount: 1, artifact: null },
+    ]);
+    expect(exploredFecsOfTask([], 4)).toEqual([]);
   });
 
   it("is not done while the exploration runs", async () => {
@@ -94,14 +113,14 @@ describe("loading an exploration", () => {
 });
 
 describe("the specification of a scene of an explored FEC", () => {
-  it("is the case's input artifact, named by the FEC", async () => {
+  it("is the task's input artifact, named by the FEC", async () => {
     const fetchImpl = vi.fn(async () => new Response("declare os.\r\nOS(os).\r\n"));
     const specClient = {
-      getCase: async () => ({ ...detail("complete"), fec_id: "explored/00003", input_artifact: "e".repeat(64) }),
+      getTask: async () => ({ ...detail("complete"), fec_id: "explored/00003", step: "scene_generation", input_artifact: "e".repeat(64) }),
       artifactUrl: (sha: string) => `http://control-node/cluster/artifacts/${sha}`,
       request: vi.fn(),
     };
-    const spec = await sceneInputSpecification(specClient as never, { campaignId: "c1", caseId: 9 }, { fetch: fetchImpl as unknown as typeof fetch });
+    const spec = await sceneInputSpecification(specClient as never, { campaignId: "c1", taskId: 9 }, { fetch: fetchImpl as unknown as typeof fetch });
     expect(spec).toEqual({ label: "explored/00003", text: "declare os.\nOS(os).\n" });
     expect(specClient.request).not.toHaveBeenCalled();
   });

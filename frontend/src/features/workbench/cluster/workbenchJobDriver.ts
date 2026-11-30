@@ -31,7 +31,7 @@ import {
   WORKBENCH_ORIGIN,
 } from "../pages/entryConfig";
 import { takeEntrySeed } from "../pages/entrySeedStore";
-import { caseEndMessage, createCaseWaiter, isGone, pollCase, waitForCase, waitForCaseEnd, waitForStageJob, type EntryFollowOptions } from "../pages/entryFollower";
+import { taskEndMessage, createTaskWaiter, isGone, pollTask, waitForTask, waitForTaskEnd, waitForStageJob, type EntryFollowOptions } from "../pages/entryFollower";
 import { framesOfRun, loadEntryOutput, type LoadedOutput, type LoadedRun } from "../pages/entryLoader";
 import { resolveInputItem, uploadedRef } from "../pages/pageInputs";
 import { PAGE_STORES, type PageInput } from "../pages/pageStore";
@@ -61,10 +61,10 @@ import {
 /**
  * Runs the workbench on the active cluster. Every scene generation (single or batch), trajectory
  * generation and kinematic simulation is a one-step workbench entry (design doc 6.3): the driver
- * creates it through the campaign create route, follows the entry's case and its jobs as the
+ * creates it through the campaign create route, follows the entry's task and its jobs as the
  * engine submits them, and reports them through the messages the workbench's stores understand
  * (`generated_scene`, `trajectory_generation_preview`, `trajectory_generation_result`), so the
- * pages read the same state whether a job is queued, running or done. When the case ended, the
+ * pages read the same state whether a job is queued, running or done. When the task ended, the
  * page loads the entry's output like any target from Campaign History. A simulation is an entry
  * whether it runs on the kinematic layer or on ArduPilot SITL or Gazebo (P6.6); a run with no page
  * input and the monitoring of scenes and trajectories loaded from files stay direct jobs.
@@ -211,7 +211,7 @@ export class WorkbenchJobDriver {
   private simulationJob: PageTask | null = null;
   private simulationWatcher: LiveTopicWatcher<InstanceTopicState> | null = null;
   private readonly loads = new Map<WorkbenchPage, AbortController>();
-  /** Between two polls of an entry's case; tests make it short. */
+  /** Between two polls of an entry's task; tests make it short. */
   pollMs = 1000;
   /** Between two polls of a followed job without its live topic (`followJob` default when undefined); tests make it short. */
   jobPollMs: number | undefined = undefined;
@@ -244,7 +244,7 @@ export class WorkbenchJobDriver {
     return cluster === null ? blocker ?? "No cluster is selected." : blocker;
   }
 
-  /** The step monitor of an entry: post-hoc when a worker node monitors, else none, so the case does not wait for a job no worker node takes. */
+  /** The step monitor of an entry: post-hoc when a worker node monitors, else none, so the task does not wait for a job no worker node takes. */
   private stepMonitor(): "post_hoc" | "empty" {
     return this.blocker(MONITORING_JOB) === null ? "post_hoc" : "empty";
   }
@@ -285,7 +285,7 @@ export class WorkbenchJobDriver {
   // Design space exploration
 
   /**
-   * Explores the design space as a one-step workbench entry: the exploration case's job reports its
+   * Explores the design space as a one-step workbench entry: the exploration task's job reports its
    * status on the page while it runs, then the page loads the explored FECs from the entry.
    */
   async exploreDesignSpace(request: ExplorationEntryRequest): Promise<void> {
@@ -319,8 +319,8 @@ export class WorkbenchJobDriver {
         return;
       }
       page.getState().setStatus("running", "Waiting for the entry's exploration job...", entryId);
-      const caseView = await waitForCase(cluster.client, entryId, EXPLORATION_FEC_ID, this.follow(signal));
-      await this.followExplorationCase(cluster, { campaignId: entryId, caseId: caseView.case_id }, task);
+      const taskView = await waitForTask(cluster.client, entryId, { fecId: EXPLORATION_FEC_ID, step: "design_space_exploration" }, this.follow(signal));
+      await this.followExplorationTask(cluster, { campaignId: entryId, taskId: taskView.task_id }, task);
     } catch (error) {
       this.explorationFailure(error, task);
     } finally {
@@ -348,13 +348,13 @@ export class WorkbenchJobDriver {
     page.setStatus("failed", `The design space exploration on the cluster failed: ${describe(error)}`, null);
   }
 
-  /** Follows the exploration job of an entry's exploration case, then loads the explored FECs once the case ended. */
-  private async followExplorationCase(cluster: WorkbenchCluster, entry: { campaignId: string; caseId: number }, task: PageTask): Promise<void> {
+  /** Follows the exploration job of an entry's exploration task, then loads the explored FECs once the task ended. */
+  private async followExplorationTask(cluster: WorkbenchCluster, entry: { campaignId: string; taskId: number }, task: PageTask): Promise<void> {
     const signal = task.controller.signal;
     const page = PAGE_STORES.designSpaceExploration;
-    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.caseId, "explore_design_space", this.follow(signal));
+    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "explore_design_space", this.follow(signal));
     if (jobId === null) {
-      throw new Error(caseEndMessage(detail));
+      throw new Error(taskEndMessage(detail));
     }
     const job = await followJob(cluster.client, jobId, {
       pollIntervalMs: this.jobPollMs,
@@ -376,7 +376,7 @@ export class WorkbenchJobDriver {
       throw new Error(jobFailureMessage(job));
     }
     useExplorationStore.getState().setRunning(null);
-    const target: WorkbenchTarget = { page: "designSpaceExploration", campaignId: entry.campaignId, caseId: entry.caseId, step: "design_space_exploration", caseIndex: 0 };
+    const target: WorkbenchTarget = { page: "designSpaceExploration", campaignId: entry.campaignId, taskId: entry.taskId, step: "design_space_exploration" };
     await this.finishEntry(target, task, "Loading the explored FECs...");
   }
 
@@ -428,8 +428,8 @@ export class WorkbenchJobDriver {
       });
       const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.sceneGeneration, task);
       PAGE_STORES.sceneGeneration.getState().setStatus("running", "Waiting for the entry's scene generation job...", entryId);
-      const caseView = await waitForCase(cluster.client, entryId, scenarioClassId(name), this.follow(signal));
-      return await this.followSceneCase(cluster, requestId, { campaignId: entryId, caseId: caseView.case_id }, task, false);
+      const taskView = await waitForTask(cluster.client, entryId, { fecId: scenarioClassId(name), step: "scene_generation" }, this.follow(signal));
+      return await this.followSceneTask(cluster, requestId, { campaignId: entryId, taskId: taskView.task_id }, task, false);
     } catch (error) {
       return this.sceneFailure(error, task);
     } finally {
@@ -450,20 +450,20 @@ export class WorkbenchJobDriver {
   }
 
   /**
-   * Follows the scene generation of an entry's case: previews while its job runs, the scene once
+   * Follows the scene generation of an entry's task: previews while its job runs, the scene once
    * it succeeded, then (not in a batch) the monitored scene loaded from the entry.
    */
-  private async followSceneCase(
+  private async followSceneTask(
     cluster: WorkbenchCluster,
     requestId: string,
-    entry: { campaignId: string; caseId: number },
+    entry: { campaignId: string; taskId: number },
     task: PageTask,
     batch: boolean
   ): Promise<SceneJobOutcome> {
     const signal = task.controller.signal;
-    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.caseId, "generate_scene", this.follow(signal));
+    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "generate_scene", this.follow(signal));
     if (jobId === null) {
-      return { ok: false, message: caseEndMessage(detail), stopped: detail.state === "cancelled" };
+      return { ok: false, message: taskEndMessage(detail), stopped: detail.state === "cancelled" };
     }
     const previews = new PreviewFollower(cluster, "scene_generation", (preview) => this.dispatchSample(requestId, preview as SceneSample));
     let job: JobView;
@@ -488,7 +488,7 @@ export class WorkbenchJobDriver {
     const result = await sceneJobResult(cluster, job, signal);
     const parsed = parseScenarioFile(JSON.stringify(result.evaluationData));
     this.dispatch({ kind: "generated_scene", requestId, valid: result.valid, scene: parsed.scene, evaluationData: parsed.evaluationData });
-    const target = { page: "sceneGeneration", campaignId: entry.campaignId, caseId: entry.caseId, step: "scene_generation" } as const;
+    const target = { page: "sceneGeneration", campaignId: entry.campaignId, taskId: entry.taskId, step: "scene_generation" } as const;
     if (batch) {
       useBatchGenerationStore.getState().setBatchRequestTarget(requestId, target);
     } else {
@@ -498,7 +498,7 @@ export class WorkbenchJobDriver {
   }
 
   /**
-   * After the step's output: waits for the case to end (its monitor job) and loads the entry's
+   * After the step's output: waits for the task to end (its monitor job) and loads the entry's
    * output on the page, which then shows the latest loaded entry.
    */
   private async finishEntry(target: WorkbenchTarget, task: PageTask, message: string): Promise<void> {
@@ -509,7 +509,7 @@ export class WorkbenchJobDriver {
     const page = PAGE_STORES[target.page];
     page.getState().setStatus("running", message, target.campaignId);
     try {
-      await waitForCaseEnd(cluster.client, target.campaignId, target.caseId, this.follow(task.controller.signal));
+      await waitForTaskEnd(cluster.client, target.campaignId, target.taskId, this.follow(task.controller.signal));
       await this.loadTarget(target, { quiet: true });
     } catch (error) {
       if (!isAbort(error) && page.getState().activeEntryId === target.campaignId) {
@@ -518,7 +518,7 @@ export class WorkbenchJobDriver {
     }
   }
 
-  /** Every selected scenario as one batch entry with a case per scenario; each row follows its case. Resolves once every row ended. */
+  /** Every selected scenario as one batch entry with a task per scenario; each row follows its task. Resolves once every row ended. */
   async generateBatch(rows: BatchSceneRow[], input: Omit<SceneGenerationInput, "functionalScenarioContent">): Promise<void> {
     const batch = useBatchGenerationStore.getState();
     const blocker = this.blocker(SCENE_GENERATION_JOB);
@@ -553,12 +553,12 @@ export class WorkbenchJobDriver {
         monitor: this.stepMonitor(),
       });
       const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.sceneGeneration, task);
-      const waiter = createCaseWaiter(cluster.client, entryId, this.follow(signal));
+      const waiter = createTaskWaiter(cluster.client, entryId, "scene_generation", this.follow(signal));
       await Promise.all(
         scenarios.map(async ({ row, name }) => {
           try {
-            const caseView = await waiter.waitFor(scenarioClassId(name));
-            const outcome = await this.followSceneCase(cluster, row.requestId, { campaignId: entryId, caseId: caseView.case_id }, task, true);
+            const taskView = await waiter.waitFor(scenarioClassId(name));
+            const outcome = await this.followSceneTask(cluster, row.requestId, { campaignId: entryId, taskId: taskView.task_id }, task, true);
             if (outcome.ok && !outcome.valid) {
               useBatchGenerationStore.getState().setBatchRequestStatus(row.requestId, "timeout", "No valid scene within the timeout.");
             } else if (!outcome.ok) {
@@ -731,8 +731,8 @@ export class WorkbenchJobDriver {
       });
       const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.trajectoryGeneration, task);
       page.getState().setStatus("running", "Waiting for the entry's trajectory generation job...", entryId);
-      const caseView = await waitForCase(cluster.client, entryId, null, this.follow(signal));
-      await this.followTrajectoryCase(cluster, requestId, { campaignId: entryId, caseId: caseView.case_id }, task);
+      const taskView = await waitForTask(cluster.client, entryId, { fecId: null, step: "trajectory_generation" }, this.follow(signal));
+      await this.followTrajectoryTask(cluster, requestId, { campaignId: entryId, taskId: taskView.task_id }, task);
     } catch (error) {
       this.trajectoryFailure(requestId, error, task);
     } finally {
@@ -753,11 +753,11 @@ export class WorkbenchJobDriver {
     PAGE_STORES.trajectoryGeneration.getState().setStatus("failed", message, null);
   }
 
-  private async followTrajectoryCase(cluster: WorkbenchCluster, requestId: string, entry: { campaignId: string; caseId: number }, task: PageTask): Promise<void> {
+  private async followTrajectoryTask(cluster: WorkbenchCluster, requestId: string, entry: { campaignId: string; taskId: number }, task: PageTask): Promise<void> {
     const signal = task.controller.signal;
-    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.caseId, "generate_trajectories", this.follow(signal));
+    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "generate_trajectories", this.follow(signal));
     if (jobId === null) {
-      this.dispatchTrajectoryResult(requestId, caseEndMessage(detail));
+      this.dispatchTrajectoryResult(requestId, taskEndMessage(detail));
       return;
     }
     const previews = new PreviewFollower(cluster, "trajectory_generation", (preview) =>
@@ -779,7 +779,7 @@ export class WorkbenchJobDriver {
     }
     const result = await trajectoryJobResult(cluster, job, signal);
     this.dispatch({ kind: "trajectory_generation_result", requestId, ...result });
-    const target: WorkbenchTarget = { page: "trajectoryGeneration", campaignId: entry.campaignId, caseId: entry.caseId, step: "trajectory_generation" };
+    const target: WorkbenchTarget = { page: "trajectoryGeneration", campaignId: entry.campaignId, taskId: entry.taskId, step: "trajectory_generation" };
     await this.finishEntry(target, task, "Monitoring the planned trajectories on the cluster...");
   }
 
@@ -823,8 +823,8 @@ export class WorkbenchJobDriver {
       const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.simulation, task);
       PAGE_STORES.simulation.getState().setStatus("running", null, entryId);
       useClusterRunStore.getState().update({ message: "Waiting for a free slot on the cluster..." });
-      const caseView = await waitForCase(cluster.client, entryId, null, this.follow(signal));
-      await this.followSimulationCase(cluster, { campaignId: entryId, caseId: caseView.case_id }, task);
+      const taskView = await waitForTask(cluster.client, entryId, { fecId: null, step: "simulation" }, this.follow(signal));
+      await this.followSimulationTask(cluster, { campaignId: entryId, taskId: taskView.task_id }, task);
     } catch (error) {
       this.simulationFailure(error, task);
     } finally {
@@ -845,22 +845,22 @@ export class WorkbenchJobDriver {
   }
 
   /**
-   * Follows the simulation of an entry's case: the run is watched at the run store's speed as the
+   * Follows the simulation of an entry's task: the run is watched at the run store's speed as the
    * worker node sends its frames; when it ended before the observation reached its worker node, the frames come
    * from the entry's run record (the frames route).
    */
-  private async followSimulationCase(cluster: WorkbenchCluster, entry: { campaignId: string; caseId: number }, task: PageTask): Promise<void> {
+  private async followSimulationTask(cluster: WorkbenchCluster, entry: { campaignId: string; taskId: number }, task: PageTask): Promise<void> {
     const signal = task.controller.signal;
-    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.caseId, "simulate", this.follow(signal));
+    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "simulate", this.follow(signal));
     if (jobId === null) {
-      useClusterRunStore.getState().update({ status: "failed", message: caseEndMessage(detail) });
+      useClusterRunStore.getState().update({ status: "failed", message: taskEndMessage(detail) });
       return;
     }
     const job = await this.watchSimulation(cluster, task, (onProgress) => followJob(cluster.client, jobId, { pollIntervalMs: this.jobPollMs, channel: cluster.channel, signal, onProgress }));
     if (job === null || this.simulationJob !== task) {
       return;
     }
-    const { value: runRecordId } = await pollCase(cluster.client, entry.campaignId, entry.caseId, (current) => current.run_records[0]?.run_record_id ?? null, this.follow(signal));
+    const { value: runRecordId } = await pollTask(cluster.client, entry.campaignId, entry.taskId, (current) => current.run_records[0]?.run_record_id ?? null, this.follow(signal));
     const planned = await this.plannedSteps(cluster, job, signal);
     if (runRecordId !== null && planned > usePlaybackStore.getState().simulationFrames.length) {
       useClusterRunStore.getState().update({ status: "finishing", message: "The run ended before it was watched: loading its frames from the entry..." });
@@ -871,7 +871,7 @@ export class WorkbenchJobDriver {
     }
     useClusterRunStore.getState().update({ status: "done", message: `Finished: ${usePlaybackStore.getState().simulationFrames.length} frames.` });
     if (runRecordId !== null) {
-      const target: WorkbenchTarget = { page: "simulation", campaignId: entry.campaignId, caseId: entry.caseId, step: "simulation", runRecordId };
+      const target: WorkbenchTarget = { page: "simulation", campaignId: entry.campaignId, taskId: entry.taskId, step: "simulation", runRecordId };
       PAGE_STORES.simulation.getState().setLoaded(target, null);
       if (!task.ownEntry) {
         // A followed run of another page or section: its input and setup come with it, so it can run again.
@@ -1062,7 +1062,7 @@ export class WorkbenchJobDriver {
       PAGE_STORES[target.page].getState().setStatus("failed", "No cluster is selected.", null);
       return;
     }
-    const entry = { campaignId: target.campaignId, caseId: target.caseId };
+    const entry = { campaignId: target.campaignId, taskId: target.taskId };
     const page = PAGE_STORES[target.page].getState();
     const task = this.newTask(false, target.campaignId);
     void cluster.client
@@ -1079,7 +1079,7 @@ export class WorkbenchJobDriver {
         clearPageOutput("designSpaceExploration");
         useExplorationStore.getState().setRunning({ message: null, progress: null });
         try {
-          await this.followExplorationCase(cluster, entry, task);
+          await this.followExplorationTask(cluster, entry, task);
         } catch (error) {
           this.explorationFailure(error, task);
         } finally {
@@ -1092,11 +1092,11 @@ export class WorkbenchJobDriver {
       }
       case "sceneGeneration": {
         this.stopScenes();
-        const requestId = `follow-${target.campaignId}-${target.caseId}`;
+        const requestId = `follow-${target.campaignId}-${target.taskId}`;
         this.sceneJobs.set(requestId, task);
         useScenePlaybackStore.getState().setActiveSceneGenerationRequestId(requestId);
         try {
-          const outcome = await this.followSceneCase(cluster, requestId, entry, task, false);
+          const outcome = await this.followSceneTask(cluster, requestId, entry, task, false);
           if (!outcome.ok) {
             this.sceneFailure(new Error(outcome.message), task);
           }
@@ -1116,12 +1116,12 @@ export class WorkbenchJobDriver {
       }
       case "trajectoryGeneration": {
         this.abortTask(this.trajectoryJob);
-        const requestId = `follow-${target.campaignId}-${target.caseId}`;
+        const requestId = `follow-${target.campaignId}-${target.taskId}`;
         this.trajectoryJob = task;
         useTrajectoryPlaybackStore.getState().clearPreviewFrames();
         useTrajectoryGenerationStore.getState().startRun(requestId);
         try {
-          await this.followTrajectoryCase(cluster, requestId, entry, task);
+          await this.followTrajectoryTask(cluster, requestId, entry, task);
         } catch (error) {
           this.trajectoryFailure(requestId, error, task);
         } finally {
@@ -1137,7 +1137,7 @@ export class WorkbenchJobDriver {
         usePlaybackStore.getState().clearSimulationTrajectories();
         useClusterRunStore.getState().update({ status: "queued", jobId: null, workerNodeId: null, phase: null, groundControlPorts: {}, vesselStates: {}, workerNodeAddress: null, message: "Following the running entry..." });
         try {
-          await this.followSimulationCase(cluster, entry, task);
+          await this.followSimulationTask(cluster, entry, task);
         } catch (error) {
           this.simulationFailure(error, task);
         } finally {
@@ -1208,7 +1208,7 @@ export class WorkbenchJobDriver {
         return;
       case "simulation": {
         if (loaded.scenario !== null) {
-          await this.hooks.loadSimulationInput(JSON.stringify(loaded.scenario), `run_${target.campaignId}_${target.caseId}.json`, loaded.frames);
+          await this.hooks.loadSimulationInput(JSON.stringify(loaded.scenario), `run_${target.campaignId}_${target.taskId}.json`, loaded.frames);
           if (loaded.input !== null) {
             PAGE_STORES.simulation.getState().setInput({ label: loaded.input.label, origin: "history", ref: loaded.input.ref, source: loaded.input.source });
           }
@@ -1218,7 +1218,7 @@ export class WorkbenchJobDriver {
         }
         this.hooks.fillSetup(loaded);
         usePlaybackStore.getState().requestAutoFit();
-        PAGE_STORES.simulation.getState().setLoaded({ ...target, runRecordId: loaded.runRecord.run_record_id, caseIndex: loaded.caseIndex }, null);
+        PAGE_STORES.simulation.getState().setLoaded({ ...target, runRecordId: loaded.runRecord.run_record_id, taskPath: loaded.taskPath }, null);
       }
     }
   }

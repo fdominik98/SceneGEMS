@@ -45,7 +45,7 @@ describe("the explored FECs of an entry", () => {
     const second = screen.getByText("explored/00001").closest("tr") as HTMLElement;
     expect(within(second).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["explored/00001", "2", "1", "Open in workbenchTo scene generation"]);
     await user.click(within(second).getByRole("button", { name: "Open in workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.designSpaceExploration).toMatchObject({ campaignId: "c1", caseId: 4, step: "design_space_exploration", fecId: "explored/00001" });
+    expect(useWorkbenchTargetStore.getState().pending.designSpaceExploration).toMatchObject({ campaignId: "c1", taskId: 4, step: "design_space_exploration", fecId: "explored/00001" });
     expect(useUiStore.getState()).toMatchObject({ section: "workbench", workbenchView: "designSpaceExploration" });
   });
 

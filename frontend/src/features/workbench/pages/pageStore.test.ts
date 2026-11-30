@@ -3,7 +3,7 @@ import { MemoryStorage } from "../../../test/memoryStorage";
 import { createPageStore, inputFromPreviousPage, legacyPageState, migratePageState, PAGE_STORE_VERSION, pageStorageKey, type PageOutput } from "./pageStore";
 import type { WorkbenchTarget } from "./workbenchTarget";
 
-const target: WorkbenchTarget = { page: "trajectoryGeneration", campaignId: "wb1", caseId: 3, step: "trajectory_generation", live: true };
+const target: WorkbenchTarget = { page: "trajectoryGeneration", campaignId: "wb1", taskId: 3, step: "trajectory_generation", live: true };
 const output: PageOutput = {
   label: "Trajectories of case 3 of entry wb1",
   ref: { sha256: "b".repeat(64), size_bytes: 10, kind: "trajectories", media_type: "application/json", pointer: "/trajectories" },
@@ -26,7 +26,7 @@ describe("page store", () => {
     expect(saved.version).toBe(PAGE_STORE_VERSION);
     expect(Object.keys(saved.state).sort()).toEqual(["input", "loaded", "output"]);
     // A live target is loaded as the finished output after a reload.
-    expect(saved.state.loaded).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", caseId: 3, step: "trajectory_generation" });
+    expect(saved.state.loaded).toEqual({ page: "trajectoryGeneration", campaignId: "wb1", taskId: 3, step: "trajectory_generation" });
     expect(saved.state.input.label).toBe("head_on.json");
   });
 
@@ -34,7 +34,7 @@ describe("page store", () => {
     const storage = new MemoryStorage();
     storeWith(storage).getState().setLoaded(target, output);
     const reloaded = storeWith(storage);
-    expect(reloaded.getState().loaded).toMatchObject({ campaignId: "wb1", caseId: 3 });
+    expect(reloaded.getState().loaded).toMatchObject({ campaignId: "wb1", taskId: 3 });
     expect(reloaded.getState().output?.ref?.sha256).toBe("b".repeat(64));
   });
 
@@ -49,7 +49,7 @@ describe("page store", () => {
 
   it("keeps a note with the shown output only", () => {
     const store = storeWith(new MemoryStorage(), "simulation");
-    const run: WorkbenchTarget = { page: "simulation", campaignId: "wb1", caseId: 3, step: "simulation", runRecordId: 11 };
+    const run: WorkbenchTarget = { page: "simulation", campaignId: "wb1", taskId: 3, step: "simulation", runRecordId: 11 };
     store.getState().setLoaded(run, null);
     store.getState().setNote({ tone: "busy", text: "The monitor is judging the run..." });
     expect(store.getState().note?.text).toMatch(/judging/);
@@ -92,7 +92,7 @@ describe("page store migration", () => {
 
   it("keeps well-formed fields of an older blob and resets malformed ones", () => {
     expect(migratePageState({ loaded: { ...target }, input: { label: "x" }, output: output, stray: 1 }, 0)).toEqual({
-      loaded: { page: "trajectoryGeneration", campaignId: "wb1", caseId: 3, step: "trajectory_generation", live: undefined },
+      loaded: { page: "trajectoryGeneration", campaignId: "wb1", taskId: 3, step: "trajectory_generation", live: undefined },
       input: null,
       output,
     });

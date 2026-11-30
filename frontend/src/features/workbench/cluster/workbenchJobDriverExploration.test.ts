@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
-import { caseDetailSchema, jobDetailSchema } from "../../../domain/cluster/schemas";
-import { sampleCampaignDetail, sampleCampaignSummary, sampleCase } from "../../../test/fixtures/clusterViews";
+import { jobDetailSchema, taskDetailSchema } from "../../../domain/cluster/schemas";
+import { sampleCampaignDetail, sampleCampaignSummary, sampleTask, sampleTaskDetail, sampleTaskJob } from "../../../test/fixtures/clusterViews";
 import { useExplorationStore } from "../designSpace/explorationStore";
 import { useExplorationPageStore } from "../pages/pageStore";
 import { WorkbenchJobDriver, type ClusterAccess } from "./workbenchJobDriver";
@@ -10,6 +10,9 @@ import { WorkbenchJobDriver, type ClusterAccess } from "./workbenchJobDriver";
 /** The design space exploration as a workbench entry, against a control node that explores two FECs. */
 
 const FEC_SHA = "f".repeat(64);
+const FEC_REF = { sha256: FEC_SHA, size_bytes: 40, kind: "functional_scenario", media_type: "text/plain; charset=utf-8", pointer: null };
+/** The exploration task of a workbench entry: scope 0, replica 0. */
+const EXPLORATION = { task_id: 1, fec_id: "exploration", step: "design_space_exploration", path: "0.0", replica_index: 0, scope_index: 0, output_artifact: null };
 const RESULT = {
   stop_reason: "exhausted",
   complete: true,
@@ -22,7 +25,7 @@ const RESULT = {
     { index: 0, vessel_count: 2, obstacle_count: 0 },
     { index: 1, vessel_count: 2, obstacle_count: 1 },
   ],
-  functional_scenarios: [],
+  functional_scenarios: [FEC_REF, FEC_REF],
 };
 
 function jobView(jobId: string, state: string, result: Record<string, unknown> | null) {
@@ -51,26 +54,6 @@ function jobView(jobId: string, state: string, result: Record<string, unknown> |
   });
 }
 
-function outputRow(index: number) {
-  return {
-    case_id: 1,
-    case_index: index,
-    fec_id: `explored/0000${index}`,
-    state: "complete",
-    reason: null,
-    artifact: { sha256: FEC_SHA, size_bytes: 40, kind: "functional_scenario", media_type: "text/plain; charset=utf-8", pointer: null },
-    valid: true,
-    complete: null,
-    run_index: null,
-    repeat_index: null,
-    run_record_id: null,
-    verdict: null,
-    input_source: null,
-    vessel_count: 2,
-    obstacle_count: index,
-  };
-}
-
 function fakeControlNode(jobState = "succeeded") {
   const created: Record<string, unknown>[] = [];
   const requests: string[] = [];
@@ -82,43 +65,22 @@ function fakeControlNode(jobState = "succeeded") {
         created.push(options.body ?? {});
         return { data: { ...sampleCampaignDetail(), campaign_id: "wb1" }, total: null };
       }
-      if (method === "GET" && path === "/cluster/campaigns/wb1/outputs") {
-        return { data: [outputRow(0), outputRow(1)], total: 2 };
-      }
       throw new Error(`unexpected ${method} ${path}`);
     },
-    listCases: async () => ({ items: [{ ...sampleCase, campaign_id: "wb1", case_id: 1, case_index: 0, fec_id: "exploration", state: "active", stage: "explore_design_space" }], total: 1 }),
+    listTasks: async () => ({ items: [sampleTask({ ...EXPLORATION, campaign_id: "wb1", state: "active", stage: "explore_design_space" })], total: 1 }),
     getCampaign: async () => ({ ...sampleCampaignSummary, campaign_id: "wb1" }),
-    getCase: async () => {
+    getTask: async () => {
       caseGets += 1;
       const done = caseGets > 2;
-      return caseDetailSchema.parse({
-        ...sampleCase,
-        campaign_id: "wb1",
-        case_id: 1,
-        case_index: 0,
-        fec_id: "exploration",
-        stage: done ? "verdict" : "explore_design_space",
-        state: done ? "complete" : "active",
-        scene_artifact: null,
-        trajectories_artifact: null,
-        progress: {},
-        jobs: [
-          {
-            stage: "explore_design_space",
-            run_index: null,
-            repeat_index: null,
-            idempotency_key: "explore-1",
-            job_id: "x1",
-            intent: true,
-            created_at: "2026-11-10T09:00:00+00:00",
-            submitted_at: "2026-11-10T09:00:00+00:00",
-            job: null,
-          },
-        ],
-        run_records: [],
-        verdicts: [],
-      });
+      return taskDetailSchema.parse(
+        sampleTaskDetail({
+          ...EXPLORATION,
+          campaign_id: "wb1",
+          stage: done ? "verdict" : "explore_design_space",
+          state: done ? "complete" : "active",
+          jobs: [sampleTaskJob({ stage: "explore_design_space", idempotency_key: "explore-1", job_id: "x1", job: null })],
+        })
+      );
     },
     getJob: async (jobId: string) => jobView(jobId, jobState, jobState === "succeeded" ? RESULT : null),
     cancelJob: async () => ({}),
@@ -155,25 +117,26 @@ describe("the design space exploration on the workbench", () => {
     expect(controlNode.created[0]).toMatchObject({ kind: "workbench", origin: "design_space_exploration", start: true });
     const config = parse(controlNode.created[0].config as string);
     expect(config).toMatchObject({
-      format: 3,
+      format: 4,
       steps: ["design_space_exploration"],
-      design_space_exploration: { specification: "class OS.\n", scope: "TS = 2, StaticObstacle = 0", max_fecs: 100, timeout_s: 600 },
+      design_space_exploration: { specification: "class OS.\n", scopes: ["TS = 2, StaticObstacle = 0"], replicas: 1, max_fecs: 100, timeout_s: 600, failure_budget: 0 },
       policy: { keep_frames: true },
     });
     expect(config.input).toBeUndefined();
     expect(config.scope).toBeUndefined();
     // The findings of the step are never asked for: the control node answers 422
     expect(controlNode.requests.some((request) => request.includes("/findings"))).toBe(false);
-    expect(controlNode.requests).toContain("GET /cluster/campaigns/wb1/outputs?step=design_space_exploration");
+    // The FECs are the ones the task's result names: no list of the entry is read for them
+    expect(controlNode.requests).toEqual(["POST /cluster/campaigns"]);
 
     const shown = useExplorationStore.getState();
     expect(shown.running).toBeNull();
     expect(shown.result?.stop_reason).toBe("exhausted");
-    expect(shown.fecs.map((fec) => [fec.fecId, fec.vesselCount, fec.obstacleCount])).toEqual([
-      ["explored/00000", 2, 0],
-      ["explored/00001", 2, 1],
+    expect(shown.fecs.map((fec) => [fec.fecId, fec.vesselCount, fec.obstacleCount, fec.artifact?.sha256])).toEqual([
+      ["explored/00000", 2, 0, FEC_SHA],
+      ["explored/00001", 2, 1, FEC_SHA],
     ]);
-    expect(useExplorationPageStore.getState().loaded).toMatchObject({ page: "designSpaceExploration", campaignId: "wb1", caseId: 1, step: "design_space_exploration", caseIndex: 0 });
+    expect(useExplorationPageStore.getState().loaded).toMatchObject({ page: "designSpaceExploration", campaignId: "wb1", taskId: 1, step: "design_space_exploration", taskPath: "0.0" });
     expect(useExplorationPageStore.getState().status).toBe("shown");
   });
 
@@ -199,7 +162,7 @@ describe("the design space exploration on the workbench", () => {
   it("opens an entry of Campaign History with the FEC it names selected", async () => {
     const controlNode = fakeControlNode();
     const driver = new WorkbenchJobDriver(() => access(controlNode.client));
-    await driver.openTarget({ page: "designSpaceExploration", campaignId: "wb1", caseId: 1, step: "design_space_exploration", caseIndex: 0, fecId: "explored/00001" });
+    await driver.openTarget({ page: "designSpaceExploration", campaignId: "wb1", taskId: 1, step: "design_space_exploration", taskPath: "0.0", fecId: "explored/00001" });
     expect(useExplorationStore.getState().selectedFecId).toBe("explored/00001");
     expect(useExplorationPageStore.getState().loaded?.fecId).toBeUndefined();
   });

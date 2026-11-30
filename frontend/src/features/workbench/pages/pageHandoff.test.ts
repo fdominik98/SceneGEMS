@@ -24,7 +24,7 @@ function showPlannedTrajectory() {
   useTrajectoryPlaybackStore.getState().clearPreviewFrames();
   useTrajectoryPlaybackStore.getState().setTrajectoryPreviewFrames(plannedFrames);
   useTrajectoryGenerationStore.getState().markResult({ valid: true, complete: true, scenarioJson: "{}", errorMessage: null });
-  useTrajectoryPageStore.getState().setLoaded({ page: "trajectoryGeneration", campaignId: "e", caseId: 2, step: "trajectory_generation" }, null);
+  useTrajectoryPageStore.getState().setLoaded({ page: "trajectoryGeneration", campaignId: "e", taskId: 2, step: "trajectory_generation" }, null);
 }
 
 beforeEach(() => {

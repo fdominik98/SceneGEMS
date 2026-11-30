@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listHistory, listOutputs, type OutputRow } from "../../../domain/cluster/historyApi";
+import { listHistory, listStepTasks, pathLabel, type TaskRow } from "../../../domain/cluster/historyApi";
 import { describeOperatorError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { CampaignRow, CampaignStep } from "../../../domain/cluster/schemas";
 import { entryRanStep } from "./pageHandoff";
@@ -20,19 +20,19 @@ interface Props {
   client: OperatorClient;
   /** The step whose outputs the page takes. */
   step: CampaignStep;
-  onPick: (entry: CampaignRow, output: OutputRow) => void;
+  onPick: (entry: CampaignRow, output: TaskRow) => void;
   onClose: () => void;
 }
 
 /**
  * Picks an output of Campaign History as a page's input: an entry that ran the step, then one of
- * its outputs of that step. Only outputs that exist (not dropped cases) can be picked.
+ * its tasks of that step. Only the tasks that have an output (not the dropped ones) can be picked.
  */
 export function HistoryOutputPicker({ client, step, onPick, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<Load<CampaignRow>>({ phase: "loading" });
   const [entry, setEntry] = useState<CampaignRow | null>(null);
-  const [outputs, setOutputs] = useState<Load<OutputRow>>({ phase: "loading" });
+  const [outputs, setOutputs] = useState<Load<TaskRow>>({ phase: "loading" });
   const [offset, setOffset] = useState(0);
 
   useEffect(() => {
@@ -57,7 +57,7 @@ export function HistoryOutputPicker({ client, step, onPick, onClose }: Props) {
       return;
     }
     const controller = new AbortController();
-    listOutputs(client, entry.campaign_id, { step, limit: OUTPUTS_SHOWN, offset }, controller.signal)
+    listStepTasks(client, entry.campaign_id, { step, limit: OUTPUTS_SHOWN, offset }, controller.signal)
       .then(({ items, total }) => setOutputs({ phase: "done", items, total: total ?? items.length }))
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
@@ -134,11 +134,10 @@ export function HistoryOutputPicker({ client, step, onPick, onClose }: Props) {
               <>
                 <ul className="history-output-list">
                   {outputs.items.map((row) => (
-                    <li key={`${row.case_id}-${row.run_record_id ?? "case"}`}>
+                    <li key={row.task_id}>
                       <button type="button" className="history-output-row" disabled={row.artifact === null} onClick={() => onPick(entry, row)}>
                         <span>
-                          {row.fec_id}, case {row.case_index + 1}
-                          {row.run_index !== null ? `, run ${row.run_index + 1}` : ""}
+                          {row.fec_id}, task {pathLabel(row.path, row.step)}
                         </span>
                         <span className="meta">
                           {row.artifact === null ? (row.reason ?? row.state) : row.verdict ? `${row.state}, ${row.verdict.state}` : row.state}

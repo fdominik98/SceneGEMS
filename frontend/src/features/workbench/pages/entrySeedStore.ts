@@ -11,7 +11,7 @@ interface EntrySeedState {
 }
 
 /**
- * The base seed of the workbench pages' entries, kept per browser. An entry's case 0 runs with
+ * The base seed of the workbench pages' entries, kept per browser. An entry's first task runs with
  * its base seed in every step (scene generation, trajectory generation, the simulation), so the
  * same input with the same seed gives the same outputs again.
  */

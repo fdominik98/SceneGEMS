@@ -194,3 +194,86 @@ export const sampleCase = {
   updated_at: "2026-10-26T09:31:00+00:00",
   finished_at: "2026-10-26T09:31:00+00:00",
 };
+
+/** A task as `GET <campaign>/tasks` lists it: scene replica 2 of class-a by default. */
+export function sampleTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    task_id: 5,
+    campaign_id: "c1",
+    fec_id: "class-a",
+    step: "scene_generation",
+    parent_id: null,
+    path: "2",
+    replica_index: 2,
+    scope_index: null,
+    run_index: null,
+    seed: 42,
+    config_version: 1,
+    stage: "verdict",
+    state: "complete",
+    output_artifact: "sha256:dddd",
+    output_complete: null,
+    input_artifact: null,
+    input_source: null,
+    reason: null,
+    created_at: "2026-10-26T09:10:00+00:00",
+    updated_at: "2026-10-26T09:31:00+00:00",
+    finished_at: "2026-10-26T09:31:00+00:00",
+    ...overrides,
+  };
+}
+
+/** One try of a job of a task, as the task's detail lists it. */
+export function sampleTaskJob(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    stage: "generate_scene",
+    run_index: null,
+    repeat_index: null,
+    try_index: 0,
+    outcome: "succeeded",
+    outcome_reason: null,
+    seed: 42,
+    timeout_s: 60,
+    executions: [],
+    idempotency_key: "campaign:c1:task:5:generate_scene",
+    job_id: "job-1",
+    intent: false,
+    created_at: "2026-10-26T09:10:00+00:00",
+    submitted_at: "2026-10-26T09:10:01+00:00",
+    job: {
+      job_type: "scene_generation",
+      state: "succeeded",
+      priority: 0,
+      attempt: 1,
+      failed_attempts: 0,
+      max_attempts: 1,
+      lease_owner: null,
+      available_at: "2026-10-26T09:10:01+00:00",
+      started_at: "2026-10-26T09:10:02+00:00",
+      finished_at: "2026-10-26T09:10:30+00:00",
+      error: null,
+    },
+    ...overrides,
+  };
+}
+
+/** A run record of a simulation task (`sampleRunRecord` named by its task). */
+export function sampleTaskRunRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const { case_id: _caseId, case_index: _caseIndex, ...record } = sampleRunRecord as Record<string, unknown>;
+  void _caseId;
+  void _caseIndex;
+  return { ...record, task_id: 5, path: "2/0/0.0", replica_index: 0, ...overrides };
+}
+
+/** The verdict of a task (`sampleVerdict` named by its task). */
+export function sampleTaskVerdict(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const { case_id: _caseId, case_index: _caseIndex, ...verdict } = sampleVerdict as Record<string, unknown>;
+  void _caseId;
+  void _caseIndex;
+  return { ...verdict, task_id: 5, path: "2/0/0.0", replica_index: 0, ...overrides };
+}
+
+/** A task as `GET <campaign>/tasks/<id>` shows it: `sampleTask` with no parents, jobs, run records, verdict or children unless given. */
+export function sampleTaskDetail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { ...sampleTask(), progress: {}, parents: [], jobs: [], run_records: [], verdict: null, children: [], ...overrides };
+}

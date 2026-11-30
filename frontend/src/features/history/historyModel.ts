@@ -127,14 +127,29 @@ export interface RowTotalsSummary {
   verdicts: VerdictLine[];
 }
 
+/** A row's counts by state: its tasks of every step added up (a control node with campaign tasks), its cases before. */
+export function rowStateCounts(totals: CampaignRowTotals): Record<string, number> {
+  if (!totals.tasks) {
+    return totals.cases ?? {};
+  }
+  const counts: Record<string, number> = {};
+  for (const states of Object.values(totals.tasks)) {
+    for (const [state, count] of Object.entries(states)) {
+      counts[state] = (counts[state] ?? 0) + count;
+    }
+  }
+  return counts;
+}
+
 export function rowTotalsSummary(totals: CampaignRowTotals | undefined, steps: readonly CampaignStep[]): RowTotalsSummary {
   if (!totals) {
     return { cases: null, verdicts: [] };
   }
-  const states = Object.entries(totals.cases)
+  const states = Object.entries(rowStateCounts(totals))
     .filter(([, count]) => count > 0)
     .sort(([a], [b]) => rank(a) - rank(b));
-  const cases = states.length === 0 ? "no cases yet" : states.map(([state, count]) => `${count} ${state}`).join(", ");
+  const nothing = totals.tasks ? "no tasks yet" : "no cases yet";
+  const cases = states.length === 0 ? nothing : states.map(([state, count]) => `${count} ${state}`).join(", ");
   const verdicts: VerdictLine[] = [];
   for (const step of steps) {
     const verdictStep = VERDICT_STEP_OF[step];
@@ -261,11 +276,11 @@ export function outputTarget(campaignId: string, step: CampaignStep, row: Output
   return {
     page: WORKBENCH_PAGE_OF_STEP[step],
     campaignId,
-    caseId: row.case_id,
+    taskId: row.case_id, // a control node before campaign tasks: Campaign History reads tasks with its move to them
     step,
     ...(step === "simulation" && row.run_record_id !== null ? { runRecordId: row.run_record_id } : {}),
     // An explored FEC is a row of the exploration case: the page loads the exploration and selects the FEC
-    ...(step === "design_space_exploration" ? { caseIndex: 0, fecId: row.fec_id } : {}),
+    ...(step === "design_space_exploration" ? { fecId: row.fec_id } : {}),
     ...(live ? { live: true } : {}),
   };
 }

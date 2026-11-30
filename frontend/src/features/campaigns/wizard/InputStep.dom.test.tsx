@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { campaignRowSchema } from "../../../domain/cluster/schemas";
-import { outputRowSchema, type OutputRow } from "../../../domain/cluster/historyApi";
+import { campaignRowSchema, classViewSchema, type ClassView } from "../../../domain/cluster/schemas";
+import { taskRowSchema, type TaskRow } from "../../../domain/cluster/historyApi";
 import { OperatorApiError } from "../../../domain/cluster/operatorApi";
-import { sampleArtifactRef, sampleCampaignRow, sampleDroppedOutput, sampleExploredOutput, sampleSceneOutput, sampleTrajectoryOutput, sampleWorkbenchRow } from "../../../test/fixtures/historyViews";
+import { sampleClass } from "../../../test/fixtures/clusterViews";
+import { sampleArtifactRef, sampleCampaignRow, sampleTaskRow, sampleWorkbenchRow } from "../../../test/fixtures/historyViews";
 import { InputStep } from "./InputStep";
 import { parseReasons } from "./reasons";
 import type { CatalogState } from "./stepTypes";
@@ -13,10 +14,10 @@ import { draftOf } from "./wizardTestData";
 import type { WizardDraft } from "./wizardState";
 
 const mocks = vi.hoisted(() => ({
-  client: { baseUrl: "http://control-node.test" },
+  client: { baseUrl: "http://control-node.test", listClasses: vi.fn() },
   uploadArtifact: vi.fn(),
   listHistory: vi.fn(),
-  listOutputs: vi.fn(),
+  listStepTasks: vi.fn(),
 }));
 
 vi.mock("../useCampaignData", () => ({ useOperatorClient: () => mocks.client }));
@@ -24,7 +25,7 @@ vi.mock("../../../domain/cluster/historyApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../domain/cluster/historyApi")>()),
   uploadArtifact: mocks.uploadArtifact,
   listHistory: mocks.listHistory,
-  listOutputs: mocks.listOutputs,
+  listStepTasks: mocks.listStepTasks,
 }));
 
 const catalog: CatalogState = { classes: [], classesError: null, classesLoading: false, stacks: undefined, stacksError: null, stacksLoading: false, retry: () => undefined };
@@ -57,7 +58,8 @@ async function openHistory(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   mocks.uploadArtifact.mockReset();
   mocks.listHistory.mockReset();
-  mocks.listOutputs.mockReset();
+  mocks.listStepTasks.mockReset();
+  mocks.client.listClasses.mockReset();
 });
 
 describe("Input for a start with scene generation", () => {
@@ -123,16 +125,17 @@ describe("Input for a start with scene generation", () => {
     const exploration = campaignRowSchema.parse(sampleWorkbenchRow({ campaign_id: "x1", name: "Two vessels", steps: ["design_space_exploration"] }));
     const empty = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "x2", name: "Nothing found", steps: ["design_space_exploration", "scene_generation"] }));
     const scenes = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c1", name: "Head-on scenes" }));
-    const fecs: OutputRow[] = [
-      outputRowSchema.parse(sampleExploredOutput({ fec_id: "explored/00000", artifact: ref({ sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain" }) })),
-      outputRowSchema.parse(
-        sampleExploredOutput({ fec_id: "explored/00001", case_index: 1, vessel_count: 3, obstacle_count: 1, artifact: ref({ sha256: "b".repeat(64), kind: "functional_scenario", media_type: "text/plain" }) })
-      ),
+    // The FECs of the exploring entry: the exploration's own class, and the two FECs its task found
+    const fecs: ClassView[] = [
+      classViewSchema.parse(sampleClass({ fec_id: "exploration", state: "complete", vessel_count: 0 })),
+      classViewSchema.parse(sampleClass({ fec_id: "explored/00000", state: "complete", content_hash: "a".repeat(64) })),
+      classViewSchema.parse(sampleClass({ fec_id: "explored/00001", state: "complete", content_hash: "b".repeat(64), vessel_count: 3, obstacle_count: 1 })),
     ];
+    const explorationAlone = [classViewSchema.parse(sampleClass({ fec_id: "exploration", state: "partial", vessel_count: 0 }))];
 
     function explorations() {
       mocks.listHistory.mockResolvedValue({ items: [exploration, empty, scenes], total: 3 });
-      mocks.listOutputs.mockImplementation(async (_client, id: string) => (id === "x1" ? { items: fecs, total: fecs.length } : { items: [], total: 0 }));
+      mocks.client.listClasses.mockImplementation(async (id: string) => (id === "x1" ? { items: fecs, total: fecs.length } : { items: explorationAlone, total: 1 }));
     }
 
     it("lists only the entries that explored, with their FECs, and adds a FEC as a functional scenario with its source", async () => {
@@ -150,7 +153,9 @@ describe("Input for a start with scene generation", () => {
 
       await user.click(within(dialog).getByRole("button", { name: "Choose Two vessels" }));
       expect(await within(dialog).findByText("2 outputs in design space exploration")).toBeVisible();
-      expect(mocks.listOutputs).toHaveBeenCalledWith(mocks.client, "x1", { step: "design_space_exploration", limit: 25, offset: 0 }, expect.anything());
+      // The FECs come from the entry's FECs, not from its exploration tasks: a FEC several tasks found is one FEC
+      expect(mocks.client.listClasses).toHaveBeenCalledWith("x1", expect.anything());
+      expect(mocks.listStepTasks).not.toHaveBeenCalled();
       const second = within(dialog).getByRole("row", { name: /FEC 1 3 1/ });
       expect(second).toBeVisible();
 
@@ -158,7 +163,7 @@ describe("Input for a start with scene generation", () => {
       expect(latest().input.scenarios).toHaveLength(1);
       expect(latest().input.scenarios[0]).toMatchObject({
         name: "Two vessels FEC 0",
-        ref: { sha256: "a".repeat(64), kind: "functional_scenario", media_type: "text/plain" },
+        ref: { sha256: "a".repeat(64), kind: "functional_scenario" },
         source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00000" },
         uploadedAt: null,
       });
@@ -203,15 +208,16 @@ describe("Input for a later start", () => {
     campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c1", name: "Head-on scenes" })),
     campaignRowSchema.parse(sampleWorkbenchRow({ campaign_id: "w1", name: "Trajectory run", steps: ["trajectory_generation"] })),
   ];
-  const scenes: OutputRow[] = [
-    outputRowSchema.parse(sampleSceneOutput({ case_id: 5, case_index: 0, artifact: ref({ sha256: "1".repeat(64) }) })),
-    outputRowSchema.parse(sampleSceneOutput({ case_id: 6, case_index: 1, artifact: ref({ sha256: "2".repeat(64) }) })),
-    outputRowSchema.parse(sampleDroppedOutput({ case_id: 7, case_index: 2 })),
+  // Three scene tasks of class-a: replicas 1 and 2 with their scenes, replica 3 dropped
+  const scenes: TaskRow[] = [
+    taskRowSchema.parse(sampleTaskRow({ task_id: 5, path: "0", replica_index: 0, artifact: ref({ sha256: "1".repeat(64) }) })),
+    taskRowSchema.parse(sampleTaskRow({ task_id: 6, path: "1", replica_index: 1, artifact: ref({ sha256: "2".repeat(64) }) })),
+    taskRowSchema.parse(sampleTaskRow({ task_id: 7, path: "2", replica_index: 2, state: "dropped", reason: "scene is not valid", artifact: null, valid: false })),
   ];
 
   function history() {
     mocks.listHistory.mockResolvedValue({ items: entries, total: entries.length });
-    mocks.listOutputs.mockImplementation(async (_client, _id, filters: { offset?: number }) => ({ items: (filters.offset ?? 0) === 0 ? scenes : [], total: scenes.length }));
+    mocks.listStepTasks.mockImplementation(async (_client, _id, filters: { offset?: number }) => ({ items: (filters.offset ?? 0) === 0 ? scenes : [], total: scenes.length }));
   }
 
   it("lists the entries that have scenes, then their outputs, and adds a chosen scene as an item with its source", async () => {
@@ -228,19 +234,19 @@ describe("Input for a later start", () => {
 
     await user.click(screen.getByRole("button", { name: "Choose Head-on scenes" }));
     expect(await screen.findByText("3 outputs in scene generation")).toBeVisible();
-    expect(mocks.listOutputs).toHaveBeenCalledWith(mocks.client, "c1", { step: "scene_generation", limit: 25, offset: 0 }, expect.anything());
-    // A dropped case has no scene to start from
-    expect(screen.getByRole("button", { name: "Add case 2" })).toBeDisabled();
+    expect(mocks.listStepTasks).toHaveBeenCalledWith(mocks.client, "c1", { step: "scene_generation", limit: 25, offset: 0 }, expect.anything());
+    // A dropped task has no scene to start from
+    expect(screen.getByRole("button", { name: "Add task 3 of class-a" })).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Add case 1" }));
+    await user.click(screen.getByRole("button", { name: "Add task 2 of class-a" }));
     expect(latest().input.items).toHaveLength(1);
     expect(latest().input.items[0]).toMatchObject({
-      name: "Head-on scenes case 1",
+      name: "Head-on scenes task 2",
       ref: { sha256: "2".repeat(64), kind: "scene" },
-      source: { campaign_id: "c1", case_id: 6, step: "scene_generation" },
+      source: { campaign_id: "c1", task_id: 6, step: "scene_generation" },
       uploadedAt: null,
     });
-    expect(screen.getByRole("button", { name: "Added case 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Added task 2 of class-a" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("row", { name: "Input item 1" })).toBeVisible();
   });
@@ -248,7 +254,7 @@ describe("Input for a later start", () => {
   it("reads older entries of Campaign History on request", async () => {
     const older = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c0", name: "Older scenes" }));
     mocks.listHistory.mockImplementation(async (_client, filters: { offset?: number }) => ((filters.offset ?? 0) === 0 ? { items: entries, total: 3 } : { items: [older], total: 3 }));
-    mocks.listOutputs.mockResolvedValue({ items: scenes, total: scenes.length });
+    mocks.listStepTasks.mockResolvedValue({ items: scenes, total: scenes.length });
     const { user } = setup((draft) => void (draft.steps = ["trajectory_generation"]));
     await openHistory(user);
     expect(await screen.findByText("Head-on scenes")).toBeVisible();
@@ -278,7 +284,7 @@ describe("Input for a later start", () => {
     await user.click(await screen.findByRole("button", { name: "Choose Head-on scenes" }));
     await user.click(await screen.findByRole("button", { name: "Add every output (3)" }));
     await waitFor(() => expect(latest().input.items).toHaveLength(2));
-    expect(latest().input.items.map((item) => item.name)).toEqual(["Head-on scenes case 0", "Head-on scenes case 1"]);
+    expect(latest().input.items.map((item) => item.name)).toEqual(["Head-on scenes task 1", "Head-on scenes task 2"]);
     expect(await screen.findByText("Added 2 outputs.")).toBeVisible();
     // Adding again finds nothing new
     await user.click(screen.getByRole("button", { name: "Add every output (3)" }));
@@ -289,8 +295,9 @@ describe("Input for a later start", () => {
   it("offers the planned trajectories and the recorded runs of an entry to a simulation start, step by step", async () => {
     const both = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c9", name: "Full chain", steps: ["scene_generation", "trajectory_generation", "simulation"] }));
     mocks.listHistory.mockResolvedValue({ items: [both], total: 1 });
-    const planned = outputRowSchema.parse(sampleTrajectoryOutput());
-    mocks.listOutputs.mockResolvedValue({ items: [planned], total: 1 });
+    const trajectoryData = ref({ sha256: "3".repeat(64), kind: "trajectory_data", pointer: "/trajectories" });
+    const planned = taskRowSchema.parse(sampleTaskRow({ task_id: 8, step: "trajectory_generation", parent_id: 5, path: "0/0", artifact: trajectoryData, complete: true }));
+    mocks.listStepTasks.mockResolvedValue({ items: [planned], total: 1 });
     const { latest, user } = setup((draft) => void (draft.steps = ["simulation"]));
     await openHistory(user);
     expect(await screen.findByText("1 planned, 1 recorded")).toBeVisible();
@@ -298,10 +305,10 @@ describe("Input for a later start", () => {
     const steps = await screen.findByRole("group", { name: "Step of the entry" });
     expect(within(steps).getAllByRole("button").map((button) => button.textContent)).toEqual(["Trajectory generation", "Simulation"]);
     expect(await screen.findByText("1 output in trajectory generation")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Add case 0" }));
-    expect(latest().input.items[0]).toMatchObject({ ref: { kind: "trajectory_data", pointer: "/trajectories" }, source: { campaign_id: "c9", step: "trajectory_generation" } });
+    await user.click(screen.getByRole("button", { name: "Add task 1 / 1 of class-a" }));
+    expect(latest().input.items[0]).toMatchObject({ ref: { kind: "trajectory_data", pointer: "/trajectories" }, source: { campaign_id: "c9", task_id: 8, step: "trajectory_generation" } });
     await user.click(within(steps).getByRole("button", { name: "Simulation" }));
-    await waitFor(() => expect(mocks.listOutputs).toHaveBeenLastCalledWith(mocks.client, "c9", { step: "simulation", limit: 25, offset: 0 }, expect.anything()));
+    await waitFor(() => expect(mocks.listStepTasks).toHaveBeenLastCalledWith(mocks.client, "c9", { step: "simulation", limit: 25, offset: 0 }, expect.anything()));
   });
 
   it("uploads a scene file as one item that expires unless a campaign uses it", async () => {

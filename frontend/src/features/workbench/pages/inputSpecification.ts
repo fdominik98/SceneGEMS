@@ -5,9 +5,9 @@ import type { WorkbenchTarget } from "./workbenchTarget";
 
 /**
  * The functional scenario a generated scene was made from, so the scene page shows it in its editor
- * when it loads the scene. A case of a scenario class (`scenario/<name>`, a workbench run or an
- * uploaded file) and a case of a FEC a design space exploration found (`explored/00003`) name their
- * input artifact; a case of a catalog class gets the class's content from
+ * when it loads the scene. A task of a scenario class (`scenario/<name>`, a workbench run or an
+ * uploaded file) and a task of a FEC a design space exploration found (`explored/00003`) name their
+ * input artifact; a task of a catalog class gets the class's content from
  * the control node's catalog. Item classes (`item/<n>`) start later in the chain and have no scenario.
  */
 
@@ -17,7 +17,7 @@ export interface InputSpecification {
   text: string;
 }
 
-export type SpecificationClient = Pick<OperatorClient, "getCase" | "artifactUrl" | "request">;
+export type SpecificationClient = Pick<OperatorClient, "getTask" | "artifactUrl" | "request">;
 
 const SCENARIO_CLASS_PREFIX = "scenario/";
 const EXPLORED_CLASS_PREFIX = "explored/";
@@ -46,13 +46,13 @@ export async function artifactText(
   return (await response.text()).replace(/\r\n?/g, "\n");
 }
 
-/** The specification of a scene case, or null when the case has none (an item class, or a control node that does not name the input). */
+/** The specification of a scene task, or null when the task has none (an item class, or a control node that does not name the input). */
 export async function sceneInputSpecification(
   client: SpecificationClient,
-  target: Pick<WorkbenchTarget, "campaignId" | "caseId">,
+  target: Pick<WorkbenchTarget, "campaignId" | "taskId">,
   options: { signal?: AbortSignal; fetch?: typeof fetch } = {}
 ): Promise<InputSpecification | null> {
-  const detail = await client.getCase(target.campaignId, target.caseId, options.signal);
+  const detail = await client.getTask(target.campaignId, target.taskId, options.signal);
   const classId = detail.fec_id;
   if (classId.startsWith(ITEM_CLASS_PREFIX)) {
     return null;

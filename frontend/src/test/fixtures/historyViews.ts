@@ -1,4 +1,4 @@
-import { sampleCampaignSummary, sampleCase, sampleRunRecord, sampleVerdict } from "./clusterViews";
+import { sampleCampaignSummary, sampleCase, sampleRunRecord, sampleTask, sampleVerdict } from "./clusterViews";
 
 /**
  * Sample payloads of the Phase 6 operator API (design doc 6.5) for the packages that build on
@@ -265,3 +265,24 @@ export const sampleScenarioConfig = {
   },
   scene_generation: { monitor: "post_hoc" },
 };
+
+/** A task of a step as `GET <campaign>/tasks?step=` lists it: a complete scene task with its scene, unmonitored, one try. */
+export function sampleTaskRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...sampleTask({ task_id: 11, path: "0", replica_index: 0, output_artifact: SCENE_SHA }),
+    artifact: sampleArtifactRef(),
+    valid: true,
+    complete: null,
+    run_record_id: null,
+    repeats: 0,
+    verdict: null,
+    tries: 1,
+    retried: false,
+    try_seed: 42,
+    timeout_s: 60,
+    started_at: "2026-10-26T09:10:02+00:00",
+    runtime_s: 28,
+    total_runtime_s: 28,
+    ...overrides,
+  };
+}

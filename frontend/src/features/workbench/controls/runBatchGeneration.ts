@@ -8,7 +8,7 @@ export interface RunBatchGenerationParams {
   selectedClassIds: string[];
   /** A class's functional scenario, from the control node. */
   loadScenarioText: (classId: string) => Promise<string>;
-  /** Runs every row as one batch entry with a case per scenario; resolves once every row ended. */
+  /** Runs every row as one batch entry with a task per scenario; resolves once every row ended. */
   generateBatch: (rows: { requestId: string; label: string; specText: string }[]) => Promise<void>;
   sceneGenerationTimeoutSeconds: number;
   /** Returns true if generation has been stopped externally (e.g. shared Stop button). */
@@ -16,9 +16,9 @@ export interface RunBatchGenerationParams {
 }
 
 /**
- * Runs every selected functional scenario of the control node's catalog as one workbench entry with a case per scenario (design doc 6.3),
+ * Runs every selected functional scenario of the control node's catalog as one workbench entry with a task per scenario (design doc 6.3),
  * so the cluster runs as many as it has free slots and queues the rest. Each row follows its
- * case's job (queued, running, done); the per-scene timeout is the generation's own, not the wait
+ * task's job (queued, running, done); the per-scene timeout is the generation's own, not the wait
  * in the queue.
  */
 export async function runBatchGeneration({

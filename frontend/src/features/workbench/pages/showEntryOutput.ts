@@ -29,7 +29,7 @@ export function withMonitorFields(scene: SimulationFrame, monitored: SimulationF
 /** The explored FECs of an entry, with the target's FEC selected when it names one. */
 export function showLoadedExploration(target: WorkbenchTarget, loaded: LoadedExploration): void {
   useExplorationStore.getState().show({ campaignId: target.campaignId, result: loaded.result, fecs: loaded.fecs, selectedFecId: target.fecId ?? null });
-  PAGE_STORES.designSpaceExploration.getState().setLoaded({ ...target, caseIndex: loaded.caseIndex, fecId: undefined }, null);
+  PAGE_STORES.designSpaceExploration.getState().setLoaded({ ...target, taskPath: loaded.taskPath, fecId: undefined }, null);
 }
 
 export function showLoadedScene(target: WorkbenchTarget, loaded: LoadedScene): void {
@@ -38,7 +38,7 @@ export function showLoadedScene(target: WorkbenchTarget, loaded: LoadedScene): v
     evaluationData: loaded.evaluationData,
     valid: loaded.valid,
   });
-  PAGE_STORES.sceneGeneration.getState().setLoaded({ ...target, caseIndex: loaded.caseIndex }, loaded.valid ? loaded.output : null);
+  PAGE_STORES.sceneGeneration.getState().setLoaded({ ...target, taskPath: loaded.taskPath }, loaded.valid ? loaded.output : null);
 }
 
 export function showLoadedTrajectories(target: WorkbenchTarget, loaded: LoadedTrajectories): void {
@@ -51,7 +51,7 @@ export function showLoadedTrajectories(target: WorkbenchTarget, loaded: LoadedTr
     scenarioJson: loaded.valid ? JSON.stringify(loaded.trajectoryData) : null,
     errorMessage: null,
   });
-  PAGE_STORES.trajectoryGeneration.getState().setLoaded({ ...target, caseIndex: loaded.caseIndex }, loaded.valid ? loaded.output : null);
+  PAGE_STORES.trajectoryGeneration.getState().setLoaded({ ...target, taskPath: loaded.taskPath }, loaded.valid ? loaded.output : null);
 }
 
 /** Drops what a page shows of its loaded entry; its input stays. */

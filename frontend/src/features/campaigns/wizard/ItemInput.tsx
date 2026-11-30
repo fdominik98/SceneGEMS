@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { OutputRow } from "../../../domain/cluster/historyApi";
+import type { PickableOutput } from "./historyOutputs";
 import type { OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { ArtifactRef, CampaignRow, CampaignStep } from "../../../domain/cluster/schemas";
 import { shortHash } from "../../cluster/clusterFormat";
@@ -58,8 +58,8 @@ export function ItemInput({ draft, update, reasons, client, now }: StepProps & {
   const noun = historyNounFor(draft.steps).many;
   const items = draft.input.items;
 
-  const isAdded = (entry: CampaignRow, step: CampaignStep, output: OutputRow) => items.some((item) => sameOutput(item, entry.campaign_id, step, output));
-  const onPick = (entry: CampaignRow, step: CampaignStep, outputs: readonly OutputRow[]) => {
+  const isAdded = (entry: CampaignRow, step: CampaignStep, output: PickableOutput) => items.some((item) => sameOutput(item, entry.campaign_id, step, output));
+  const onPick = (entry: CampaignRow, step: CampaignStep, outputs: readonly PickableOutput[]) => {
     const made = itemsFromOutputs(items, entry.name, entry.campaign_id, step, outputs, kinds);
     if (made.length > 0) {
       update((next) => void next.input.items.push(...made));

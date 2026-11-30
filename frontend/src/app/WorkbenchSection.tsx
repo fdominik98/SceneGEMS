@@ -808,7 +808,7 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
                 }
                 isSceneGenerationBusy={isSceneGenerationBusy}
                 onVisualizeFromEvaluation={(evaluationData, scene) => {
-                  // A batch row's scene is a case of the batch entry: the page loads it from there, with its monitor frame.
+                  // A batch row's scene is a task of the batch entry: the page loads it from there, with its monitor frame.
                   const target = useBatchGenerationStore.getState().results.find((row) => row.scene === scene)?.target;
                   if (target) {
                     setLoadedScenarioFileContent(null);

@@ -295,11 +295,23 @@ export function closedWithoutCases(entry: Pick<ClassView, "state" | "complete" |
   return entry.state === "complete" && entry.complete === 0 && entry.dropped === 0 && entry.in_flight === 0;
 }
 
-export function classProgress(entry: Pick<ClassView, "state" | "complete" | "quota" | "dropped" | "in_flight">): number {
+/**
+ * What a FEC is to complete: the tasks its steps plan (a control node with campaign tasks, where `complete` counts the
+ * tasks of every step), its quota of cases before.
+ */
+export function plannedOf(entry: Pick<ClassView, "quota" | "replicas" | "steps">): number {
+  if (entry.steps) {
+    return Object.values(entry.steps).reduce((total, step) => total + step.planned, 0);
+  }
+  return entry.quota ?? entry.replicas ?? 0;
+}
+
+export function classProgress(entry: Pick<ClassView, "state" | "complete" | "quota" | "replicas" | "steps" | "dropped" | "in_flight">): number {
   if (closedWithoutCases(entry)) {
     return 1;
   }
-  return entry.quota > 0 ? Math.min(1, entry.complete / entry.quota) : 0;
+  const planned = plannedOf(entry);
+  return planned > 0 ? Math.min(1, entry.complete / planned) : 0;
 }
 
 const STATE_ORDER: Record<ClassState, number> = { open: 0, abandoned: 1, partial: 2, complete: 3 };

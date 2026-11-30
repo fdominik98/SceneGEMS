@@ -1,9 +1,10 @@
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { isLaterRepeat, listHistory, listOutputs, type OutputRow } from "../../../domain/cluster/historyApi";
+import { listHistory, pathLabel } from "../../../domain/cluster/historyApi";
 import { describeOperatorError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import { IMPLIED_STEPS, type CampaignRow, type CampaignStep } from "../../../domain/cluster/schemas";
 import { formatDateTime, plural } from "../campaignFormat";
+import { listPickable, type PickableOutput } from "./historyOutputs";
 import { exploredFecLabel, outputProblem } from "./inputItems";
 import { CAMPAIGN_STEP_LABELS } from "./stepPlan";
 
@@ -33,9 +34,9 @@ export interface HistoryPickerProps {
   /** What the picked outputs are called in the interface ("FECs", "scenes", "trajectories"). */
   noun: string;
   /** Whether the draft already holds this output. */
-  isAdded: (entry: CampaignRow, step: CampaignStep, output: OutputRow) => boolean;
+  isAdded: (entry: CampaignRow, step: CampaignStep, output: PickableOutput) => boolean;
   /** Adds the usable outputs the draft does not hold yet and says how many it added. */
-  onPick: (entry: CampaignRow, step: CampaignStep, outputs: readonly OutputRow[]) => number;
+  onPick: (entry: CampaignRow, step: CampaignStep, outputs: readonly PickableOutput[]) => number;
 }
 
 function stepsOfRow(row: CampaignRow): readonly CampaignStep[] {
@@ -48,7 +49,7 @@ function sourceStepsOfEntry(row: CampaignRow, sourceSteps: readonly CampaignStep
   return stepsOfRow(row).filter((step) => sourceSteps.includes(step));
 }
 
-function flagsOf(output: OutputRow): string {
+function flagsOf(output: PickableOutput): string {
   const flags: string[] = [];
   if (output.valid === true) {
     flags.push("valid");
@@ -64,7 +65,7 @@ function useOutputCounts(client: OperatorClient, row: CampaignRow, steps: readon
   const counts = useQueries({
     queries: steps.map((step) => ({
       queryKey: ["wizard-output-count", client.baseUrl, row.campaign_id, step],
-      queryFn: ({ signal }: { signal: AbortSignal }) => listOutputs(client, row.campaign_id, { step, limit: 1 }, signal).then((page) => page.total ?? page.items.length),
+      queryFn: ({ signal }: { signal: AbortSignal }) => listPickable(client, row.campaign_id, step, { limit: 1, offset: 0 }, signal).then((page) => page.total ?? page.items.length),
       staleTime: 30_000,
     })),
   });
@@ -193,7 +194,7 @@ function OutputList({
   const [bulk, setBulk] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
   const query = useQuery({
     queryKey: ["wizard-outputs", client.baseUrl, entry.campaign_id, step, page],
-    queryFn: ({ signal }) => listOutputs(client, entry.campaign_id, { step, limit: OUTPUTS_PER_PAGE, offset: page * OUTPUTS_PER_PAGE }, signal),
+    queryFn: ({ signal }) => listPickable(client, entry.campaign_id, step, { limit: OUTPUTS_PER_PAGE, offset: page * OUTPUTS_PER_PAGE }, signal),
     placeholderData: keepPreviousData,
   });
   const total = query.data?.total ?? 0;
@@ -209,11 +210,11 @@ function OutputList({
   const addEvery = async () => {
     setBulk({ busy: true, message: null });
     try {
-      const all: OutputRow[] = [];
+      const all: PickableOutput[] = [];
       let offset = 0;
       let available = total;
       while (offset < available && all.length < BULK_CAP) {
-        const result = await listOutputs(client, entry.campaign_id, { step, limit: BULK_PAGE, offset });
+        const result = await listPickable(client, entry.campaign_id, step, { limit: BULK_PAGE, offset });
         available = result.total ?? available;
         all.push(...result.items);
         if (result.items.length === 0) {
@@ -276,7 +277,7 @@ function OutputList({
                     </tr>
                   ) : (
                     <tr>
-                      <th>Case</th>
+                      <th>Task</th>
                       <th>FEC</th>
                       <th>State</th>
                       <th>Output</th>
@@ -289,7 +290,8 @@ function OutputList({
                   {rows.map((row) => {
                     const problem = outputProblem(row, kinds);
                     const added = isAdded(entry, step, row);
-                    const what = explored ? exploredFecLabel(row.fec_id) : `case ${row.case_index}${row.run_index !== null ? ` run ${row.run_index + 1}` : ""}`;
+                    const task = row.path === null ? "" : pathLabel(row.path, row.step);
+                    const what = explored ? exploredFecLabel(row.fec_id) : `task ${task} of ${row.fec_id}`;
                     const button = (
                       <button type="button" disabled={problem !== null || added} aria-label={`${added ? "Added" : "Add"} ${what}`} title={problem ?? undefined} onClick={() => onPick(entry, step, [row])}>
                         {added ? "Added" : "Add"}
@@ -306,15 +308,14 @@ function OutputList({
                       );
                     }
                     return (
-                      <tr key={`${row.case_id}/${row.run_record_id ?? "-"}/${row.run_index ?? "-"}/${row.repeat_index ?? "-"}`}>
-                        <td className="camp-num">
-                          {row.case_index}
-                          {row.run_index !== null ? `, run ${row.run_index + 1}` : ""}
+                      <tr key={row.task_id ?? row.fec_id}>
+                        <td className="camp-num" title={`Task ${row.task_id} of the entry`}>
+                          {task}
                         </td>
                         <td title={row.fec_id}>{row.fec_id}</td>
                         <td>{row.state}</td>
                         <td>{problem ?? (flagsOf(row) || "available")}</td>
-                        <td>{row.verdict ? row.verdict.state : isLaterRepeat(row) ? "see repeat 1" : "none"}</td>
+                        <td>{row.verdict ? row.verdict.state : "none"}</td>
                         <td>{button}</td>
                       </tr>
                     );

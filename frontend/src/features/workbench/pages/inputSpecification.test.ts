@@ -1,34 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { createOperatorClient } from "../../../domain/cluster/operatorApi";
+import { sampleTaskDetail } from "../../../test/fixtures/clusterViews";
 import { sceneInputSpecification } from "./inputSpecification";
 
 const BASE = "http://127.0.0.1:5174";
 const SHA = "e".repeat(64);
 
-function caseView(classId: string, inputArtifact: string | null) {
-  return {
-    case_id: 3,
-    campaign_id: "wb1",
-    fec_id: classId,
-    case_index: 0,
-    seed: 1,
-    config_version: 1,
-    stage: "verdict",
-    state: "complete",
-    scene_artifact: "a".repeat(64),
-    trajectories_artifact: null,
-    trajectories_complete: null,
-    input_artifact: inputArtifact,
-    input_source: null,
-    reason: null,
-    created_at: "2026-10-29T09:30:00+00:00",
-    updated_at: "2026-10-29T09:30:00+00:00",
-    finished_at: null,
-    progress: {},
-    jobs: [],
-    run_records: [],
-    verdicts: [],
-  };
+/** The scene task of a FEC: a root task, which names the functional scenario its step took. */
+function taskView(classId: string, inputArtifact: string | null) {
+  return sampleTaskDetail({ task_id: 3, campaign_id: "wb1", fec_id: classId, path: "0", replica_index: 0, output_artifact: "a".repeat(64), input_artifact: inputArtifact });
 }
 
 function operator(detail: Record<string, unknown>) {
@@ -52,24 +32,22 @@ function operator(detail: Record<string, unknown>) {
 
 describe("sceneInputSpecification", () => {
   it("reads a scenario class's uploaded functional scenario", async () => {
-    const { client, fetch, paths } = operator(caseView("scenario/head_on", SHA));
-    expect(await sceneInputSpecification(client, { campaignId: "wb1", caseId: 3 }, { fetch })).toEqual({ label: "head_on", text: "OS(os1).\nTS(ts1).\n" });
-    expect(paths).toEqual(["/cluster/campaigns/wb1/cases/3", `/cluster/artifacts/${SHA}`]);
+    const { client, fetch, paths } = operator(taskView("scenario/head_on", SHA));
+    expect(await sceneInputSpecification(client, { campaignId: "wb1", taskId: 3 }, { fetch })).toEqual({ label: "head_on", text: "OS(os1).\nTS(ts1).\n" });
+    expect(paths).toEqual(["/cluster/campaigns/wb1/tasks/3", `/cluster/artifacts/${SHA}`]);
   });
 
   it("reads a catalog class's functional scenario from the control node's catalog", async () => {
-    const { client, fetch, paths } = operator(caseView("3vessel_0obstacle_scenarios/fec5", null));
-    expect(await sceneInputSpecification(client, { campaignId: "wb1", caseId: 3 }, { fetch })).toEqual({
+    const { client, fetch, paths } = operator(taskView("3vessel_0obstacle_scenarios/fec5", null));
+    expect(await sceneInputSpecification(client, { campaignId: "wb1", taskId: 3 }, { fetch })).toEqual({
       label: "3vessel_0obstacle_scenarios/fec5",
       text: "OS(os1).\nTS(ts1).\nTS(ts2).\n",
     });
     expect(paths[1]).toBe("/cluster/catalog/fecs/3vessel_0obstacle_scenarios/fec5");
   });
 
-  it("has none for an item class or a control node that does not name the input", async () => {
-    expect(await sceneInputSpecification(operator(caseView("item/0", SHA)).client, { campaignId: "wb1", caseId: 3 })).toBeNull();
-    const older = caseView("scenario/head_on", null);
-    delete (older as Partial<typeof older>).input_artifact;
-    expect(await sceneInputSpecification(operator(older).client, { campaignId: "wb1", caseId: 3 })).toBeNull();
+  it("has none for an item class or a scenario class whose task names no input", async () => {
+    expect(await sceneInputSpecification(operator(taskView("item/0", SHA)).client, { campaignId: "wb1", taskId: 3 })).toBeNull();
+    expect(await sceneInputSpecification(operator(taskView("scenario/head_on", null)).client, { campaignId: "wb1", taskId: 3 })).toBeNull();
   });
 });

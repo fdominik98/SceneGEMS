@@ -3,6 +3,7 @@ import type { PageStore } from "./pageStore";
 import { useStore } from "zustand";
 import { showHistoryEntry } from "../../history/showHistory";
 
+import { pathLabel } from "../../../domain/cluster/historyApi";
 import { shortEntryId } from "./entryLabels";
 
 function EntryLink({ campaignId }: { campaignId: string }) {
@@ -49,7 +50,7 @@ export function PageEntryStatus({ store }: { store: PageStore }) {
     return (
       <>
         <p className="step-line page-entry-status">
-          {loaded.step === "design_space_exploration" ? "The exploration" : loaded.caseIndex !== undefined ? `Case ${loaded.caseIndex + 1}` : "A case"}
+          {loaded.step === "design_space_exploration" ? "The exploration" : loaded.taskPath !== undefined ? `Task ${pathLabel(loaded.taskPath, loaded.step)}` : "A task"}
           {loaded.runRecordId !== undefined ? `, run record ${loaded.runRecordId}` : ""} of <EntryLink campaignId={loaded.campaignId} />
         </p>
         {note !== null && (
