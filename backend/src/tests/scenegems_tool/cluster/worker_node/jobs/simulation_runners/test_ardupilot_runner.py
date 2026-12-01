@@ -178,8 +178,8 @@ def fake_sitl(monkeypatch, head_on_trajectories):
     vessels = head_on_trajectories.initial_scene.vessels
     columns = FakeSitlColumns({vessel.id: head_on_trajectories.state_list(vessel) for vessel in vessels})
 
-    def replay(trajectories, instance, geofence, *, dt, steps, start_boot_s, on_step=None, usv_navigation_parameters=None, moos_ivp_parameters=None, hosting=None):
-        columns.calls.append({"instance": instance, "usv_navigation_parameters": usv_navigation_parameters, "moos_ivp_parameters": moos_ivp_parameters})
+    def replay(trajectories, instance, geofence, *, dt, steps, start_boot_s, on_step=None, usv_navigation_parameters=None, moos_ivp_parameters=None, hosting=None, run_up=None):
+        columns.calls.append({"instance": instance, "usv_navigation_parameters": usv_navigation_parameters, "moos_ivp_parameters": moos_ivp_parameters, "run_up": run_up})
         recorded = []
         for index in range(len(columns[0])):
             samples = {vessel_id: StampedState(boot_ms=100_000 + index * 1000, state=column[index]) for vessel_id, column in columns.items()}
@@ -294,6 +294,35 @@ def test_static_obstacles_stay_in_every_step_scene(head_on_trajectories):
 
 def _asv_adapters(instance):
     return {agent_id: (vessel.stack.asv_system.value, vessel.adapter_ids) for agent_id, vessel in instance.vessels.items()}
+
+
+@pytest.mark.parametrize("layer", ["ardupilot_sim", "gazebo"])
+def test_the_run_starts_with_a_run_up_before_the_generated_scenario(fake_sitl, make_job, head_on_trajectories, layer):
+    """SITL speeds a vessel up at its type's max acceleration (ATC_ACCEL_MAX); on a Gazebo world the generated hull decides how fast it can."""
+    from scenegems_tool.vessel_stack.run_up import RUN_UP_ACCELERATION_SHARE, RUN_UP_HOLD_S
+
+    execute(make_job(JobType.SIMULATION, {**ardupilot_job(make_job, head_on_trajectories).payload, "simulation_layer": layer}), _quiet)
+    [call] = fake_sitl.calls
+    run_up = call["run_up"]
+    assert run_up.trajectories.scene_list[run_up.steps :] == head_on_trajectories.scene_list and run_up.dt == 1.0
+    type_run_up_s = 8.0 / (RUN_UP_ACCELERATION_SHARE * 0.4) + RUN_UP_HOLD_S
+    if layer == "ardupilot_sim":
+        assert run_up.duration_s == pytest.approx(type_run_up_s)
+    else:
+        assert run_up.duration_s >= type_run_up_s
+
+
+def test_the_stack_places_the_vessels_at_their_run_ups_start(monkeypatch, worker_node, make_job, head_on_trajectories):
+    from scenegems_tool.cluster.worker_node.jobs.simulation_runners import ardupilot_runner
+
+    given = []
+    monkeypatch.setattr(ardupilot_runner, "build_vessel_job_stack", lambda job, worker_node, instance, trajectories, geofence, monitored: given.append(trajectories))
+    job = ardupilot_job(make_job, head_on_trajectories)
+    build_job_stack(job, worker_node, ArduPilotSimulationPayload.model_validate(job.payload))
+    [trajectories] = given
+    own, target = (trajectories.initial_scene[vessel] for vessel in trajectories.initial_scene.vessels)
+    assert (own.speed, target.speed) == (0.0, 0.0) and own.x < 0.0 and target.x > 3000.0, "at rest, behind the own ship's start at 0 m and the target's at 3 km"
+    assert trajectories.scene_list[-len(head_on_trajectories.scene_list) :] == head_on_trajectories.scene_list
 
 
 def test_replay_puts_every_vessel_on_the_replay_adapter(fake_sitl, make_job, head_on_trajectories):

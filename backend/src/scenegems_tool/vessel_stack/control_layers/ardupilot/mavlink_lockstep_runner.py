@@ -36,6 +36,7 @@ from scenegems_tool.vessel_stack.asv_system.asv_system_runtime import Participan
 from scenegems_tool.vessel_stack.asv_system.mission_planner.mission_planner_specs import MISSION_PLANNER_GCS_PORT
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import MoosIvpParameters
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_specs import MOOS_IVP_MAVLINK_LOCKSTEP
+from scenegems_tool.vessel_stack.asv_system.replay.replay_follower import ReplayFollower
 from scenegems_tool.vessel_stack.asv_system.replay.replay_specs import REPLAY_MAVLINK_LOCKSTEP
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_parameters import UsvNavigationParameters
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_specs import USV_NAVIGATION_MAVLINK_LOCKSTEP
@@ -49,6 +50,7 @@ from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_link import GU
 from scenegems_tool.vessel_stack.hosting import InProcessHosting, StackHosting
 from scenegems_tool.vessel_stack.registry.catalog import default_resolver
 from scenegems_tool.vessel_stack.registry.resolver import StackResolver, StackUnavailableError, vessel_steering_types
+from scenegems_tool.vessel_stack.run_up import RunUp, handed_over, reference_trajectories, run_up_steps_of
 
 START_QUANTUM_S = 5.0  # scenario time 0 is put on a multiple of this SITL time, so repeats share it
 START_MARGIN_S = 1.0  # at least this much SITL time between arming and scenario time 0
@@ -74,6 +76,7 @@ class MavlinkRunResult:
     samples: Tuple[Tuple[StampedState, ...], ...]  # every streamed sample of each vessel
     wall_s: float  # wall time from scenario time 0 to the last step, for the achieved pace only
     run_record: Mapping[str, Any]
+    run_up_steps: int = 0  # steps of the run-up before scenario time 0, not in states
 
     @property
     def steps(self) -> int:
@@ -117,14 +120,17 @@ def run_mavlink_lockstep(
     step_timeout_s: float = 120.0,
     on_step: Optional[StepObserver] = None,
     passive: AbstractSet[int] = frozenset(),
+    run_up_steps: int = 0,
 ) -> MavlinkRunResult:
-    """Connect, wait for readiness, arm in HOLD, then run `steps` steps of dt seconds of SITL time.
+    """Connect, wait for readiness, arm in HOLD, then run run_up_steps steps of the run-up and `steps` steps of dt seconds of SITL time.
 
     The first command of each vessel switches it to GUIDED. links, participants and vessels are keyed by vessel id; the passive
     vessels have a link and no participant, and are only observed. Scenario time 0 is start_boot_s of
     SITL time on the lowest vessel id when given, else the first multiple of START_QUANTUM_S
     at least START_MARGIN_S after every vessel is armed; the other vessels start at the same
-    instant of their own SITL clock as measured at that moment.
+    instant of their own SITL clock as measured at that moment. With a run-up that instant starts
+    the run-up, and scenario time 0 is run_up_steps steps later: the result's states, its epochs and
+    on_step start there, with index 0.
     """
     vessel_ids = tuple(sorted(links))
     active_ids = tuple(vessel_id for vessel_id in vessel_ids if vessel_id not in passive)
@@ -143,18 +149,16 @@ def run_mavlink_lockstep(
     epochs = _epochs(links, vessel_ids, start_boot_s)
     recorded: List[Tuple[StampedState, ...]] = []
     wall_start: Optional[float] = None
-    for index in range(steps + 1):
+    last = run_up_steps + steps
+    for index in range(last + 1):
         boundaries = {vessel_id: epochs[vessel_id] + index * dt_ms for vessel_id in vessel_ids}
         observed = _wait_for_boundaries(links, boundaries, step_timeout_s)
-        if wall_start is None:
+        if index == run_up_steps:
             wall_start = time.monotonic()
-        if index * dt_ms >= GUIDED_CHECK_MS and index * dt_ms < GUIDED_CHECK_MS + dt_ms:
-            # Heartbeats come once a second, so two seconds after the first command every vessel must report GUIDED.
-            not_guided = [vessel_id for vessel_id in active_ids if not links[vessel_id].in_guided]
-            if not_guided:
-                raise MavlinkLinkError(f"vessels {not_guided} did not switch from HOLD to GUIDED with their first command")
-        _record(recorded, index, observed, vessel_ids, on_step)
-        if index == steps:
+        _check_guided(links, active_ids, index * dt_ms, dt_ms)
+        if index >= run_up_steps:
+            _record(recorded, index - run_up_steps, observed, vessel_ids, on_step)
+        if index == last:
             break
         commands = _step_commands(clock, participants, vessels, observed)
         for vessel_id in active_ids:
@@ -165,11 +169,12 @@ def run_mavlink_lockstep(
         dt=dt,
         run_seed=run_seed,
         participant_seeds=tuple(sorted(seeds.items())),
-        epoch_boot_ms=tuple(epochs[vessel_id] for vessel_id in vessel_ids),
+        epoch_boot_ms=tuple(epochs[vessel_id] + run_up_steps * dt_ms for vessel_id in vessel_ids),
         states=tuple(recorded),
         samples=tuple(tuple(links[vessel_id].samples) for vessel_id in vessel_ids),
         wall_s=wall_s,
         run_record={},
+        run_up_steps=run_up_steps,
     )
 
 
@@ -229,6 +234,7 @@ def run_mavlink_stack(
     moos_ivp_parameters: Optional[Mapping[int, MoosIvpParameters]] = None,
     attended: bool = False,
     hosting: Optional[StackHosting] = None,
+    run_up: Optional[RunUp] = None,
 ) -> MavlinkRunResult:
     """Run every simulated vessel on a running ArduPilot stack (ardupilot_sim or gazebo) through the registry.
 
@@ -243,6 +249,12 @@ def run_mavlink_stack(
     An attended run (an operator is watching, as in the workbench) may also hold Mission Planner
     vessels on their ground control station port (mission_planner_gcs_port), which it observes
     and leaves to the operator.
+
+    run_up is the run-up the stack's SITL homes were placed by (run_up.with_run_up of these
+    trajectories and dt). A replay vessel follows it as the start of its reference; a vessel on
+    USV Navigation or MOOS-IvP follows it with a ReplayFollower and is handed to its ASV system at
+    scenario time 0, whose parameters come from these trajectories. The run record says how long
+    it was and how far each vessel arrived from its initial state.
     """
     resolver = resolver or default_resolver()
     resolution = resolver.require_instance(simulation, attended=attended, host=host, steering_types=vessel_steering_types(trajectories.initial_scene.vessels))
@@ -257,6 +269,9 @@ def run_mavlink_stack(
         accepted = " or ".join(sorted(lockstep_ids | passive_ids))
         raise StackUnavailableError([f"run_mavlink_stack needs {accepted} for every simulated vessel: {', '.join(wrong)}"])
     dt = lockstep_dt(trajectories.time_step) if dt is None else dt
+    run_up_steps = run_up_steps_of(run_up, dt)
+    if run_up is not None and attended:
+        raise ValueError("an attended run has no run-up: its operator starts the vessels")
     scene = trajectories.initial_scene
 
     hosting = hosting or InProcessHosting()
@@ -283,15 +298,17 @@ def run_mavlink_stack(
             agent_name=vessel_config.require_connection().agent_name,
             asv_system=software,
             adapter=adapter,
-            trajectories=trajectories,
+            trajectories=reference_trajectories(trajectories, run_up, software),
             dt=dt,
             parameters=parameters.resolve(software, vessel, trajectories, dt),
         )
         vessels[vessel.id] = vessel
     steps = steps if steps is not None else trajectories.steps_to_last_scene(dt)
     try:
-        participants = {vessel_id: hosting.asv_system(request) for vessel_id, request in requests.items()}
-        result = run_mavlink_lockstep(links, participants, vessels, dt, steps, simulation.environment.seed, start_boot_s=start_boot_s, on_step=on_step, passive=frozenset(passive))
+        participants = {vessel_id: handed_over(hosting.asv_system(request), request.vessel, request.asv_system, run_up, ReplayFollower) for vessel_id, request in requests.items()}
+        result = run_mavlink_lockstep(
+            links, participants, vessels, dt, steps, simulation.environment.seed, start_boot_s=start_boot_s, on_step=on_step, passive=frozenset(passive), run_up_steps=run_up_steps
+        )
     finally:
         for link in links.values():
             link.close()
@@ -315,7 +332,17 @@ def run_mavlink_stack(
     run_record.update(parameters.record())  # usv_navigation and moos_ivp: each vessel's parameters, where a vessel runs one
     if passive:
         run_record["operator_vessels"] = sorted(passive)
+    if run_up is not None:
+        run_record["run_up"] = run_up.record(scene, {vessel_id: sample.state for vessel_id, sample in zip(result.vessel_ids, result.states[0])})
     return dataclasses.replace(result, run_record=run_record)
+
+
+def _check_guided(links: Mapping[int, MavlinkLink], active_ids: Tuple[int, ...], elapsed_ms: int, dt_ms: int) -> None:
+    """Heartbeats come once a second, so two seconds after the first command every vessel must report GUIDED: checked on the step at that time."""
+    if GUIDED_CHECK_MS <= elapsed_ms < GUIDED_CHECK_MS + dt_ms:
+        not_guided = [vessel_id for vessel_id in active_ids if not links[vessel_id].in_guided]
+        if not_guided:
+            raise MavlinkLinkError(f"vessels {not_guided} did not switch from HOLD to GUIDED with their first command")
 
 
 def _record(recorded: List[Tuple[StampedState, ...]], index: int, observed: Mapping[int, StampedState], vessel_ids: Tuple[int, ...], on_step: Optional[StepObserver]) -> None:

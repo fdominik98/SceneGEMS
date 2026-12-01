@@ -16,6 +16,7 @@ from scenegems_tool.vessel_stack.control_layers.custom.hull_surge_yaw_model impo
 from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
 from scenegems_tool.vessel_stack.control_layers.custom.twin_thrust_autopilot import AutopilotGains, TwinThrustAutopilot
 from scenegems_tool.vessel_stack.registry.resolver import StackUnavailableError
+from scenegems_tool.vessel_stack.run_up import hull_acceleration, with_run_up
 from scenegems_tool.vessel_stack.simulation_layers.gazebo import gz_lockstep_runner
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_catalog import UnknownVesselModelPreset, VesselOutOfPresetBounds
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_generator import sdf_value
@@ -117,6 +118,57 @@ class TestRunGzLockstep:
         link, participants, autopilots, thrusters = setup_run(trajectories, vessel)
         with pytest.raises(ValueError, match="whole number of control steps"):
             run_gz_lockstep(link, {0: "os"}, participants, autopilots, {0: vessel}, thrusters, 0.25, 4, 7)
+
+
+def hull_run_up(trajectories, dt=1.0):
+    return with_run_up(trajectories, dt, lambda vessel: hull_acceleration(vessel, hull_dynamics(vessel, CALM)))
+
+
+def run_up_link(run_up, vessel):
+    """The fake world with the hull at rest at its run-up's start, as the world generated from the run-up's trajectories has it."""
+    start = run_up.trajectories.initial_scene[vessel]
+    return FakeHullLink({"os": (HullSurgeYawModel(hull_dynamics(vessel, CALM)), HullState(start.x, start.y, start.heading, 0.0, 0.0, 0.0))})
+
+
+@pytest.mark.parametrize("steering", ["skid", "rudder"])
+class TestRunUp:
+    def test_the_run_up_comes_before_scenario_time_0(self, steering):
+        trajectories, vessel = steered_run(steering)
+        run_up = hull_run_up(trajectories)
+        link = run_up_link(run_up, vessel)
+        dynamics = hull_dynamics(vessel, CALM)
+        participants = {0: LosWaypointFollower(vessel, run_up.trajectories.state_list(vessel), run_up.trajectories.time_step)}
+        autopilots = {0: TwinThrustAutopilot(AutopilotGains.from_dynamics(dynamics, vessel, 0.1))}
+        seen = []
+        result = run_gz_lockstep(
+            link, {0: "os"}, participants, autopilots, {0: vessel}, {0: thruster_constants(dynamics)}, 1.0, 30, 7, on_step=lambda index, states: seen.append(index), run_up_steps=run_up.steps
+        )
+        assert run_up.steps > 30 and link.steps == (run_up.steps + 30) * 10
+        assert result.run_up_steps == run_up.steps and result.steps == 30 and len(result.odometry) == 301
+        assert seen == list(range(31)), "the observer sees the scenario only"
+        assert result.epoch_sim_time_ns == 2_000_000_000 + run_up.steps * 1_000_000_000, "Gazebo time at scenario time 0"
+        arrived, initial = result.states[0][0], trajectories.initial_scene[vessel]
+        assert abs(arrived.x - initial.x) < 1.0 and abs(arrived.y - initial.y) < 0.5, "the hull is at its initial position"
+        assert abs(arrived.speed - initial.speed) < 0.1 and abs(arrived.heading - initial.heading) < 0.01, "at its initial speed and heading"
+
+    def test_run_gz_custom_hands_the_own_ship_to_usv_navigation_at_scenario_time_0(self, monkeypatch, steering):
+        trajectories, vessel = steered_run(steering)
+        run_up = hull_run_up(trajectories)
+        monkeypatch.setattr(gz_lockstep_runner, "GzLockstepLink", lambda host, port: run_up_link(run_up, vessel))
+        result = run_gz_custom(trajectories, gz_custom_instance(trajectories, {0: AsvSystemId.USV_NAVIGATION}), steps=10, run_up=run_up)
+        record = result.run_record
+        assert dict(result.participant_seeds).keys() == {"usv_navigation/0"}, "one participant: the run-up's follower hands over to USV Navigation"
+        assert record["usv_navigation"]["0"]["goal"] == [trajectories.state_list(vessel)[-1].x, 0.0], "its parameters come from the generated trajectories"
+        assert (record["run_up"]["steps"], record["run_up"]["duration_s"]) == (run_up.steps, run_up.duration_s)
+        arrival = record["run_up"]["arrival"]["0"]
+        assert arrival["position_error_m"] < 1.0 and abs(arrival["speed_error"]) < 0.1
+        assert record["steps"] == 10 and len(result.states) == 11
+
+    def test_a_run_up_of_another_step_is_refused(self, monkeypatch, steering):
+        trajectories, vessel = steered_run(steering)
+        monkeypatch.setattr(gz_lockstep_runner, "GzLockstepLink", lambda host, port: pytest.fail("no link for a refused run"))
+        with pytest.raises(ValueError, match="the run-up was made for a step of 1.0 s, the run steps 0.5 s"):
+            run_gz_custom(trajectories, gz_custom_instance(trajectories), dt=0.5, run_up=hull_run_up(trajectories))
 
 
 @pytest.mark.parametrize("steering", ["rudder", "vectored_thrust"])

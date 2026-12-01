@@ -66,28 +66,6 @@ def magnitude(v: np.ndarray) -> float:
     return float(np.linalg.norm(v))
 
 
-def compute_start_point(position, velocity, speed, acceleration):
-    if acceleration <= 0:
-        raise ValueError("Acceleration must be positive.")
-
-    if speed < 1e-8:
-        return position  # already at rest
-
-    # Distance needed to accelerate from 0 to speed
-    distance = speed**2 / (2 * acceleration)
-
-    # Normalize velocity to get direction
-    direction = velocity / speed
-
-    # Move backwards along direction
-    start_x = position[0] - direction[0] * distance
-    start_y = position[1] - direction[1] * distance
-
-    return (start_x, start_y)
-
-
-
-
 def heading_diff(angle1: float, angle2: float) -> float:
     """
     Compute the smallest signed difference between two headings (in radians),

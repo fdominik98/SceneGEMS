@@ -15,6 +15,11 @@ The payload's environment (wind and waves) goes into the instance, so the genera
 the hull dynamics the runner's autopilots are tuned from see the same one; the resolver refuses
 what the stack does not support.
 
+Every run has a run-up before scenario time 0 (vessel_stack/run_up.py) that follows what each
+generated hull can do: the world places the vessels at rest behind their initial states, and they
+reach the initial scene at speed, so the monitor, the frames and the returned trajectories start at
+the generated scenario.
+
 The runner steps the world, so nothing runs ahead of it: observed live, the run is paced to the
 observers' speed and its frames are every step's states (with the live monitor's verdicts on
 judged steps), and the observed time does not count against the timeout. The step observer only
@@ -35,7 +40,7 @@ from scenegems_tool.cluster.worker_node.job_report import JobFailed, JobReport, 
 from scenegems_tool.cluster.worker_node.jobs.job_payload import EnvironmentPayload, GeofencePayload, TrajectoriesInput, to_trajectories
 from scenegems_tool.cluster.worker_node.jobs.live_monitor import LiveMonitor, SimulationMonitor
 from scenegems_tool.cluster.worker_node.jobs.runner_container import StatusCallback, job_document
-from scenegems_tool.cluster.worker_node.jobs.simulation_runners.ardupilot_runner import frame_builder, observed_trajectories, step_observer
+from scenegems_tool.cluster.worker_node.jobs.simulation_runners.ardupilot_runner import frame_builder, observed_trajectories, run_up_of, step_observer
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import (
     KinematicMode,
     MoosIvpPayload,
@@ -120,23 +125,24 @@ def plain_state(state: Any) -> Any:
 
 
 def _instance(payload: GazeboCustomSimulationPayload):
-    """The trajectories and the instance of the payload's run; ValueError when own_ship_id names no vessel."""
+    """The trajectories, the run-up and the instance of the payload's run; ValueError when own_ship_id names no vessel."""
     from scenegems_tool.vessel_stack.simulation_layers.gazebo.gz_lockstep_runner import gz_custom_instance
 
     trajectories = to_trajectories(payload.trajectories)
     instance = gz_custom_instance(trajectories, own_ship_asv_system(payload, trajectories.initial_scene), environment=payload.environment.to_environment(payload.seed))
-    return trajectories, instance
+    dt = float(trajectories.time_step) if payload.dt is None else payload.dt
+    return trajectories, run_up_of(trajectories, instance, dt), instance
 
 
 def build_job_stack(job: JobSpec, worker_node: WorkerNodeContext, payload: GazeboCustomSimulationPayload) -> RunPod:
-    """The job's stack: the paused Gazebo service with the world and the vessel models, a controller and an ASV system container per vessel, and the runner."""
+    """The job's stack: the paused Gazebo service with the world and the vessel models, a controller and an ASV system container per vessel, and the runner; the vessels start at their run-up's start."""
     try:
-        trajectories, instance = _instance(payload)
+        trajectories, run_up, instance = _instance(payload)
         own_ship_parameters(payload, trajectories, float(trajectories.time_step) if payload.dt is None else payload.dt)  # refused here, before the stack starts
     except ValueError as error:
         raise JobFailed(f"Simulation payload rejected: {error}", retryable=False) from error
     geofence = payload.geofence.to_geofence() if payload.geofence is not None else worker_node.reference_geofence
-    return build_vessel_job_stack(job, worker_node, instance, trajectories, geofence, monitored=payload.monitor == SimulationMonitor.LIVE)
+    return build_vessel_job_stack(job, worker_node, instance, run_up.trajectories, geofence, monitored=payload.monitor == SimulationMonitor.LIVE)
 
 
 def run(job: JobSpec, worker_node: WorkerNodeContext, report: JobReport, payload: GazeboCustomSimulationPayload, cancel: Optional[threading.Event] = None) -> JobResultData:
@@ -156,14 +162,14 @@ def execute(
     from scenegems_tool.vessel_stack.hosting import in_stack_hosting
     from scenegems_tool.vessel_stack.simulation_layers.gazebo.gz_lockstep_runner import run_gz_custom
 
-    trajectories, instance = _instance(payload)
+    trajectories, run_up, instance = _instance(payload)
     dt = float(trajectories.time_step) if payload.dt is None else payload.dt
     parameters = own_ship_parameters(payload, trajectories, dt)
     steps = trajectories.steps_to_last_scene(dt)
     monitor = LiveMonitor(trajectories.initial_scene.actors, int(dt), payload.colregs_constraints_content, early_stop=False, job=job) if payload.monitor == SimulationMonitor.LIVE else None
     observer = observation.observer(frame_builder(job.job_id, trajectories, dt, monitor, state_of=plain_state), dt, last_index=steps) if observation is not None else None
     on_step = step_observer(trajectories, monitor, observer, state_of=plain_state)
-    status(f"connecting to the Gazebo actuator for the {payload.mode.value} run" + (" with the live monitor" if monitor is not None else ""))
+    status(f"connecting to the Gazebo actuator for the {payload.mode.value} run" + (" with the live monitor" if monitor is not None else "") + f", after a run-up of {run_up.duration_s:g} s")
     result = run_gz_custom(
         trajectories,
         instance,
@@ -174,6 +180,7 @@ def execute(
         moos_ivp_parameters=parameters.get(AsvSystemId.MOOS_IVP),
         on_step=on_step,
         hosting=hosting or in_stack_hosting(),
+        run_up=run_up,
     )
     status("run finished", 1.0)
     data: JobResultData = {

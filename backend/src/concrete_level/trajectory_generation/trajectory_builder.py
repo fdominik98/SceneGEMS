@@ -9,7 +9,7 @@ from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.trajectories import Trajectories
 from concrete_level.trajectory_generation.scene_builder import SceneBuilder
 from utils.global_constants import ONE_HOUR_IN_SEC, ONE_SECOND
-from utils.math_utils import compute_start_point, heading_diff, rotate_heading
+from utils.math_utils import heading_diff, rotate_heading
 
 
 class TrajectoryBuilder:
@@ -240,40 +240,3 @@ class TrajectoryBuilder:
     def convert_to_max_scene_number(self, scene_number: int) -> "TrajectoryBuilder":
         time_step = max(ONE_SECOND, np.ceil(self.timespan / scene_number))
         return self.convert_to_time_step(int(time_step))
-
-    def simulate_acceleration_from_zero(self) -> "TrajectoryBuilder":
-        if not self.scene_list:
-            return self
-
-        new_trajectory_chunks: Dict[ConcreteActor, List[ActorState]] = {}
-        initial_scene = self.scene_list[0]
-        for actor, state in initial_scene.items():
-            if isinstance(actor, ConcreteVessel):
-                if state.speed < 1e-8:
-                    new_trajectory_chunks[actor] = []
-                    continue
-                vessel_start_pos = compute_start_point(state.p, state.v, state.speed, actor.max_acceleration)
-                start_state = ActorState(x=vessel_start_pos[0], y=vessel_start_pos[1], speed=0.0, heading=state.heading)
-                new_trajectory_chunk = actor.simulate_to_state(start_state, state, self.time_step)
-                new_trajectory_chunks[actor] = new_trajectory_chunk[:-1] if len(new_trajectory_chunk) > 1 else []
-            else:
-                new_trajectory_chunks[actor] = []
-
-        max_length = max((len(chunk) for chunk in new_trajectory_chunks.values()), default=0)
-        if max_length == 0:
-            return self
-
-        for actor, chunk in new_trajectory_chunks.items():
-            pad_state = initial_scene[actor]
-            if isinstance(actor, ConcreteVessel):
-                pad_state = ActorState.modify_copy(pad_state, speed=0.0)
-            if len(chunk) == 0:
-                new_chunk = [pad_state] * max_length
-            else:
-                new_chunk = ([chunk[0]] * (max_length - len(chunk))) + chunk
-            new_trajectory_chunks[actor] = new_chunk
-        new_scene_list = []
-        for i in range(max_length):
-            new_scene_list.append(ConcreteScene({actor: chunk[i] for actor, chunk in new_trajectory_chunks.items()}))
-        self.scene_list = new_scene_list + self.scene_list
-        return self

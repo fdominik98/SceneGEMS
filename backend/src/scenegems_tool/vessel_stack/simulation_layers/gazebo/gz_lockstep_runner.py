@@ -18,8 +18,12 @@ Nothing reads the wall clock except the timeouts and the reported pace, so a run
 its inputs and Gazebo's physics. A thrust that reached gz sim only after the first iteration of
 its control step is counted (late_commands); a run with none is repeatable by construction.
 
-Scenario time 0 is the end of settle_s of floating without thrust after the world loads. The
-vessels start at rest, at their initial positions and headings.
+The world loads with the vessels at rest at the first scene of the trajectories it was generated
+from, and they float without thrust for settle_s. Without a run-up that is scenario time 0. With
+one (run_up.py, the simulation jobs always give one), the world was generated from the run-up's
+trajectories, every vessel first sails its run-up for run_up.steps steps, and scenario time 0 is
+when they reach the initial scene at speed: the run's states, odometry and the step observer start
+there, with index 0.
 
 An optional step observer sees each scenario step's states, keyed by vessel id, when recorded.
 """
@@ -45,10 +49,12 @@ from scenegems_tool.vessel_stack.contracts.ports import HeadingSpeedCommand, Ves
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
 from scenegems_tool.vessel_stack.contracts.stack_services import vessel_stack_name
 from scenegems_tool.vessel_stack.contracts.vessel_stack_config import AgentConnection, EnvironmentConfig, SimulationInstanceConfig, VesselConfig, VesselStackConfig
+from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
 from scenegems_tool.vessel_stack.control_layers.custom.twin_thrust_autopilot import AutopilotGains, TwinThrustAutopilot
 from scenegems_tool.vessel_stack.hosting import InProcessHosting, StackHosting
 from scenegems_tool.vessel_stack.registry.catalog import default_resolver
 from scenegems_tool.vessel_stack.registry.resolver import StackResolver, StackUnavailableError, vessel_steering_types
+from scenegems_tool.vessel_stack.run_up import RunUp, handed_over, reference_trajectories, run_up_steps_of
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_dynamics import VesselDynamics, derive_vessel_dynamics
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_catalog import vessel_dynamics_overrides
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_generator import sdf_value, thruster_names
@@ -72,10 +78,11 @@ class GzRunResult:
     participant_seeds: Tuple[Tuple[str, int], ...]
     states: Tuple[Tuple[ActorState, ...], ...]  # per scenario step from t = 0, one state per vessel in vessel_ids order
     odometry: Tuple[Tuple[HullOdometry, ...], ...]  # per control step from t = 0, every vessel's odometry
-    late_commands: int  # thrusters whose command was not in effect from their control step's first iteration
+    late_commands: int  # thrusters whose command was not in effect from their control step's first iteration, the run-up's included
     epoch_sim_time_ns: int  # Gazebo time of scenario time 0
-    wall_s: float
+    wall_s: float  # from scenario time 0 to the last step
     run_record: Mapping[str, Any]
+    run_up_steps: int = 0  # steps of the run-up before scenario time 0, not in states or odometry
 
     @property
     def steps(self) -> int:
@@ -136,10 +143,12 @@ def run_gz_lockstep(
     control_dt: float = CONTROL_DT_S,
     settle_s: float = SETTLE_S,
     on_step: Optional[StepObserver] = None,
+    run_up_steps: int = 0,
 ) -> GzRunResult:
-    """Start the actuator on the models, let them settle, then run `steps` scenario steps of dt. Everything is keyed by vessel id.
+    """Start the actuator on the models, let them settle, then run run_up_steps steps of the run-up and `steps` scenario steps of dt. Everything is keyed by vessel id.
 
     thrusters: each vessel's thruster_constants. An autopilot's command must fit them: one thrust per thruster, a helm angle with a helm.
+    The participants are stepped through the run-up as well; the result and on_step start at scenario time 0.
     """
     vessel_ids = tuple(sorted(models))
     sub_steps = int(round(dt / control_dt))
@@ -157,26 +166,28 @@ def run_gz_lockstep(
     step_ns = int(round(PHYSICS_STEP_S * 1e9))
     latest = link.start({models[vessel_id]: thrusters[vessel_id] for vessel_id in vessel_ids}, step_ns, int(round(settle_s / PHYSICS_STEP_S)))
     epoch = latest.sim_time_ns
-    odometry_log: List[Tuple[HullOdometry, ...]] = [tuple(latest.odometry[models[vessel_id]] for vessel_id in vessel_ids)]
+    odometry_log: List[Tuple[HullOdometry, ...]] = []
     recorded: List[Tuple[ActorState, ...]] = []
     late = 0
     wall_start = time.monotonic()
-    for index in range(steps + 1):
+    last = run_up_steps + steps
+    for index in range(last + 1):
         states = {vessel_id: latest.odometry[models[vessel_id]].actor_state() for vessel_id in vessel_ids}
-        recorded.append(tuple(states[vessel_id] for vessel_id in vessel_ids))
-        if on_step is not None:
-            on_step(index, dict(states))
-        if index == steps:
+        if index == run_up_steps:
+            epoch = latest.sim_time_ns
+            wall_start = time.monotonic()
+            odometry_log.append(tuple(latest.odometry[models[vessel_id]] for vessel_id in vessel_ids))
+        if index >= run_up_steps:
+            recorded.append(tuple(states[vessel_id] for vessel_id in vessel_ids))
+            if on_step is not None:
+                on_step(index - run_up_steps, dict(states))
+        if index == last:
             break
         commands = _step_commands(clock, participants, vessels, states)
-        for _ in range(sub_steps):
-            actuation = {}
-            for vessel_id in vessel_ids:
-                hull = latest.odometry[models[vessel_id]]
-                actuation[models[vessel_id]] = autopilots[vessel_id].command(commands[vessel_id].heading, commands[vessel_id].speed, hull.observation(), control_dt)
-            latest = link.step(iterations, actuation)
-            late += len(latest.late)
-            odometry_log.append(tuple(latest.odometry[models[vessel_id]] for vessel_id in vessel_ids))
+        latest, step_late, step_odometry = _control_steps(link, latest, models, autopilots, commands, sub_steps, iterations, control_dt)
+        late += step_late  # the run-up's too: a late command there moves the scenario's start
+        if index >= run_up_steps:
+            odometry_log.extend(step_odometry)
     return GzRunResult(
         vessel_ids=vessel_ids,
         dt=dt,
@@ -189,7 +200,36 @@ def run_gz_lockstep(
         epoch_sim_time_ns=epoch,
         wall_s=time.monotonic() - wall_start,
         run_record={},
+        run_up_steps=run_up_steps,
     )
+
+
+def _control_steps(
+    link: GzLockstepLink,
+    latest: Any,
+    models: Mapping[int, str],
+    autopilots: Mapping[int, TwinThrustAutopilot],
+    commands: Mapping[int, HeadingSpeedCommand],
+    sub_steps: int,
+    iterations: int,
+    control_dt: float,
+) -> Tuple[Any, int, List[Tuple[HullOdometry, ...]]]:
+    """The control steps of one scenario step: each autopilot turns its command and its hull's latest odometry into an actuation, then the world steps.
+
+    Returns the latest reading, how many thrusts were late, and every vessel's odometry after each control step.
+    """
+    vessel_ids = tuple(sorted(models))
+    late = 0
+    odometry: List[Tuple[HullOdometry, ...]] = []
+    for _ in range(sub_steps):
+        actuation = {}
+        for vessel_id in vessel_ids:
+            hull = latest.odometry[models[vessel_id]]
+            actuation[models[vessel_id]] = autopilots[vessel_id].command(commands[vessel_id].heading, commands[vessel_id].speed, hull.observation(), control_dt)
+        latest = link.step(iterations, actuation)
+        late += len(latest.late)
+        odometry.append(tuple(latest.odometry[models[vessel_id]] for vessel_id in vessel_ids))
+    return latest, late, odometry
 
 
 def _step_commands(clock: LockstepClock, participants: Mapping[int, LockstepParticipant], vessels: Mapping[int, ConcreteVessel], states: Mapping[int, ActorState]) -> Dict[int, HeadingSpeedCommand]:
@@ -254,6 +294,7 @@ def run_gz_custom(
     connect_timeout_s: float = 600.0,
     on_step: Optional[StepObserver] = None,
     hosting: Optional[StackHosting] = None,
+    run_up: Optional[RunUp] = None,
 ) -> GzRunResult:
     """Run every simulated vessel on a running Gazebo stack with the custom controller, through the registry.
 
@@ -265,6 +306,12 @@ def run_gz_custom(
     the autopilot's heading and speed every step. host and port reach the gz-transport actuator in the Gazebo
     container. dt defaults to the trajectory time step and steps to its timespan. The run seed is
     environment.seed.
+
+    run_up is the run-up the stack's world was generated from (run_up.with_run_up of these
+    trajectories and dt). A replay vessel follows it as the start of its reference; a vessel on
+    USV Navigation or MOOS-IvP follows it with a line-of-sight follower and is handed to its ASV
+    system at scenario time 0, whose parameters come from these trajectories. The run record says
+    how long it was and how far each vessel arrived from its initial state.
     """
     resolver = resolver or default_resolver()
     resolution = resolver.require_instance(simulation, attended=False, host=machine, steering_types=vessel_steering_types(trajectories.initial_scene.vessels))
@@ -273,6 +320,7 @@ def run_gz_custom(
         raise StackUnavailableError([f"run_gz_custom needs the custom control layer for every simulated vessel: {', '.join(wrong)}"])
     hosting = hosting or InProcessHosting()
     dt = float(trajectories.time_step) if dt is None else dt
+    run_up_steps = run_up_steps_of(run_up, dt)
     scene = trajectories.initial_scene
     models: Dict[int, str] = {}
     participants: Dict[int, LockstepParticipant] = {}
@@ -294,20 +342,21 @@ def run_gz_custom(
                 agent_name=agent_name,
                 asv_system=software,
                 adapter=resolution.chains[agent_id].asv_adapter,
-                trajectories=trajectories,
+                trajectories=reference_trajectories(trajectories, run_up, software),
                 dt=dt,
                 parameters=parameters.resolve(software, vessel, trajectories, dt),
             )
             dynamics = hull_dynamics(vessel, simulation.environment, preset_id=vessel_config.vessel_model_preset)
             if vessel_config.vessel_model_preset is not None:
                 presets[str(vessel.id)] = vessel_config.vessel_model_preset
-            participants[vessel.id], autopilots[vessel.id] = hosting.custom_control(request, AutopilotGains.from_dynamics(dynamics, vessel, control_dt))
+            participant, autopilots[vessel.id] = hosting.custom_control(request, AutopilotGains.from_dynamics(dynamics, vessel, control_dt))
+            participants[vessel.id] = handed_over(participant, vessel, software, run_up, LosWaypointFollower)
             thrusters[vessel.id] = thruster_constants(dynamics)
             models[vessel.id] = agent_name
             vessels[vessel.id] = vessel
         steps = steps if steps is not None else trajectories.steps_to_last_scene(dt)
         link.connect(connect_timeout_s)
-        result = run_gz_lockstep(link, models, participants, autopilots, vessels, thrusters, dt, steps, simulation.environment.seed, control_dt=control_dt, on_step=on_step)
+        result = run_gz_lockstep(link, models, participants, autopilots, vessels, thrusters, dt, steps, simulation.environment.seed, control_dt=control_dt, on_step=on_step, run_up_steps=run_up_steps)
     finally:
         link.close()
         hosting.close()
@@ -333,5 +382,7 @@ def run_gz_custom(
     }
     if presets:
         run_record["vessel_model_presets"] = presets  # by vessel id, where a vessel's model comes from a preset
+    if run_up is not None:
+        run_record["run_up"] = run_up.record(scene, dict(zip(result.vessel_ids, result.states[0])))
     run_record.update(parameters.record())  # usv_navigation and moos_ivp: each vessel's parameters, where a vessel runs one
     return dataclasses.replace(result, run_record=run_record)

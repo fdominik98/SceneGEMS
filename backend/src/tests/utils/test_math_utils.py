@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from utils.math_utils import calculate_heading, compute_angle, compute_start_point, find_center_and_radius, heading_diff, rotate_heading
+from utils.math_utils import calculate_heading, compute_angle, find_center_and_radius, heading_diff, rotate_heading
 
 
 class TestMathUtils(unittest.TestCase):
@@ -98,62 +98,6 @@ class TestMathUtils(unittest.TestCase):
         """Test calculate_heading with 45-degree northeast velocity."""
         heading = calculate_heading(np.array([1.0, 1.0]))
         self.assertAlmostEqual(heading, math.pi / 4)
-
-    def test_compute_start_point_basic(self):
-        """Test compute_start_point with basic parameters."""
-        position = (10, 5)
-        velocity = np.array([2.0, 0.0])  # Moving east; the velocity vector has the length of the speed
-        speed = 2.0
-        acceleration = 1.0
-
-        start_point = compute_start_point(position, velocity, speed, acceleration)
-
-        # Distance = v^2 / (2*a) = 4 / 2 = 2
-        # Start position = (10, 5) - (1, 0) * 2 = (8, 5)
-        expected_start = (8.0, 5.0)
-
-        self.assertAlmostEqual(start_point[0], expected_start[0])
-        self.assertAlmostEqual(start_point[1], expected_start[1])
-
-    def test_compute_start_point_diagonal(self):
-        """Test compute_start_point with diagonal movement."""
-        position = (0, 0)
-        velocity = np.array([2.0, 2.0])  # Moving northeast
-        speed = math.sqrt(8)  # |velocity| = sqrt(2^2 + 2^2)
-        acceleration = 1.0
-
-        start_point = compute_start_point(position, velocity, speed, acceleration)
-
-        # Distance = 8 / 2 = 4
-        # Start position = (0, 0) - (1, 1) / sqrt(2) * 4 = (-2 sqrt(2), -2 sqrt(2))
-        expected_start = (-2 * math.sqrt(2), -2 * math.sqrt(2))
-
-        self.assertAlmostEqual(start_point[0], expected_start[0])
-        self.assertAlmostEqual(start_point[1], expected_start[1])
-
-    def test_compute_start_point_zero_acceleration(self):
-        """Test compute_start_point with zero acceleration raises ValueError."""
-        position = (10, 5)
-        velocity = (1, 0)
-        speed = 2.0
-        acceleration = 0.0
-
-        with self.assertRaises(ValueError):
-            compute_start_point(position, velocity, speed, acceleration)
-
-    def test_compute_start_point_negative_acceleration(self):
-        """Test compute_start_point with negative acceleration raises ValueError."""
-        position = (10, 5)
-        velocity = (1, 0)
-        speed = 2.0
-        acceleration = -1.0
-
-        with self.assertRaises(ValueError):
-            compute_start_point(position, velocity, speed, acceleration)
-
-
-
-
 
     def test_heading_diff_same_angle(self):
         """Test heading_diff with same angles."""

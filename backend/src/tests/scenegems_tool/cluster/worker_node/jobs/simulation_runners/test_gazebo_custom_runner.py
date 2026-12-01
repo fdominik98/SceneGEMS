@@ -99,6 +99,18 @@ def test_the_world_and_the_models_go_to_the_job_folder(instances_folder, worker_
     assert "ArduPilotPlugin" not in model
 
 
+def test_the_world_places_the_vessels_at_their_run_ups_start(instances_folder, worker_node, make_job, head_on_trajectories):
+    """The vessels float at rest behind their initial states, the own ship west of its start at 0 m, the target east of its start at 3 km."""
+    job, _ = stack_for(worker_node, make_job, head_on_trajectories)
+    world = open(f"{worker_node.job_scope(job).folder}/gen/ocean_world.sdf", encoding="utf-8").read()
+    poses = [tuple(float(value) for value in pose.split()) for pose in re.findall(r"<pose>([^<]+)</pose>", world)]
+    own = next(pose for pose in poses if pose[0] < 0.0)
+    target = next(pose for pose in poses if pose[0] > 3000.0)
+    assert own[1] == 0.0 and target[1] == pytest.approx(0.0, abs=1e-9)
+    stored = Trajectories.from_dict(__import__("json").load(open(f"{worker_node.job_scope(job).folder}/gen/trajectories.json", encoding="utf-8")))
+    assert stored.initial_scene.vessels[0].id == 0 and stored.scene_list[0][stored.initial_scene.vessels[0]].x == pytest.approx(own[0]), "the stack's trajectories are the run-up's"
+
+
 def test_the_world_gets_the_payloads_wind(instances_folder, worker_node, make_job, head_on_trajectories):
     job, _ = stack_for(worker_node, make_job, head_on_trajectories, environment={"wind_vector": WIND})
     world = open(f"{worker_node.job_scope(job).folder}/gen/ocean_world.sdf", encoding="utf-8").read()
@@ -162,15 +174,22 @@ def fake_actuator(monkeypatch):
         connected["environments"].append(environment)
         return original_hull_dynamics(vessel, environment, preset_id)
 
+    original_run_up_of = gazebo_custom_runner.run_up_of
+
+    def recording_run_up_of(trajectories, instance, dt):
+        connected["run_up"] = original_run_up_of(trajectories, instance, dt)
+        return connected["run_up"]
+
     def link(host, port):
         connected["addresses"].append((host, port))
-        trajectories = gazebo_custom_runner.to_trajectories(connected["trajectories"])
-        fake = hull_link(trajectories, EnvironmentConfig.calm())
+        # The world generated from the run-up's trajectories has the vessels at rest at the run-up's start
+        fake = hull_link(connected["run_up"].trajectories, EnvironmentConfig.calm())
         connected["links"].append(fake)
         return fake
 
     monkeypatch.setattr(gz_lockstep_runner, "GzLockstepLink", link)
     monkeypatch.setattr(gz_lockstep_runner, "hull_dynamics", recording_hull_dynamics)
+    monkeypatch.setattr(gazebo_custom_runner, "run_up_of", recording_run_up_of)
     return connected
 
 
@@ -186,9 +205,12 @@ def custom_job(make_job, head_on_trajectories, fake_actuator, **fields):
 
 def test_the_runner_steps_the_world_on_the_gazebo_service(fake_actuator, make_job, head_on_trajectories):
     result = execute(custom_job(make_job, head_on_trajectories, fake_actuator), _quiet)
+    run_up = fake_actuator["run_up"]
     assert fake_actuator["addresses"] == [("gazebo", DEFAULT_PORT)] and fake_actuator["links"][0].closed
-    assert fake_actuator["links"][0].steps == 200, "20 scenario steps of ten control steps"
+    assert run_up.steps > 0 and fake_actuator["links"][0].steps == (run_up.steps + 20) * 10, "the run-up's steps and 20 scenario steps, of ten control steps each"
     assert result["steps"] == 20 and result["late_commands"] == 0
+    assert result["run_record"]["run_up"]["steps"] == run_up.steps
+    assert all(arrival["position_error_m"] < 1.0 and abs(arrival["speed_error"]) < 0.1 for arrival in result["run_record"]["run_up"]["arrival"].values()), "both hulls reach their initial states"
     assert result["state_digest"] == result["run_record"]["state_digest"]
     assert {"custom_controller_waypoint_follower", "gz_transport_actuator"} <= set(result["run_record"]["specs"])
     assert result["run_record"]["repeatability_tier"] == "bounded"
@@ -203,8 +225,8 @@ def test_the_same_payload_gives_the_same_digest(fake_actuator, make_job, head_on
 def test_the_hull_dynamics_see_the_payloads_environment(fake_actuator, make_job, head_on_trajectories):
     """The autopilot gains come from the hull the generated world floats, so they take the same wind."""
     result = execute(custom_job(make_job, head_on_trajectories, fake_actuator, environment={"wind_vector": WIND}, seed=5), _quiet)
-    # the runner's two hulls; the fake link builds its own calm hulls too
-    assert sum([float(component) for component in environment.wind_vector] == WIND for environment in fake_actuator["environments"]) == 2
+    # the runner's two hulls and the run-up's two; the fake link builds its own calm hulls too
+    assert sum([float(component) for component in environment.wind_vector] == WIND for environment in fake_actuator["environments"]) == 4
     assert result["run_record"]["environment"] == {"wind_vector": WIND, "waves": None, "seed": 5}
 
 
@@ -231,19 +253,25 @@ def test_usv_navigation_takes_the_named_vessel_and_its_parameters(fake_actuator,
 def test_moos_ivp_steers_the_own_ship_through_its_controller(fake_actuator, make_job, head_on_trajectories):
     """The helm lives only in its container, so the run steps the layers' servers on the loopback interface, with the tests' helm in MOOS-IvP's place."""
     from scenegems_tool.cluster.worker_node.jobs.simulation_runners.gazebo_custom_runner import GazeboCustomSimulationPayload, _instance
+    from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_server import BASE_TIME, LEAD_IN_S
     from tests.scenegems_tool.vessel_stack.asv_system.moos_ivp.fake_helm import FakeHelm
     from tests.scenegems_tool.vessel_stack.loopback_stack import loopback_hosting
 
     FakeHelm.started.clear()
     job = custom_job(make_job, head_on_trajectories, fake_actuator, mode="moos_ivp", moos_ivp={"avoidance": "cpa"})
-    with loopback_hosting(_instance(GazeboCustomSimulationPayload.model_validate(job.payload))[1]) as hosting:
+    with loopback_hosting(_instance(GazeboCustomSimulationPayload.model_validate(job.payload))[2]) as hosting:
         result = execute(job, _quiet, hosting=hosting)
     record = result["run_record"]
     assert "moos_ivp_custom_controller_input" in record["specs"] and "custom_controller_waypoint_follower" in record["specs"]
     assert set(record["moos_ivp"]) == {"0"} and record["moos_ivp"]["0"]["avoidance"] == "cpa"
     assert sorted(record["participant_seeds"]) == ["moos_ivp/0", "replay/1"]
     (helm,) = FakeHelm.started
-    assert len(helm.passes) == result["steps"] == 20 and "Behavior = BHV_AvoidCollision" in helm.behaviours
+    assert "Behavior = BHV_AvoidCollision" in helm.behaviours
+    # Handed over at scenario time 0, at speed at its initial position: one pass a step until it reaches its goal 160 m ahead, then nothing is left to decide
+    times = [moos_time for moos_time, _ in helm.passes]
+    assert times == [BASE_TIME + LEAD_IN_S + index for index in range(len(times))] and 10 < len(times) < result["steps"] == 20
+    first = dict((name, value) for name, value in helm.passes[0][1] if name in ("NAV_X", "NAV_SPEED"))
+    assert abs(first["NAV_X"]) < 1.0 and abs(first["NAV_SPEED"] - 8.0) < 0.1
     with pytest.raises(RuntimeError, match="MOOS-IvP runs only in its container"):
         execute(job, _quiet)
 

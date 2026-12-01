@@ -53,8 +53,8 @@ def scenario_trajectories(file_content: str) -> Trajectories:
     # hid the actual cause of every failed scenario load.
     if isinstance(raw_data, dict) and raw_data.get("trajectories") is not None:
         trajectory_data: TrajectoryData = TrajectoryData.from_payload(raw_data)
-        trajectory_builder = TrajectoryBuilder(trajectory_data.trajectories.time_step, trajectory_data.trajectories.scene_list).convert_to_time_step(ONE_SECOND)
-        trajectory_builder = trajectory_builder.simulate_acceleration_from_zero().shift_positions_to_zero()
+        # As it was planned: the simulation runners give the vessels their run-up before the first scene (vessel_stack/run_up.py)
+        trajectory_builder = TrajectoryBuilder(trajectory_data.trajectories.time_step, trajectory_data.trajectories.scene_list).convert_to_time_step(ONE_SECOND).shift_positions_to_zero()
     else:
         # A bare scene is a scenario of its initial scene only. The trajectories come from a
         # trajectory generator (monitor-guided planner or straight); the workbench never appends any.

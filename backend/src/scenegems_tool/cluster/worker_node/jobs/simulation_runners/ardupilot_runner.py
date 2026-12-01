@@ -20,6 +20,12 @@ runner does not stop early, so the monitor has no early stop here. A step's scen
 vessels' observed states plus the static obstacles at their initial state, as in the run's
 trajectories (include_trajectories).
 
+Every run has a run-up before scenario time 0 (vessel_stack/run_up.py): the stack places the
+vessels at rest behind their initial states, and they reach the initial scene at speed, so the
+monitor, the frames and the returned trajectories start at the generated scenario. On the gazebo
+layer the run-up follows what each generated hull can do, on ardupilot_sim its type's max
+acceleration, which SITL is given as ATC_ACCEL_MAX.
+
 The generated files reach SITL and Gazebo through the runtime assets volume, so the caller
 must run where that volume is mounted at RUNTIME_ASSETS_FOLDER: the simulation subsystem's container
 (vessel_job_stack.py).
@@ -119,27 +125,43 @@ class ArduPilotSimulationPayload(ProtocolModel):
 PAYLOAD_MODEL = ArduPilotSimulationPayload
 
 
+def run_up_of(trajectories: Any, instance: Any, dt: float) -> Any:
+    """The run-up of a run (vessel_stack/run_up.py): from each vessel's generated hull on a Gazebo world, from its type's max acceleration on SITL's own physics."""
+    from scenegems_tool.vessel_stack.run_up import hull_acceleration, type_acceleration, with_run_up
+    from scenegems_tool.vessel_stack.simulation_layers.gazebo.gz_lockstep_runner import hull_dynamics
+
+    if instance.simulation_layer != SimulationLayerId.GAZEBO:
+        return with_run_up(trajectories, dt, type_acceleration)
+
+    def acceleration_of(vessel: Any) -> Any:
+        config = instance.vessels.get(str(vessel.id))
+        return hull_acceleration(vessel, hull_dynamics(vessel, instance.environment, preset_id=config.vessel_model_preset if config is not None else None))
+
+    return with_run_up(trajectories, dt, acceleration_of)
+
+
 def _instance(payload: ArduPilotSimulationPayload):
-    """The trajectories and the instance of the payload's run; ValueError when own_ship_id names no vessel."""
+    """The trajectories, the run-up and the instance of the payload's run; ValueError when own_ship_id names no vessel."""
     from scenegems_tool.vessel_stack.contracts.vessel_stack_config import EnvironmentConfig
-    from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_lockstep_runner import mavlink_instance
+    from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_lockstep_runner import lockstep_dt, mavlink_instance
 
     trajectories = to_trajectories(payload.trajectories)
     asv_system = own_ship_asv_system(payload, trajectories.initial_scene)
     instance = mavlink_instance(trajectories, SimulationLayerId(payload.simulation_layer.value), asv_system, environment=EnvironmentConfig.calm(seed=payload.seed), speedup=payload.speedup)
-    return trajectories, instance
+    dt = lockstep_dt(trajectories.time_step) if payload.dt is None else payload.dt
+    return trajectories, run_up_of(trajectories, instance, dt), instance
 
 
 def build_job_stack(job: JobSpec, worker_node: WorkerNodeContext, payload: ArduPilotSimulationPayload) -> RunPod:
-    """The job's stack: SITL and an ASV system container per vessel, Gazebo on the gazebo layer, and the runner."""
+    """The job's stack: SITL and an ASV system container per vessel, Gazebo on the gazebo layer, and the runner; the vessels start at their run-up's start."""
     from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_lockstep_runner import lockstep_dt
 
     try:
-        trajectories, instance = _instance(payload)
+        trajectories, run_up, instance = _instance(payload)
         own_ship_parameters(payload, trajectories, lockstep_dt(trajectories.time_step) if payload.dt is None else payload.dt)  # refused here, before the stack starts
     except ValueError as error:
         raise JobFailed(f"Simulation payload rejected: {error}", retryable=False) from error
-    return build_vessel_job_stack(job, worker_node, instance, trajectories, payload.geofence.to_geofence(), monitored=payload.monitor == SimulationMonitor.LIVE)
+    return build_vessel_job_stack(job, worker_node, instance, run_up.trajectories, payload.geofence.to_geofence(), monitored=payload.monitor == SimulationMonitor.LIVE)
 
 
 def run(job: JobSpec, worker_node: WorkerNodeContext, report: JobReport, payload: ArduPilotSimulationPayload, cancel: Optional[threading.Event] = None) -> JobResultData:
@@ -226,7 +248,7 @@ def execute(job: JobSpec, payload: ArduPilotSimulationPayload, status: StatusCal
     from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_lockstep_runner import lockstep_dt, run_mavlink_stack
     from scenegems_tool.vessel_stack.hosting import in_stack_hosting
 
-    trajectories, instance = _instance(payload)
+    trajectories, run_up, instance = _instance(payload)
     dt = lockstep_dt(trajectories.time_step) if payload.dt is None else payload.dt
     parameters = own_ship_parameters(payload, trajectories, dt)
     steps = trajectories.steps_to_last_scene(dt)
@@ -235,7 +257,7 @@ def execute(job: JobSpec, payload: ArduPilotSimulationPayload, status: StatusCal
     if observation is not None:
         observer = observation.observer(frame_builder(job.job_id, trajectories, dt, monitor), dt, last_index=steps, pace=False, stride_speed=float(payload.speedup))
     on_step = step_observer(trajectories, monitor, observer)
-    status(f"connecting to SITL for the {payload.mode.value} run" + (" with the live monitor" if monitor is not None else ""))
+    status(f"connecting to SITL for the {payload.mode.value} run" + (" with the live monitor" if monitor is not None else "") + f", after a run-up of {run_up.duration_s:g} s")
     result = run_mavlink_stack(
         trajectories,
         instance,
@@ -247,6 +269,7 @@ def execute(job: JobSpec, payload: ArduPilotSimulationPayload, status: StatusCal
         usv_navigation_parameters=parameters.get(AsvSystemId.USV_NAVIGATION),
         moos_ivp_parameters=parameters.get(AsvSystemId.MOOS_IVP),
         hosting=hosting or in_stack_hosting(),
+        run_up=run_up,
     )
     status("run finished", 1.0)
     data: JobResultData = {

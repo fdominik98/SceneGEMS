@@ -20,6 +20,7 @@ from scenegems_tool.vessel_stack.control_layers.ardupilot.mavlink_lockstep_runne
 )
 from scenegems_tool.vessel_stack.registry.catalog import build_registry
 from scenegems_tool.vessel_stack.registry.resolver import StackResolver, StackUnavailableError
+from scenegems_tool.vessel_stack.run_up import type_acceleration, with_run_up
 from tests.scenegems_tool.vessel_stack.control_layers.ardupilot.fake_sitl import FakeLink, StuckLink
 from tests.scenegems_tool.vessel_stack.scenarios import GEOFENCE, encounter_trajectories, straight_trajectories
 
@@ -362,3 +363,53 @@ class TestRunMavlinkReplay:
             vessel.adapter_ids = ()
         with pytest.raises(StackUnavailableError, match="interactive only"):
             run_mavlink_stack(straight, instance, GEOFENCE, resolver=resolver)
+
+
+def run_up_start(run_up):
+    """The fake SITL vessels at rest at their run-up's start, where the stack generated from the run-up's trajectories puts their homes."""
+    scene = run_up.trajectories.initial_scene
+    return {vessel.id: (scene[vessel].x, scene[vessel].y) for vessel in scene.vessels}
+
+
+class TestRunUp:
+    @pytest.fixture
+    def resolver(self):
+        registry = build_registry()
+        registry.bind_runtime("replay_mavlink_lockstep", lambda: FakeLink)
+        registry.bind_runtime("usv_navigation_mavlink_lockstep", lambda: FakeLink)
+        return StackResolver(registry)
+
+    def test_the_run_up_comes_before_scenario_time_0(self):
+        trajectories = encounter_trajectories("head_on", 40)
+        run_up = with_run_up(trajectories, 1.0, type_acceleration)
+        FakeLink.start_positions = run_up_start(run_up)
+        links, followers, vessels = build_run(run_up.trajectories)
+        seen = []
+        result = run_mavlink_lockstep(links, followers, vessels, 1.0, 30, run_seed=0, on_step=lambda index, samples: seen.append(index), run_up_steps=run_up.steps)
+        assert result.run_up_steps == run_up.steps and result.steps == 30 and seen == list(range(31))
+        assert (result.epoch_boot_ms[0] - run_up.steps * 1000) % int(START_QUANTUM_S * 1000) == 0, "the run-up starts on the quantum, scenario time 0 a run-up later"
+        for step, observed in enumerate(result.states):
+            assert all(sample.boot_ms - epoch == step * 1000 for epoch, sample in zip(result.epoch_boot_ms, observed))
+        for vessel, sample in zip(trajectories.initial_scene.vessels, result.states[0]):
+            initial = trajectories.initial_scene[vessel]
+            assert np.hypot(sample.state.x - initial.x, sample.state.y - initial.y) < 20.0 and sample.state.speed == pytest.approx(initial.speed, abs=0.5)
+
+    def test_run_mavlink_stack_hands_the_own_ship_to_usv_navigation_at_scenario_time_0(self, resolver):
+        trajectories = encounter_trajectories("head_on", 30)
+        run_up = with_run_up(trajectories, 1.0, type_acceleration)
+        FakeLink.start_positions = run_up_start(run_up)
+        instance = mavlink_instance(trajectories, SimulationLayerId.ARDUPILOT_SIM, {0: AsvSystemId.USV_NAVIGATION})
+        result = run_mavlink_stack(trajectories, instance, GEOFENCE, resolver=resolver, steps=30, run_up=run_up)
+        record = result.run_record
+        assert set(record["participant_seeds"]) == {"usv_navigation/0", "replay/1"}
+        assert record["usv_navigation"]["0"]["goal"] == [trajectories.state_list(trajectories.initial_scene.vessels[0])[-1].x, 0.0], "its parameters come from the generated trajectories"
+        assert (record["run_up"]["steps"], set(record["run_up"]["arrival"])) == (run_up.steps, {"0", "1"})
+        assert all(arrival["position_error_m"] < 20.0 for arrival in record["run_up"]["arrival"].values())
+        assert result.steps == 30 and result.states[-1][0].state.x > result.states[0][0].state.x, "the own ship heads for its goal"
+
+    def test_an_attended_run_has_no_run_up(self, resolver):
+        trajectories = encounter_trajectories("head_on", 30)
+        with pytest.raises(ValueError, match="an attended run has no run-up"):
+            run_mavlink_stack(
+                trajectories, mavlink_instance(trajectories, SimulationLayerId.ARDUPILOT_SIM), GEOFENCE, resolver=resolver, attended=True, run_up=with_run_up(trajectories, 1.0, type_acceleration)
+            )
