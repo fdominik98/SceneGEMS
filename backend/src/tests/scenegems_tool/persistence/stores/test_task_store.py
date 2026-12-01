@@ -5,8 +5,8 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from scenegems_tool.persistence.database import transaction
-from scenegems_tool.persistence.schema import CampaignClassRow, CampaignClassState, PipelineStage, StepKind, TaskState, TaskStep, VerdictState
-from scenegems_tool.persistence.stores import ClassCounts, ClassStateConflict, TaskConflict, UnknownClass, UnknownTask
+from scenegems_tool.persistence.schema import CampaignClassRow, CampaignClassState, MonitorImplementation, PipelineStage, StepKind, TaskState, TaskStep, VerdictState
+from scenegems_tool.persistence.stores import ClassCounts, ClassStateConflict, NewVerdict, TaskConflict, UnknownClass, UnknownTask
 from scenegems_tool.persistence.stores.campaign_records import path_key, task_path
 from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, TaskOutputFilter
 from tests.scenegems_tool.persistence.stores.builders import make_class_spec, make_submission, sha256_of
@@ -394,6 +394,32 @@ def test_a_step_is_narrowed_by_monitor_result_run_and_sensitivity(stores, step_o
     assert paths(SIMULATION, run_index=1) == [(CLASS_A, "0/0/1.0")]
     assert paths(SIMULATION, sensitive=False) == [(CLASS_A, "0/0/0.0"), (CLASS_A, "0/0/1.0")] and paths(SIMULATION, sensitive=True) == []
     assert paths(SCENE, retried=True) == [] and len(paths(SCENE, retried=False)) == 4
+
+
+def test_a_step_is_narrowed_to_the_tasks_that_failed_every_or_any_named_rule(stores, step_outputs):
+    campaign_id = step_outputs.campaign_id
+    # b0's scene: a failed rule without a relation, and a vessel's own rule under its self relation
+    stores.results.add_verdict(
+        NewVerdict(task_id=step_outputs.b0.task_id, run_index=0, state=VerdictState.FAILED, monitor=MonitorImplementation.POST_HOC, failed_rules=("rule_2", "os - os: rule_17"), step=StepKind.SCENE)
+    )
+
+    def paths(step, **narrowed):
+        listed = stores.tasks.list_task_outputs(campaign_id, step, narrowed=TaskOutputFilter(**narrowed))
+        assert stores.tasks.count_task_outputs(campaign_id, step, narrowed=TaskOutputFilter(**narrowed)) == len(listed)
+        return [(output.task.class_id, output.task.path) for output in listed]
+
+    trajectory, run0 = [(CLASS_A, "0/0")], [(CLASS_A, "0/0/0.0")]
+    assert paths(TRAJECTORIES, failed_rules=["rule_13"]) == trajectory, "failed on two pairs, listed once"
+    assert paths(TRAJECTORIES, failed_rules=["rule_13", "rule_16"]) == trajectory
+    assert paths(TRAJECTORIES, failed_rules=["rule_13", "rule_8"]) == [], "every named rule by default"
+    assert paths(TRAJECTORIES, failed_rules=["rule_13", "rule_8"], rule_match="any") == trajectory
+    assert paths(TRAJECTORIES, failed_rules=["rule_8", "rule_9"], rule_match="any") == []
+    assert paths(SIMULATION, failed_rules=["rule_8"]) == run0
+    assert paths(SIMULATION, failed_rules=["OS_0 - TS_1: rule_8"]) == [], "a rule is named without its relation"
+    assert paths(SIMULATION, failed_rules=["rule_8"], verdicts=[VerdictState.PASSED]) == []
+    assert paths(SCENE, failed_rules=["rule_2"]) == [(CLASS_B, "0")], "the tasks without a verdict drop out"
+    assert paths(SCENE, failed_rules=["rule_2", "rule_17"]) == [(CLASS_B, "0")]
+    assert len(paths(SCENE, failed_rules=[])) == 4 and TaskOutputFilter(failed_rules=[]).is_empty and not TaskOutputFilter(failed_rules=["rule_2"]).is_empty
 
 
 def test_a_step_is_sorted_by_monitor_result_with_the_path_as_the_tie_break(stores, step_outputs):

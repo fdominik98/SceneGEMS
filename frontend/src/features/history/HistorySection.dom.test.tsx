@@ -404,7 +404,7 @@ describe("Campaign History in the DOM", () => {
     await waitFor(() => expect(taskReads().at(-1)?.query.get("monitor_result")).toBeNull());
   });
 
-  it("sums a step up in a line of findings, and a failed rule narrows the tasks to the failed ones", async () => {
+  it("sums a step up in a line of findings, and a failed rule's chip narrows the tasks to those that failed it until it is pressed again", async () => {
     const user = userEvent.setup();
     findings = sampleFindings({ tasks: { complete: 5, dropped: 1 }, tries: { count: 8, tasks_retried: 2 }, durations_s: { median: 12, p90: 90 } });
     entryConfig = { trajectories: { monitor: "post_hoc" } };
@@ -412,9 +412,90 @@ describe("Campaign History in the DOM", () => {
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     const line = await screen.findByLabelText("Findings of the step");
     expect(line).toHaveTextContent("6 tasks (5 complete, 1 dropped); 2 tasks retried, 8 tries in all; a try runs 12 s (9 of 10 within 1 min 30 s); monitor: 3 passed, 2 failed");
-    await user.click(within(line).getAllByRole("button")[0]);
-    await waitFor(() => expect(calls.some((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.get("monitor_result") === "failed")).toBe(true));
-    expect(screen.getByRole("combobox", { name: "Monitor result" })).toHaveValue("failed");
+    const chip = within(line).getByRole("button", { name: "rule_15 (2)" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
+    await user.click(chip);
+    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual(["rule_15"]));
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Failed rules: 1/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Monitor result" })).toHaveValue("any");
+    await user.click(chip);
+    await waitFor(() => expect(taskReads().at(-1)?.query.has("failed_rule")).toBe(false));
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("narrows the tasks to those that failed every ticked rule, or any of them, and puts the ticked rules first", async () => {
+    const user = userEvent.setup();
+    const giveWay = "Rule 16: Give-Way Vessel Takes Early and Substantial Action (ts1)";
+    findings = sampleFindings({
+      failed_rules: [
+        { rule: "rule_15", count: 2, first_failure_time_s: { min: 12.5, median: 20.1 } },
+        { rule: giveWay, count: 1, first_failure_time_s: { min: 61, median: 61 } },
+      ],
+    });
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    // The pair failed four rules: the summary shows three, and the give-way rule is the fourth
+    const failedRules = ["os - ts1: rule_15", "os - ts1: rule_3", "os - ts1: rule_4", `os - ts1: ${giveWay}`];
+    outputs = [sampleTrajectoryTask({ verdict: sampleMonitorVerdict({ failed_rules: failedRules }) })];
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    const ruleItems = () => [...document.querySelectorAll(".history-monitor-pair--failed .history-monitor-rules li")].map((item) => [item.textContent, item.className]);
+    expect(await screen.findByText("and 1 more")).toBeInTheDocument();
+    const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
+
+    await user.click(screen.getByRole("button", { name: /^Failed rules/ }));
+    const panel = screen.getByRole("group", { name: "Failed rules" });
+    expect(within(panel).getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([false, false]);
+    await user.click(within(panel).getByRole("checkbox", { name: `${giveWay}, failed in 1 task` }));
+    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual([giveWay]));
+    expect(ruleItems()[0]).toEqual([giveWay, "history-monitor-rule--chosen"]);
+
+    await user.click(within(panel).getByRole("checkbox", { name: "rule_15, failed in 2 tasks" }));
+    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual([giveWay, "rule_15"]));
+    expect(taskReads().at(-1)?.query.get("failed_rule_match")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Failed rules: all of 2/ })).toBeInTheDocument();
+    expect(ruleItems().slice(0, 2)).toEqual([
+      ["rule_15", "history-monitor-rule--chosen"],
+      [giveWay, "history-monitor-rule--chosen"],
+    ]);
+
+    await user.click(within(panel).getByRole("radio", { name: "any ticked rule" }));
+    await waitFor(() => expect(taskReads().at(-1)?.query.get("failed_rule_match")).toBe("any"));
+    expect(screen.getByRole("button", { name: /^Failed rules: any of 2/ })).toBeInTheDocument();
+    expect(screen.queryByText(/The control node did not narrow/)).not.toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Clear the rules" }));
+    await waitFor(() => expect(taskReads().at(-1)?.query.has("failed_rule")).toBe(false));
+    expect(screen.getByRole("button", { name: /^Failed rules$/ })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Failed rules" })).not.toBeInTheDocument();
+  });
+
+  it("clears the failed rules with Show all, and says when the control node did not narrow by them", async () => {
+    const user = userEvent.setup();
+    findings = sampleFindings();
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    // A control node from before the filter ignores failed_rule: the passed task comes back with it
+    outputs = [sampleTrajectoryTask({ verdict: { state: "passed", failed_rules: [] } })];
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByText("incomplete");
+    await user.click(within(screen.getByLabelText("Findings of the step")).getByRole("button", { name: "rule_15 (2)" }));
+    expect(await screen.findByText(/The control node did not narrow the tasks by failed rule/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    await waitFor(() => expect(screen.queryByText(/The control node did not narrow the tasks by failed rule/)).not.toBeInTheDocument());
+    expect(calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step")).at(-1)?.query.has("failed_rule")).toBe(false);
+  });
+
+  it("leaves the failed rule filter out of a step whose findings list no failed rule", async () => {
+    findings = sampleFindings({ verdicts: { passed: 5, failed: 0, unmonitored: 0 }, failed_rules: [] });
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    renderSection();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByLabelText("Findings of the step");
+    expect(screen.getByRole("combobox", { name: "Monitor result" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Failed rules/ })).not.toBeInTheDocument();
   });
 
   it("opens a task from its step's table and comes back to the entry", async () => {

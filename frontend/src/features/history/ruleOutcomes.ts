@@ -56,3 +56,19 @@ export function splitFailedRule(text: string): { relation: string | null; rule: 
   }
   return { relation: text.slice(0, at), rule: text.slice(at + 2) };
 }
+
+/**
+ * The rule a failed rule text names as the control node counts it in a step's findings and narrows the step's tasks by
+ * it: the text after the first `: `, all of it without one. The verdicts the control node writes always start with the
+ * relation, so this is `splitFailedRule`'s rule for them.
+ */
+export function failedRuleName(text: string): string {
+  const at = text.indexOf(": ");
+  return at < 0 ? text : text.slice(at + 2);
+}
+
+/** Whether a verdict's failed rules hold every chosen rule ("all") or one of them ("any"), on any vessel pair. */
+export function failsChosenRules(failedRules: readonly string[], chosen: readonly string[], match: "all" | "any"): boolean {
+  const failed = new Set(failedRules.map(failedRuleName));
+  return match === "any" ? chosen.some((rule) => failed.has(rule)) : chosen.every((rule) => failed.has(rule));
+}

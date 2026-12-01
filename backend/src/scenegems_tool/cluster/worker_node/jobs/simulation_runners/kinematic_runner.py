@@ -38,7 +38,7 @@ from scenegems_tool.cluster.worker_node.jobs.runner_container import StatusCallb
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.vessel_job_stack import build_vessel_job_stack
 from scenegems_tool.cluster.worker_node.launchers.per_job.run_pod import RunPod
 from scenegems_tool.cluster.worker_node.worker_node_context import WorkerNodeContext
-from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import MoosIvpParameters
+from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import DEFAULT_BEHAVIOUR_OPTIONS, MoosIvpParameters
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import parameters_for as moos_ivp_parameters_for
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_parameters import DEFAULT_PRESCRIBED_TIME_S, UsvNavigationParameters
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
@@ -111,7 +111,10 @@ class MoosIvpPayload(ProtocolModel):
     """Values of MoosIvpParameters that replace the SceneGEMS defaults of a scene (MoosIvpParameters.from_reference).
 
     Every field is optional: one that is left out keeps the value derived from the scene, so a payload
-    may name the avoidance behaviour alone. Absent fields are left out of the JSON.
+    may name the avoidance behaviour alone. Absent fields are left out of the JSON. behaviour_options
+    are added to the defaults of the avoidance behaviour (DEFAULT_BEHAVIOUR_OPTIONS), an option of the
+    same name replacing the default. A min_util_cpa_dist or max_util_cpa_dist that is given applies to
+    every contact, in place of the distances the scene derives per contact.
     """
 
     goal: Optional[Tuple[float, float]] = None
@@ -124,7 +127,7 @@ class MoosIvpPayload(ProtocolModel):
     pwt_inner_dist: Optional[float] = Field(default=None, gt=0.0)
     completed_dist: Optional[float] = Field(default=None, gt=0.0)
     capture_radius: Optional[float] = Field(default=None, gt=0.0)
-    behaviour_options: Optional[Dict[str, str]] = None  # further parameter lines of the avoidance behaviour, by name
+    behaviour_options: Optional[Dict[str, str]] = None  # further parameter lines of the avoidance behaviour, by name, over its defaults
 
     @model_validator(mode="after")
     def _given_values_agree(self) -> "MoosIvpPayload":
@@ -148,8 +151,13 @@ class MoosIvpPayload(ProtocolModel):
     def apply(self, defaults: MoosIvpParameters) -> MoosIvpParameters:
         """The scene's defaults with this payload's values in their place; ValueError when the result contradicts itself."""
         given = {name: getattr(self, name) for name in type(self).model_fields if getattr(self, name) is not None}
-        if "behaviour_options" in given:
-            given["behaviour_options"] = tuple(sorted(given["behaviour_options"].items()))
+        if "avoidance" in given or "behaviour_options" in given:
+            avoidance = given.get("avoidance", defaults.avoidance)
+            options = dict(defaults.behaviour_options if avoidance == defaults.avoidance else DEFAULT_BEHAVIOUR_OPTIONS[avoidance])
+            options.update(given.get("behaviour_options") or {})
+            given["behaviour_options"] = tuple(sorted(options.items()))
+        if "min_util_cpa_dist" in given or "max_util_cpa_dist" in given:
+            given["contact_cpa_dists"] = ()
         return dataclasses.replace(defaults, **given)
 
 

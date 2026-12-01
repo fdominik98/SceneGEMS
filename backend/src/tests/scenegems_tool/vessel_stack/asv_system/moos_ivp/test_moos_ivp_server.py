@@ -161,6 +161,16 @@ class TestNavigator:
         assert posts[5][1].startswith("NAME=c2,") and "LENGTH=30.00" in posts[5][1], "contacts in actor order; one without a length of its own gets the own ship's"
         assert posts[6] == ("CONTACT_INFO", "name=c2 # contact=c2"), "only the contact within completed_dist gets its avoidance behaviour"
 
+    def test_a_contact_with_distances_of_its_own_is_spawned_with_them(self):
+        """The helm sets every name=value of the spawn string on the new behaviour; a contact without values keeps the template's."""
+        subject = navigator(contact_cpa_dists={"2": {"encounter": "HEAD_ON", "min_util_cpa_dist": 290.0, "max_util_cpa_dist": 410.0}})
+        subject.step(0.0, self.OWN, {1: (1000.0, 0.0, 8.0, math.pi), 2: (900.0, 0.0, 0.0, 0.0)})
+        (posts,) = subject.helm.posted
+        assert [value for name, value in posts if name == "CONTACT_INFO"] == [
+            "name=c1 # contact=c1",
+            "name=c2 # contact=c2 # min_util_cpa_dist=290.0 # max_util_cpa_dist=410.0",
+        ]
+
     def test_a_contact_is_alerted_once_while_it_stays_and_again_when_it_comes_back(self):
         subject = navigator()
         ranges = [2000.0, 1600.0, 1000.0, 1700.0, 1814.0, 1816.0, 1700.0, 1600.0]

@@ -123,14 +123,23 @@ def _moos_ivp_parameters() -> List[Dict[str, Any]]:
 
 
 def _derived_moos_ivp() -> str:
-    from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import CAPTURE_RADIUS_LENGTHS, COMPLETED_DISTANCE_FACTOR, MAX_UTILITY_CPA_RADII
+    from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import (
+        AVOIDANCE_COLREGS,
+        CAPTURE_RADIUS_LENGTHS,
+        COMPLETED_DISTANCE_FACTOR,
+        DEFAULT_BEHAVIOUR_OPTIONS,
+        FULL_UTILITY_MARGIN_RADII,
+    )
 
+    options = ", ".join(f"{name} = {value}" for name, value in DEFAULT_BEHAVIOUR_OPTIONS[AVOIDANCE_COLREGS])
     return (
         "Every value left out is each scene's own: avoidance is colregs, goal the end of the generated trajectory, speed the own ship's reference speed at the start "
-        "(capped at its maximum speed, which is max_speed), min_util_cpa_dist the largest safety radius in the scene, "
-        f"max_util_cpa_dist {MAX_UTILITY_CPA_RADII:g} times that, pwt_outer_dist the largest visibility distance between the own ship and another actor "
-        f"(at least twice max_util_cpa_dist), pwt_inner_dist half of pwt_outer_dist, completed_dist {COMPLETED_DISTANCE_FACTOR:g} times pwt_outer_dist "
-        f"and capture_radius {CAPTURE_RADIUS_LENGTHS:g} vessel lengths. A value that is given replaces the scene's and applies to every case."
+        "(capped at its maximum speed, which is max_speed). Each contact gets its own min_util_cpa_dist, the farthest edge of the safety domains the COLREGS monitor "
+        "gives the pair in its encounter at the start (head-on, crossing, overtaking or none), never less than the larger safety radius, and its own max_util_cpa_dist, "
+        f"{FULL_UTILITY_MARGIN_RADII:g} safety radius beyond that; min_util_cpa_dist and max_util_cpa_dist are the largest of them. pwt_outer_dist is the largest visibility "
+        f"distance between the own ship and another actor (at least twice max_util_cpa_dist), pwt_inner_dist half of pwt_outer_dist, completed_dist {COMPLETED_DISTANCE_FACTOR:g} "
+        f"times pwt_outer_dist and capture_radius {CAPTURE_RADIUS_LENGTHS:g} vessel lengths. The colregs behaviour gets {options}; behaviour_options are added to that. "
+        "A value that is given replaces the scene's and applies to every case, and a given min_util_cpa_dist or max_util_cpa_dist to every contact."
     )
 
 

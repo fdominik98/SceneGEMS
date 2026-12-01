@@ -480,6 +480,26 @@ def test_the_tasks_of_a_step_are_narrowed_by_retries_monitor_result_run_and_sens
     assert client.get(path, params={"step": "scene_generation", "monitor_result": "bogus"}).status_code == 422
 
 
+def test_the_tasks_of_a_step_are_narrowed_to_those_that_failed_every_or_any_named_rule(client, worked):
+    campaign_id, _a0, _a1, _b0, simulations, _jobs = worked
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+
+    def rows(step, **params):
+        response = client.get(path, params={"step": step, **params})
+        assert response.status_code == 200, response.text
+        assert int(response.headers["x-total-count"]) == len(response.json())
+        return response.json()
+
+    assert [row["task_id"] for row in rows("simulation", failed_rule="rule_8")] == [simulations[0].task_id]
+    assert rows("simulation", failed_rule=["rule_8", "rule_13"]) == [], "every named rule by default"
+    assert rows("simulation", failed_rule=["rule_8", "rule_13"], failed_rule_match="all") == []
+    assert [row["task_id"] for row in rows("simulation", failed_rule=["rule_8", "rule_13"], failed_rule_match="any")] == [simulations[0].task_id]
+    assert [row["verdict"]["failed_rules"] for row in rows("trajectory_generation", failed_rule="rule_13")] == [["OS_0 - TS_1: rule_13"]]
+    assert rows("simulation", failed_rule="rule_99") == [] and rows("scene_generation", failed_rule="rule_8") == []
+    assert len(rows("simulation", failed_rule_match="any")) == 2, "a match without rules narrows nothing"
+    assert client.get(path, params={"step": "simulation", "failed_rule": "rule_8", "failed_rule_match": "some"}).status_code == 422
+
+
 def test_the_tasks_of_a_step_are_sorted_with_the_tasks_without_the_value_last(client, worked):
     campaign_id, a0, a1, b0, simulations, _jobs = worked
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
@@ -499,7 +519,7 @@ def test_the_tasks_of_a_step_are_sorted_with_the_tasks_without_the_value_last(cl
 def test_filters_and_sorts_need_a_step(client, worked):
     campaign_id = worked[0]
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
-    for params in ({"retried": "true"}, {"monitor_result": "failed"}, {"run_index": 0}, {"sensitive": "true"}, {"sort": "runtime"}, {"order": "desc"}):
+    for params in ({"retried": "true"}, {"monitor_result": "failed"}, {"failed_rule": "rule_8"}, {"run_index": 0}, {"sensitive": "true"}, {"sort": "runtime"}, {"order": "desc"}):
         refused = client.get(path, params=params)
         assert refused.status_code == 422 and "name the step" in refused.json()["detail"], params
     assert client.get(path).status_code == 200

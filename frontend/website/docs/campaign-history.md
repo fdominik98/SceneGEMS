@@ -57,9 +57,9 @@ Clicking a row opens the entry:
 
 ### The tasks of a step
 
-The tab of a step starts with one line of findings: the tasks by state, how many were retried and how many tries they took in all, how long a try runs (the median, and the time nine of ten tries stay within), and what the monitor found (passed, failed, not monitored). Under it are the rules that failed most, and the encounter types the vessel pairs met in. A click on a failed rule narrows the table to the tasks whose monitor result failed.
+The tab of a step starts with one line of findings: the tasks by state, how many were retried and how many tries they took in all, how long a try runs (the median, and the time nine of ten tries stay within), and what the monitor found (passed, failed, not monitored). Under it are the rules that failed most, and the encounter types the vessel pairs met in. A click on a failed rule narrows the table to the tasks that failed it; a second click takes the rule out of the filter again.
 
-The filter bar narrows the table by state and by monitor result (passed, failed, not monitored, none yet), keeps only the retried tasks, and sorts by task, runtime, tries, first failure or monitor result, ascending or descending. The control node applies filters and order, so they work over every page. **Show all** clears them.
+The filter bar narrows the table by state and by monitor result (passed, failed, not monitored, none yet), keeps only the retried tasks, and sorts by task, runtime, tries, first failure or monitor result, ascending or descending. On a monitored step whose tasks failed rules, **Failed rules** lists every rule that failed in the step with the number of tasks that failed it. Tick the rules to look at: the table keeps the tasks that failed **every ticked rule**, or, switched over, **any ticked rule**, on any vessel pair. In each task's monitor result summary the ticked rules come first and stand out. The control node applies filters and order, so they work over every page. **Show all** clears them. A control node from before the failed rule filter ignores it: the table then says so above the tasks.
 
 The table shows 20 tasks a page:
 

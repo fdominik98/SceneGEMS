@@ -8,7 +8,9 @@ those jobs, its end the last end, and its runtime the seconds between them once 
 attempt, comes from the job events (job_executions).
 
 The filters narrow a step's tasks by their verdict (monitor result: none for a task without one),
-their run (simulation), whether the verdict is sensitive and whether the task was retried. The
+the rules it failed (every named rule or any of them, on any relation; a verdict's failed rule reads
+"<relation>: <rule>" and the rule is named without its relation, as the findings name it), their run
+(simulation), whether the verdict is sensitive and whether the task was retried. The
 sorts order them by path (within the FEC), runtime, tries, first failure or monitor result, each
 way; tasks without the value come last either way, and ties keep the path order.
 """
@@ -16,7 +18,7 @@ way; tasks without the value come last either way, and ties keep the path order.
 from dataclasses import dataclass
 from typing import Collection, List, Literal, Optional, Union
 
-from sqlalchemy import Select, and_, case, extract, func, or_, select
+from sqlalchemy import Select, and_, case, exists, extract, func, or_, select
 
 from scenegems_tool.persistence.schema import CampaignTaskRow, JobRow, PipelineJobRow, PipelineStage, TaskState, TaskStep, VerdictRow, VerdictState
 
@@ -28,11 +30,13 @@ MAIN_STAGE_OF_STEP = {
     TaskStep.SIMULATION: PipelineStage.SIMULATE,
 }
 NO_VERDICT = "none"  # the monitor result filter value of a task without a verdict
+FAILED_RULE_SEPARATOR = ": "  # a verdict's failed rule reads "<relation>: <rule>"
 FINAL_STATES = (TaskState.COMPLETE, TaskState.DROPPED, TaskState.FAILED, TaskState.CANCELLED)
 
 TaskSort = Literal["path", "runtime", "tries", "first_failure", "monitor_result"]
 TASK_SORTS = ("path", "runtime", "tries", "first_failure", "monitor_result")
 VerdictFilter = Union[VerdictState, Literal["none"]]
+RuleMatch = Literal["all", "any"]  # a task failed every named rule, or at least one of them
 
 
 @dataclass(frozen=True)
@@ -43,10 +47,12 @@ class TaskOutputFilter:
     run_index: Optional[int] = None
     sensitive: Optional[bool] = None
     retried: Optional[bool] = None
+    failed_rules: Optional[Collection[str]] = None  # rule names without their relation; none or empty leaves the filter out
+    rule_match: RuleMatch = "all"
 
     @property
     def is_empty(self) -> bool:
-        return self.verdicts is None and self.run_index is None and self.sensitive is None and self.retried is None
+        return self.verdicts is None and self.run_index is None and self.sensitive is None and self.retried is None and not self.failed_rules
 
 
 NO_FILTER = TaskOutputFilter()
@@ -85,14 +91,27 @@ def try_columns(tries) -> list:
     ]
 
 
+def failed_rule_condition(rules: Collection[str]):
+    """The verdict failed one of the rules on some relation: an entry of its failed rules whose part after the first separator (all of it without one) is named."""
+    entries = func.jsonb_array_elements_text(VerdictRow.failed_rules).table_valued("value").alias("failed_rule")
+    at = func.strpos(entries.c.value, FAILED_RULE_SEPARATOR)
+    rule = case((at > 0, func.substr(entries.c.value, at + len(FAILED_RULE_SEPARATOR))), else_=entries.c.value)
+    return exists(select(1).select_from(entries).where(rule.in_(sorted(set(rules)))))
+
+
 def apply_filter(query: Select, tries, narrowed: TaskOutputFilter) -> Select:
-    """The query (joined with the task's verdict and its tries) narrowed by monitor result, run, sensitivity and retries."""
+    """The query (joined with the task's verdict and its tries) narrowed by monitor result, failed rules, run, sensitivity and retries."""
     if narrowed.verdicts is not None:
         states = [value for value in narrowed.verdicts if value != NO_VERDICT]
         conditions = [VerdictRow.state.in_(states)] if states else []
         if NO_VERDICT in narrowed.verdicts:
             conditions.append(VerdictRow.id.is_(None))
         query = query.where(or_(*conditions)) if conditions else query.where(False)
+    if narrowed.failed_rules:
+        if narrowed.rule_match == "any":
+            query = query.where(failed_rule_condition(narrowed.failed_rules))
+        else:
+            query = query.where(and_(*(failed_rule_condition([rule]) for rule in sorted(set(narrowed.failed_rules)))))
     if narrowed.run_index is not None:
         query = query.where(CampaignTaskRow.run_index == narrowed.run_index)
     if narrowed.sensitive is not None:

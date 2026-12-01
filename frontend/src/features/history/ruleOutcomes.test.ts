@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ruleOutcomeRows, splitFailedRule } from "./ruleOutcomes";
+import { failedRuleName, failsChosenRules, ruleOutcomeRows, splitFailedRule } from "./ruleOutcomes";
 
 describe("rule outcomes", () => {
   it("reads relation, rule and outcome times, failed rules first", () => {
@@ -57,5 +57,22 @@ describe("failed rule text", () => {
     expect(splitFailedRule("Rule 8: Passing")).toEqual({ relation: null, rule: "Rule 8: Passing" });
     expect(splitFailedRule("Rule 17 - Stand-On: keeps course")).toEqual({ relation: null, rule: "Rule 17 - Stand-On: keeps course" });
     expect(splitFailedRule("Rule 8: Passing at a Safe Distance (os - ts1)")).toEqual({ relation: null, rule: "Rule 8: Passing at a Safe Distance (os - ts1)" });
+  });
+});
+
+describe("failed rules as the control node names them", () => {
+  it("names the rule after the first separator, all of the text without one", () => {
+    expect(failedRuleName("os - ts1: Rule 16: Give-Way Vessel (ts1)")).toBe("Rule 16: Give-Way Vessel (ts1)");
+    expect(failedRuleName("OS_0 - TS_1: rule_8")).toBe("rule_8");
+    expect(failedRuleName("rule_8")).toBe("rule_8");
+  });
+
+  it("matches every chosen rule or any of them, on any vessel pair", () => {
+    const failed = ["os - ts1: rule_13", "os - ts2: rule_13", "os - ts1: Rule 16: Give-Way (os)"];
+    expect(failsChosenRules(failed, ["rule_13", "Rule 16: Give-Way (os)"], "all")).toBe(true);
+    expect(failsChosenRules(failed, ["rule_13", "rule_8"], "all")).toBe(false);
+    expect(failsChosenRules(failed, ["rule_13", "rule_8"], "any")).toBe(true);
+    expect(failsChosenRules(failed, ["os - ts1: rule_13"], "any")).toBe(false);
+    expect(failsChosenRules([], ["rule_8"], "any")).toBe(false);
   });
 });

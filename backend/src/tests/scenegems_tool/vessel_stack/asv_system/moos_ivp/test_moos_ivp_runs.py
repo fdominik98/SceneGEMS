@@ -50,7 +50,7 @@ class TestRunParameters:
 
     def test_the_callers_parameters_are_taken_for_the_software_they_were_given_for(self, head_on):
         own = head_on.initial_scene.os
-        chosen = MoosIvpParameters.from_reference(own, head_on.state_list(own), head_on.initial_scene.actors, 15.0)
+        chosen = MoosIvpParameters.from_reference(own, head_on.state_list(own), head_on.initial_scene, 15.0)
         parameters = RunParameters({AsvSystemId.MOOS_IVP: {0: chosen}, AsvSystemId.USV_NAVIGATION: None})
         assert parameters.resolve(AsvSystemId.MOOS_IVP, own, head_on, 1.0) is chosen
         assert isinstance(RunParameters({AsvSystemId.MOOS_IVP: {0: chosen}}).resolve(AsvSystemId.USV_NAVIGATION, own, head_on, 1.0), UsvNavigationParameters)
@@ -113,7 +113,7 @@ class TestKinematicRun:
     def test_the_callers_parameters_reach_the_helm(self, head_on):
         FakeHelm.started.clear()
         own = head_on.initial_scene.os
-        defaults = MoosIvpParameters.from_reference(own, head_on.state_list(own), head_on.initial_scene.actors, 1.0)
+        defaults = MoosIvpParameters.from_reference(own, head_on.state_list(own), head_on.initial_scene, 1.0)
         chosen = MoosIvpParameters(**{**defaults.__dict__, "goal": (1234.0, 500.0), "avoidance": "cpa"})
         instance = kinematic_instance(head_on, {0: AsvSystemId.MOOS_IVP})
         with loopback_hosting(instance) as hosting:
@@ -141,14 +141,14 @@ class TestClosedLoop:
         block = record["moos_ivp"]
         assert (
             block["vessel"] == 0
-            and block["parameters"] == MoosIvpParameters.from_reference(head_on.initial_scene.os, head_on.state_list(head_on.initial_scene.os), head_on.initial_scene.actors, 1.0).as_dict()
+            and block["parameters"] == MoosIvpParameters.from_reference(head_on.initial_scene.os, head_on.state_list(head_on.initial_scene.os), head_on.initial_scene, 1.0).as_dict()
         )
         assert block["avoidance_behaviour"] == "BHV_AvdColregsV22" and block["events"] == [[0.0, "spawn", "avd_c1"]] and block["goal_reached_at"] is None and block["no_decision_steps"] == 0
 
     def test_the_named_vessel_and_the_callers_parameters(self, head_on):
         FakeHelm.started.clear()
         target = head_on.initial_scene.vessels[1]
-        defaults = MoosIvpParameters.from_reference(target, head_on.state_list(target), head_on.initial_scene.actors, 1.0)
+        defaults = MoosIvpParameters.from_reference(target, head_on.state_list(target), head_on.initial_scene, 1.0)
         chosen = MoosIvpParameters(**{**defaults.__dict__, "avoidance": "cpa"})
         with loopback_hosting(kinematic_instance(head_on, {1: AsvSystemId.MOOS_IVP})) as hosting:
             record = run_kinematic_closed_loop(head_on, own_ship_id=1, asv_system=AsvSystemId.MOOS_IVP, moos_ivp_parameters=chosen, steps=5, hosting=hosting).run_record

@@ -8,6 +8,6 @@ UNDETECTABLE_HEADING_PERSISTENCE_TIME: 10  # Time (seconds) an undetectable head
 
 # Speed change detection parameters
 READILY_APPARENT_SPEED_CHANGE: 1.0  # Minimum speed change (m/s) to be readily apparent
-UNDETECTABLE_SPEED_CHANGE: 0.1  # Maximum speed change (m/s) that is undetectable
+UNDETECTABLE_SPEED_CHANGE: 0.5  # Maximum speed change (m/s) that is undetectable
 
 SAFE_TEMPORAL_DISTANCE: 1200  # Safe temporal distance: 20 minutes in seconds

@@ -12,16 +12,18 @@ export interface StepFindingsProps {
   campaignId: string;
   step: CampaignStep;
   running: boolean;
-  /** Narrows the table to the tasks whose monitor result failed. */
-  onShowFailed?: () => void;
+  /** The rules the table is narrowed to; their chips show as pressed. */
+  chosenRules?: readonly string[];
+  /** Adds the rule to the table's failed rule filter, or takes it out when it is in. */
+  onToggleRule?: (rule: string) => void;
 }
 
 /**
  * One line above a step's tasks: how many there are by state, how many were retried, how long a try
- * runs, what the monitor found, the rules that failed most and the encounter types met. It takes
- * the place of the Results section's findings panel.
+ * runs, what the monitor found, the rules that failed most (each a switch of the table's failed rule
+ * filter) and the encounter types met. It takes the place of the Results section's findings panel.
  */
-export function StepFindings({ campaignId, step, running, onShowFailed }: StepFindingsProps) {
+export function StepFindings({ campaignId, step, running, chosenRules = [], onToggleRule }: StepFindingsProps) {
   const query = useStepFindings(campaignId, step, running);
   const findings = query.data;
   if (!findings) {
@@ -35,11 +37,22 @@ export function StepFindings({ campaignId, step, running, onShowFailed }: StepFi
       {rules.length > 0 && (
         <p className="history-findings-line">
           <span className="meta">Failed most:</span>{" "}
-          {rules.slice(0, RULES_SHOWN).map((rule) => (
-            <button key={rule.rule} type="button" className="history-chip" onClick={onShowFailed} title="Show the tasks whose monitor result failed">
-              {rule.rule} ({rule.count})
-            </button>
-          ))}
+          {rules.slice(0, RULES_SHOWN).map((rule) => {
+            const chosen = chosenRules.includes(rule.rule);
+            return (
+              <button
+                key={rule.rule}
+                type="button"
+                className={`history-chip${chosen ? " history-chip--on" : ""}`}
+                aria-pressed={chosen}
+                disabled={!onToggleRule}
+                onClick={() => onToggleRule?.(rule.rule)}
+                title={chosen ? "Stop narrowing the tasks by this rule" : "Show the tasks that failed this rule"}
+              >
+                {rule.rule} ({rule.count})
+              </button>
+            );
+          })}
           {rules.length > RULES_SHOWN && <span className="meta"> and {plural(rules.length - RULES_SHOWN, "more rule")}</span>}
         </p>
       )}

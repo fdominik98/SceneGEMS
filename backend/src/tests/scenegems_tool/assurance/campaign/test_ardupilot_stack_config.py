@@ -80,14 +80,15 @@ def test_the_stack_values_and_a_geofence_are_kept_and_round_trip_through_the_sto
 
 
 # Configs stored before USV Navigation on ArduPilot existed, with the FEC id they were stored with, and their hashes with
-# the default domain presets of 2026-11-24 (the vessel types include the three Panamax types)
+# the default domain presets of 2026-12-01 (the vessel types include the three Panamax types, and the COLREGS constants take a
+# speed change of up to 0.5 m/s as undetectable)
 STORED_SCOPE = [{"classes": ["2vessel_0obstacle_scenarios/functional_model0"], "quota": 1}]
 STORED_ARDUPILOT_HASHES = {
-    "gazebo": ({"stack": {"simulation_layer": "gazebo"}}, "c5c91a9cdaf83c7d0890aa1f62ddbf1d518969ba103d046c04c9718a53566b5a"),
+    "gazebo": ({"stack": {"simulation_layer": "gazebo"}}, "64ecace3cd97b10eb269f71e30e680403c157254ad1d423801a66ad571240db4"),
     # Stored with steps null, as the committed code of 2026-11-29 hashed it; one that set steps is refused since runs simulate to the last scene
     "sitl": (
         {"stack": {"simulation_layer": "ardupilot_sim", "speedup": 4, "dt": 2, "geofence": {"latitude": 58.0}}, "monitor": "live", "repeats": 2},
-        "706a71a010638ed7449bf7b7bb40dfa073e39ef6b64e2d132d3281974a3e98eb",
+        "8f730800c703b588d0bd81b8e264518d7786cb8aa5968da976aa43aed61dc1cd",
     ),
 }
 

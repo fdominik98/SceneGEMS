@@ -10,6 +10,7 @@ MoosIvpParameters in wire form with the step and the contacts' lengths
     "config": {"dt": 1.0, "goal": [x, y], "speed": v, "max_speed": .., "avoidance": "colregs",
                "min_util_cpa_dist": .., "max_util_cpa_dist": .., "pwt_outer_dist": .., "pwt_inner_dist": ..,
                "completed_dist": .., "capture_radius": .., "behaviour_options": [["name", "value"], ..],
+               "contact_cpa_dists": {"<actor id>": {"encounter": .., "min_util_cpa_dist": .., "max_util_cpa_dist": ..}},
                "contacts": {"<actor id>": {"length": ..}}}
 
 Its report holds the behaviours' life events, when the goal was reached, the steps without a
@@ -46,7 +47,10 @@ Frame mapping:
   the reports in its own ledger and does not extrapolate them. A contact within completed_dist
   gets its avoidance behaviour (the helm spawns it on CONTACT_INFO, which pContactMgrV20 would
   post in a MOOS-IvP mission); the behaviour ends beyond 1.1 times that distance, and the
-  contact gets a new one when it comes back. Static obstacles are contacts with speed 0.
+  contact gets a new one when it comes back. Static obstacles are contacts with speed 0. A
+  contact in contact_cpa_dists is spawned with its own min_util_cpa_dist and max_util_cpa_dist
+  (the helm sets every name=value of the spawn string on the new behaviour); the others keep
+  the template's.
 - After the goal: the waypoint behaviour completes and the helm has nothing left to decide, so
   the navigator holds heading and speed for the rest of the run, as USV Navigation does.
 """
@@ -388,6 +392,7 @@ class MoosIvpNavigator:
         self.completed_dist = float(config["completed_dist"])
         self.own_length = float(vessel["length"])
         self.contact_lengths = {int(actor_id): float(contact["length"]) for actor_id, contact in (config.get("contacts") or {}).items()}
+        self.contact_cpa_dists = {int(actor_id): (float(entry["min_util_cpa_dist"]), float(entry["max_util_cpa_dist"])) for actor_id, entry in (config.get("contact_cpa_dists") or {}).items()}
         self.behaviours = behaviour_text(config)
         self._alerted: Set[int] = set()
         self._last_speed = self.speed
@@ -413,7 +418,7 @@ class MoosIvpNavigator:
             posts.append(("NODE_REPORT", node_report(name, moos_time, state, self.contact_lengths.get(actor_id, self.own_length))))
             distance = math.hypot(state[0] - own_x, state[1] - own_y)
             if actor_id not in self._alerted and distance <= self.completed_dist:
-                posts.append(("CONTACT_INFO", f"name={name} # contact={name}"))
+                posts.append(("CONTACT_INFO", self.spawn_text(actor_id)))
                 self._alerted.add(actor_id)
             elif actor_id in self._alerted and distance >= RELEASE_FACTOR * self.completed_dist:
                 self._alerted.discard(actor_id)  # its behaviour has ended; it gets a new one when it is back within completed_dist
@@ -431,6 +436,15 @@ class MoosIvpNavigator:
             return own_heading, self._last_speed
         self._last_speed = result.speed
         return heading_radians(result.heading), result.speed
+
+    def spawn_text(self, actor_id: int) -> str:
+        """The CONTACT_INFO that spawns the avoidance behaviour of a contact, with the contact's own CPA distances when it has them."""
+        name = contact_name(actor_id)
+        text = f"name={name} # contact={name}"
+        if actor_id in self.contact_cpa_dists:
+            low, high = self.contact_cpa_dists[actor_id]
+            text += f" # min_util_cpa_dist={low!r} # max_util_cpa_dist={high!r}"
+        return text
 
     def report(self) -> Dict[str, Any]:
         return {

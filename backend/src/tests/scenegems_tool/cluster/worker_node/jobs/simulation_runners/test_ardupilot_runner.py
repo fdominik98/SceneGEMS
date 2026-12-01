@@ -338,7 +338,7 @@ def test_moos_ivp_steers_the_named_vessel_with_the_given_values_in_the_place_of_
     assert _asv_adapters(call["instance"]) == {"0": ("replay", ("replay_mavlink_lockstep",)), "1": ("moos_ivp", ("moos_ivp_mavlink_lockstep",))}
     [(vessel_id, parameters)] = call["moos_ivp_parameters"].items()
     vessel = head_on_trajectories.initial_scene.vessels[1]
-    defaults = MoosIvpParameters.from_reference(vessel, head_on_trajectories.state_list(vessel), head_on_trajectories.initial_scene.actors, 1.0)
+    defaults = MoosIvpParameters.from_reference(vessel, head_on_trajectories.state_list(vessel), head_on_trajectories.initial_scene, 1.0)
     assert vessel_id == 1
     assert (parameters.avoidance, parameters.goal, parameters.behaviour_options) == ("cpa", (10.0, 20.0), (("pwt_grade", "quasi"),))
     assert (parameters.speed, parameters.pwt_outer_dist, parameters.min_util_cpa_dist) == (

@@ -124,6 +124,8 @@ export const TASK_SORTS = ["path", "runtime", "tries", "first_failure", "monitor
 export type TaskSort = (typeof TASK_SORTS)[number];
 /** A monitor result to narrow a step's tasks by; `none` names the tasks without one. */
 export type MonitorResultFilter = "passed" | "failed" | "unmonitored" | "none";
+/** Whether a task failed every named rule (the control node's default) or at least one of them. */
+export type FailedRuleMatch = "all" | "any";
 
 export interface StepTaskFilters {
   step: CampaignStep;
@@ -132,6 +134,9 @@ export interface StepTaskFilters {
   /** 0 names the root tasks. */
   parent_id?: number;
   monitor_result?: MonitorResultFilter | MonitorResultFilter[];
+  /** Rules the task's verdict failed on some vessel pair, named without the pair as the findings name them; a control node before 2026-12-01 ignores it. */
+  failed_rule?: string[];
+  failed_rule_match?: FailedRuleMatch;
   run_index?: number;
   sensitive?: boolean;
   retried?: boolean;

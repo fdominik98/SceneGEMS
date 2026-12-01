@@ -1,5 +1,7 @@
 """MOOS-IvP on the own ship as a campaign run's stack: the mode moos_ivp of the three stack sections, its parameters, and the payloads the runs get."""
 
+import dataclasses
+
 import pytest
 import yaml
 
@@ -10,7 +12,7 @@ from scenegems_tool.assurance.campaign.config_validation import ARDUPILOT_ADAPTE
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadBuilder, validate_payload
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import MoosIvpPayload
-from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import MoosIvpParameters
+from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import DEFAULT_BEHAVIOUR_OPTIONS, ContactCpaDistances, MoosIvpParameters
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
 from tests.scenegems_tool.cluster.payloads import trajectories_data
 
@@ -24,6 +26,14 @@ SECTIONS = {
 }
 DEFAULTS = MoosIvpParameters(
     goal=(4000.0, 0.0), speed=8.0, max_speed=20.0, min_util_cpa_dist=120.0, max_util_cpa_dist=240.0, pwt_outer_dist=9000.0, pwt_inner_dist=4500.0, completed_dist=9900.0, capture_radius=60.0
+)
+# What from_reference gives a head-on scene: the colregs defaults and the head-on contact's own distances.
+SCENE_DEFAULTS = dataclasses.replace(
+    DEFAULTS,
+    min_util_cpa_dist=290.0,
+    max_util_cpa_dist=410.0,
+    behaviour_options=DEFAULT_BEHAVIOUR_OPTIONS["colregs"],
+    contact_cpa_dists=(ContactCpaDistances(1, "HEAD_ON", 290.0, 410.0),),
 )
 
 
@@ -44,6 +54,31 @@ class TestThePayloadOfParameters:
         assert applied.behaviour_options == (("bearing_lines", "false"), ("pwt_grade", "quasi")), "in name order, so the helm's behaviour file does not depend on the order they were written in"
         assert (applied.speed, applied.max_speed, applied.pwt_outer_dist, applied.completed_dist, applied.capture_radius) == (8.0, 20.0, 9000.0, 9900.0, 60.0)
         assert MoosIvpPayload().apply(DEFAULTS) == DEFAULTS
+
+    @pytest.mark.parametrize(
+        "given, options",
+        [
+            ({"eval_tol": "300"}, (("eval_tol", "300"), ("pts_port_turns_ok", "false"))),
+            ({"pts_port_turns_ok": "true"}, (("pts_port_turns_ok", "true"),)),
+        ],
+    )
+    def test_options_that_are_given_are_added_to_the_defaults_of_the_behaviour(self, given, options):
+        """A campaign that tunes V22 keeps the port turn rule unless it sets pts_port_turns_ok itself."""
+        assert MoosIvpPayload(behaviour_options=given).apply(SCENE_DEFAULTS).behaviour_options == options
+
+    def test_another_behaviour_starts_from_its_own_defaults(self):
+        """BHV_AvoidCollision has no pts_port_turns_ok, and the helm refuses a behaviour with a parameter it does not know."""
+        assert MoosIvpPayload(avoidance="cpa").apply(SCENE_DEFAULTS).behaviour_options == ()
+        assert MoosIvpPayload(avoidance="colregs").apply(SCENE_DEFAULTS).behaviour_options == (("pts_port_turns_ok", "false"),)
+
+    @pytest.mark.parametrize("given", [{"min_util_cpa_dist": 300.0}, {"max_util_cpa_dist": 500.0}, {"min_util_cpa_dist": 300.0, "max_util_cpa_dist": 500.0}])
+    def test_a_distance_that_is_given_applies_to_every_contact(self, given):
+        applied = MoosIvpPayload(**given).apply(SCENE_DEFAULTS)
+        assert applied.contact_cpa_dists == ()
+        assert {name: getattr(applied, name) for name in given} == given
+
+    def test_the_contacts_keep_their_distances_when_the_payload_gives_none(self):
+        assert MoosIvpPayload(goal=(1.0, 2.0), pwt_inner_dist=3000.0).apply(SCENE_DEFAULTS).contact_cpa_dists == SCENE_DEFAULTS.contact_cpa_dists
 
     def test_values_that_contradict_the_scenes_are_refused_when_they_are_applied(self):
         with pytest.raises(ValueError, match="the distances must be ordered"):
@@ -69,7 +104,7 @@ class TestThePayloadOfParameters:
     def test_only_the_given_values_are_written(self):
         assert MoosIvpPayload().model_dump(mode="json") == {}
         assert MoosIvpPayload(avoidance="cpa", goal=(1.0, 2.0)).model_dump(mode="json") == {"goal": [1.0, 2.0], "avoidance": "cpa"}
-        assert set(MoosIvpPayload.model_fields) == set(DEFAULTS.as_dict()), "one field per parameter of the helm"
+        assert set(MoosIvpPayload.model_fields) == set(DEFAULTS.as_dict()) - {"contact_cpa_dists"}, "one field per parameter of the helm; the contacts' distances are each scene's own"
 
 
 class TestTheStackSections:

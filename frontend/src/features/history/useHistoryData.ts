@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { deleteCampaign, getFindings, listHistory, listStepTasks, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
+import { deleteCampaign, getFindings, listHistory, listStepTasks, type FailedRuleMatch, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import { CAMPAIGNS_TOPIC } from "../../domain/cluster/liveProtocol";
 import { campaignsReducer, type CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import type { ListPage, OperatorClient } from "../../domain/cluster/operatorApi";
@@ -85,19 +85,29 @@ export function useKnownEntryNames(): ReadonlyMap<string, string> {
   }, [queryClient, client]);
 }
 
-/** How a step's task table is narrowed and sorted; "any" leaves a filter out. */
+/** How a step's task table is narrowed and sorted; "any" leaves a filter out, and so do no failed rules. */
 export interface StepTaskQuery {
   state: TaskState | "any";
   monitorResult: MonitorResultFilter | "any";
+  /** Rules a task failed, named as the step's findings name them; `ruleMatch` says whether every one or any one of them. */
+  failedRules: readonly string[];
+  ruleMatch: FailedRuleMatch;
   retried: boolean;
   sort: TaskSort;
   descending: boolean;
 }
 
-export const DEFAULT_STEP_TASK_QUERY: StepTaskQuery = { state: "any", monitorResult: "any", retried: false, sort: "path", descending: false };
+export const DEFAULT_STEP_TASK_QUERY: StepTaskQuery = { state: "any", monitorResult: "any", failedRules: [], ruleMatch: "all", retried: false, sort: "path", descending: false };
 
+/** Whether the query narrows and sorts nothing; the rule match counts only with rules chosen. */
 export function isDefaultTaskQuery(query: StepTaskQuery): boolean {
-  return query.state === "any" && query.monitorResult === "any" && !query.retried && query.sort === "path" && !query.descending;
+  return query.state === "any" && query.monitorResult === "any" && query.failedRules.length === 0 && !query.retried && query.sort === "path" && !query.descending;
+}
+
+/** The query with the rule chosen, or no longer chosen when it was. */
+export function toggleFailedRule(query: StepTaskQuery, rule: string): StepTaskQuery {
+  const chosen = query.failedRules.includes(rule);
+  return { ...query, failedRules: chosen ? query.failedRules.filter((name) => name !== rule) : [...query.failedRules, rule] };
 }
 
 /** The control node's filters of a step's tasks for a table's query and page. */
@@ -106,6 +116,8 @@ export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: 
     step,
     ...(query.state === "any" ? {} : { state: query.state }),
     ...(query.monitorResult === "any" ? {} : { monitor_result: query.monitorResult }),
+    ...(query.failedRules.length === 0 ? {} : { failed_rule: [...query.failedRules] }),
+    ...(query.failedRules.length > 1 && query.ruleMatch === "any" ? { failed_rule_match: query.ruleMatch } : {}),
     ...(query.retried ? { retried: true } : {}),
     ...(query.sort === "path" && !query.descending ? {} : { sort: query.sort, order: query.descending ? ("desc" as const) : ("asc" as const) }),
     limit: OUTPUT_PAGE_SIZE,

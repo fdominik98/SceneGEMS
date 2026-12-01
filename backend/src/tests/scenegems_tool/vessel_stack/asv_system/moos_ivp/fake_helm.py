@@ -54,7 +54,8 @@ class FakeHelm:
                 fields = dict(part.split("=", 1) for part in str(value).split(","))
                 contacts[fields["NAME"]] = (float(fields["X"]), float(fields["Y"]))
             elif name == "CONTACT_INFO":
-                contact = str(value).split("contact=")[1]
+                fields = dict(part.strip().split("=", 1) for part in str(value).split("#"))
+                contact = fields["contact"]
                 self._alerted.add(contact)
                 result.life_events.append(f"iter=0,time={moos_time:.2f}, bname=avd_{contact}, btype=BHV_AvdColregsV22, event=spawn, seed={value},iter={len(self.passes)}")
         if self._arrived or math.hypot(self.goal[0] - own_x, self.goal[1] - own_y) <= self.capture_radius:

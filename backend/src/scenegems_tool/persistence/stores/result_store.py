@@ -43,9 +43,9 @@ from scenegems_tool.persistence.stores.result_records import (
     VerdictRecord,
 )
 from scenegems_tool.persistence.stores.store_session import session_scope
+from scenegems_tool.persistence.stores.task_output_query import FAILED_RULE_SEPARATOR
 from scenegems_tool.persistence.stores.task_store import UnknownTask, output_hash_of, task_filtered, task_outputs_query
 
-FAILED_RULE_SEPARATOR = ": "  # a verdict's failed rule reads "<relation>: <rule>"
 VerdictSort = Literal["fec_id", "state", "first_failure_time_s", "step", "run_index", "path", "created_at"]
 VERDICT_SORTS: Tuple[str, ...] = get_args(VerdictSort)  # the whitelist of list_verdicts' sort
 # The task step of each verdict step, and the stage its main job runs at

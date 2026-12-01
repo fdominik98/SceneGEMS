@@ -283,6 +283,12 @@
   color: var(--text-faint);
 }
 
+/* A rule the table is narrowed to */
+.history-monitor-rules li.history-monitor-rule--chosen {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* A step's tasks: the findings line, the filter bar */
 
 .history-findings {
@@ -306,6 +312,11 @@
   cursor: pointer;
 }
 
+.history-chip--on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
 .history-task-filters {
   display: flex;
   flex-wrap: wrap;
@@ -321,6 +332,65 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* The failed rule filter: the rules to tick, each with the number of tasks that failed it, and all or any */
+
+.history-rule-filter .popover-menu-panel {
+  width: min(440px, 90vw);
+  max-width: min(440px, 90vw);
+}
+
+.history-rule-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.history-rule-match legend {
+  margin-bottom: var(--space-1);
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.history-rule-match label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.history-rule-options {
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.history-rule-options label {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  cursor: pointer;
+}
+
+.history-rule-name {
+  overflow-wrap: anywhere;
+}
+
+.history-rule-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.history-rule-clear {
+  align-self: flex-start;
 }
 
 .camp-step-note {

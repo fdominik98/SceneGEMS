@@ -15,6 +15,8 @@ import {
   OUTPUT_PAGE_SIZE,
   outputProblemFlags,
   outputTarget,
+  ruleFilterIgnored,
+  ruleFilterOptions,
   runtimeText,
   showsMonitorSummary,
   STEP_LABELS,
@@ -26,11 +28,13 @@ import {
   type MonitorEncounter,
 } from "./historyModel";
 import { OutputFilters } from "./OutputFilters";
+import { failedRuleName } from "./ruleOutcomes";
 import { StepFindings } from "./StepFindings";
-import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, useStepTasks, type StepTaskQuery } from "./useHistoryData";
+import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, toggleFailedRule, useStepFindings, useStepTasks, type StepTaskQuery } from "./useHistoryData";
 
 /** How many failed rules a list shows; the rest are in the tooltip of its last line, and all of them in the task's view. */
 const FAILED_RULES_SHOWN = 3;
+const NO_RULES: readonly string[] = [];
 
 const ROLE_TONES: Record<VesselRole, Tone> = {
   "give-way": "warn",
@@ -49,15 +53,21 @@ export interface StepOutputsProps {
   onOpenTask: (taskId: number) => void;
 }
 
-function FailedRules({ rules }: { rules: readonly string[] }) {
+/** A list of failed rules; the rules the table is narrowed to come first and stand out, so "and N more" never hides them. */
+function FailedRules({ rules, chosen }: { rules: readonly string[]; chosen: ReadonlySet<string> }) {
   if (rules.length === 0) {
     return null;
   }
-  const hidden = rules.slice(FAILED_RULES_SHOWN);
+  // A pair's rule is listed without the pair; a rule of no listed pair may still carry its relation
+  const isChosen = (rule: string) => chosen.has(rule) || chosen.has(failedRuleName(rule));
+  const ordered = chosen.size === 0 ? rules : [...rules.filter(isChosen), ...rules.filter((rule) => !isChosen(rule))];
+  const hidden = ordered.slice(FAILED_RULES_SHOWN);
   return (
     <ul className="history-monitor-rules">
-      {rules.slice(0, FAILED_RULES_SHOWN).map((rule) => (
-        <li key={rule}>{rule}</li>
+      {ordered.slice(0, FAILED_RULES_SHOWN).map((rule) => (
+        <li key={rule} className={isChosen(rule) ? "history-monitor-rule--chosen" : undefined}>
+          {rule}
+        </li>
       ))}
       {hidden.length > 0 && (
         <li className="history-monitor-more" title={hidden.join("\n")}>
@@ -89,12 +99,16 @@ function EncounterLine({ encounter }: { encounter: MonitorEncounter }) {
   );
 }
 
-/** The monitor result summary of a task, very brief: passed or failed and, per vessel pair, the encounter types, the vessels' roles and the rules that failed. */
-export function MonitorSummaryCell({ row }: { row: Pick<TaskRow, "verdict" | "state"> }) {
+/**
+ * The monitor result summary of a task, very brief: passed or failed and, per vessel pair, the encounter types, the
+ * vessels' roles and the rules that failed, those of the table's failed rule filter first.
+ */
+export function MonitorSummaryCell({ row, chosenRules = NO_RULES }: { row: Pick<TaskRow, "verdict" | "state">; chosenRules?: readonly string[] }) {
   if (row.verdict === null) {
     return <span className="meta">{row.state === "active" ? "no monitor result summary yet" : "no monitor result summary"}</span>;
   }
   const summary = monitorSummary(row.verdict);
+  const chosen = new Set(chosenRules);
   if (summary.headline === null) {
     return <span className="camp-verdict camp-verdict--unmonitored">not monitored</span>;
   }
@@ -108,10 +122,10 @@ export function MonitorSummaryCell({ row }: { row: Pick<TaskRow, "verdict" | "st
         <div key={pair.relation} className={`history-monitor-pair${pair.failedRules.length > 0 ? " history-monitor-pair--failed" : ""}`}>
           <span className="history-monitor-relation">{pair.relation}</span>
           {pair.encounters.length === 0 ? <span className="meta">no encounter</span> : pair.encounters.map((encounter) => <EncounterLine key={encounter.type} encounter={encounter} />)}
-          <FailedRules rules={pair.failedRules} />
+          <FailedRules rules={pair.failedRules} chosen={chosen} />
         </div>
       ))}
-      <FailedRules rules={summary.otherFailedRules} />
+      <FailedRules rules={summary.otherFailedRules} chosen={chosen} />
       {summary.quietPairs > 0 && <span className="meta">{plural(summary.quietPairs, "pair")} without an encounter</span>}
     </div>
   );
@@ -123,12 +137,14 @@ function TaskRowView({
   showMonitor,
   showSource,
   showTries,
+  chosenRules,
   onOpenEntry,
   onOpenTask,
 }: {
   campaignId: string;
   row: TaskRow;
   showMonitor: boolean;
+  chosenRules: readonly string[];
   showSource: boolean;
   showTries: boolean;
   onOpenEntry: (campaignId: string) => void;
@@ -181,7 +197,7 @@ function TaskRowView({
       )}
       {showMonitor && (
         <td>
-          <MonitorSummaryCell row={row} />
+          <MonitorSummaryCell row={row} chosenRules={chosenRules} />
         </td>
       )}
       {showSource && (
@@ -221,12 +237,14 @@ function TaskRowView({
  * The tasks of one executed step, a page at a time: a line of findings, a filter bar and one table
  * with each task's FEC, path, seed, state and what is off about it, its tries and runtime, the
  * monitor result summary of a monitored step and the way onto its workbench page. A column with
- * nothing to say is left out.
+ * nothing to say is left out. The failed rules to narrow by are the rules the step's findings list.
  */
 export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry, onOpenTask }: StepOutputsProps) {
   const [page, setPage] = useState(0);
   const [taskQuery, setTaskQuery] = useState<StepTaskQuery>(DEFAULT_STEP_TASK_QUERY);
   const query = useStepTasks(campaignId, step, page, taskQuery, running);
+  const findings = useStepFindings(campaignId, step, running).data;
+  const ruleOptions = ruleFilterOptions(findings?.monitored ? findings.failed_rules : [], taskQuery.failedRules);
   const total = query.data?.total ?? null;
   const rows = query.data?.items ?? [];
   const nouns = STEP_OUTPUT_NOUNS[step];
@@ -236,8 +254,8 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
   };
   const head = (
     <>
-      <StepFindings campaignId={campaignId} step={step} running={running} onShowFailed={() => narrow({ ...taskQuery, monitorResult: "failed" })} />
-      <OutputFilters query={taskQuery} onChange={narrow} monitored={monitored !== false} />
+      <StepFindings campaignId={campaignId} step={step} running={running} chosenRules={taskQuery.failedRules} onToggleRule={(rule) => narrow(toggleFailedRule(taskQuery, rule))} />
+      <OutputFilters query={taskQuery} onChange={narrow} monitored={monitored !== false} ruleOptions={ruleOptions} />
     </>
   );
 
@@ -291,6 +309,11 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
     <div className="history-outputs">
       {head}
       {query.error ? <p className="meta warning">The tasks may be stale: {describeOperatorError(query.error)}</p> : null}
+      {ruleFilterIgnored(rows, taskQuery.failedRules, taskQuery.ruleMatch) && (
+        <p className="meta warning" role="status">
+          The control node did not narrow the tasks by failed rule: the table also shows tasks that did not fail the ticked rules. Update the control node to use this filter.
+        </p>
+      )}
       <div className="camp-table-wrap">
         <table className="camp-table camp-table--dense">
           <thead>
@@ -310,7 +333,17 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
           </thead>
           <tbody>
             {rows.map((row) => (
-              <TaskRowView key={row.task_id} campaignId={campaignId} row={row} showMonitor={showMonitor} showSource={showSource} showTries={showTries} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
+              <TaskRowView
+                key={row.task_id}
+                campaignId={campaignId}
+                row={row}
+                showMonitor={showMonitor}
+                showSource={showSource}
+                showTries={showTries}
+                chosenRules={taskQuery.failedRules}
+                onOpenEntry={onOpenEntry}
+                onOpenTask={onOpenTask}
+              />
             ))}
           </tbody>
         </table>

@@ -1,6 +1,8 @@
 import { TASK_SORTS, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import type { TaskState } from "../../domain/cluster/schemas";
-import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, type StepTaskQuery } from "./useHistoryData";
+import { FailedRuleFilter } from "./FailedRuleFilter";
+import type { RuleFilterOption } from "./historyModel";
+import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, toggleFailedRule, type StepTaskQuery } from "./useHistoryData";
 
 const STATE_OPTIONS: readonly (TaskState | "any")[] = ["any", "active", "complete", "dropped", "failed", "cancelled"];
 const STATE_LABELS: Record<TaskState | "any", string> = { any: "Any state", active: "In progress", complete: "Complete", dropped: "Dropped", failed: "Failed", cancelled: "Cancelled" };
@@ -11,12 +13,17 @@ const SORT_LABELS: Record<TaskSort, string> = { path: "Task", runtime: "Runtime"
 export interface OutputFiltersProps {
   query: StepTaskQuery;
   onChange: (query: StepTaskQuery) => void;
-  /** The step has a monitor: without one the monitor result filter has nothing to narrow by. */
+  /** The step has a monitor: without one the monitor result and failed rule filters have nothing to narrow by. */
   monitored: boolean;
+  /** The rules the step's tasks failed, from its findings; without any the failed rule filter is left out. */
+  ruleOptions: readonly RuleFilterOption[];
 }
 
-/** The filter bar of a step's task table: state, monitor result, retried tasks only, and the order. A control node without tries and runtimes ignores what it does not know. */
-export function OutputFilters({ query, onChange, monitored }: OutputFiltersProps) {
+/**
+ * The filter bar of a step's task table: state, monitor result, failed rules (every or any ticked one), retried tasks
+ * only, and the order. A control node without tries and runtimes ignores what it does not know.
+ */
+export function OutputFilters({ query, onChange, monitored, ruleOptions }: OutputFiltersProps) {
   const set = (change: Partial<StepTaskQuery>) => onChange({ ...query, ...change });
   return (
     <div className="history-task-filters" role="group" aria-label="Narrow and sort the tasks">
@@ -35,6 +42,16 @@ export function OutputFilters({ query, onChange, monitored }: OutputFiltersProps
             </option>
           ))}
         </select>
+      )}
+      {monitored && ruleOptions.length > 0 && (
+        <FailedRuleFilter
+          options={ruleOptions}
+          chosen={query.failedRules}
+          match={query.ruleMatch}
+          onToggle={(rule) => onChange(toggleFailedRule(query, rule))}
+          onMatch={(ruleMatch) => set({ ruleMatch })}
+          onClear={() => set({ failedRules: [] })}
+        />
       )}
       <label className="history-filter-check" title="Only the tasks whose job started over at least once">
         <input type="checkbox" checked={query.retried} onChange={(event) => set({ retried: event.target.checked })} /> Retried
