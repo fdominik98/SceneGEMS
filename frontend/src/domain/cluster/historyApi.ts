@@ -127,6 +127,31 @@ export type MonitorResultFilter = "passed" | "failed" | "unmonitored" | "none";
 /** Whether a task failed every named rule (the control node's default) or at least one of them. */
 export type FailedRuleMatch = "all" | "any";
 
+/**
+ * One condition of the rule filter. `vessel` is `own_ship`, `target_ship` (any target ship), `any` or a vessel's
+ * name ("ts2"); `outcome` is `failed` (a rule it names failed), `not_failed` (none of them failed) or `passed` (the
+ * monitor judged one of them and none failed); `scope` is `pair` (a rule of an encounter of two vessels),
+ * `maneuver` (a rule of a vessel's own manoeuvre) or `any`; `rules` are rule names without the vessel in brackets,
+ * none for every rule. A rule of the encounter as a whole ("(os - ts1)") counts for both vessels.
+ */
+export interface RuleFilterCondition {
+  vessel: string;
+  outcome: "failed" | "not_failed" | "passed";
+  scope: "any" | "pair" | "maneuver";
+  rules: readonly string[];
+}
+
+/** Conditions a task meets every one of (`all`) or one of (`any`); only tasks whose verdict passed or failed meet them. */
+export interface RuleFilter {
+  match: FailedRuleMatch;
+  conditions: readonly RuleFilterCondition[];
+}
+
+/** The `rule_filter` parameter of a filter with conditions. */
+export function ruleFilterParam(filter: RuleFilter): string {
+  return JSON.stringify({ match: filter.match, conditions: filter.conditions.map(({ vessel, outcome, scope, rules }) => ({ vessel, outcome, scope, rules })) });
+}
+
 export interface StepTaskFilters {
   step: CampaignStep;
   state?: TaskState | TaskState[];
@@ -137,6 +162,8 @@ export interface StepTaskFilters {
   /** Rules the task's verdict failed on some vessel pair, named without the pair as the findings name them; a control node before 2026-12-01 ignores it. */
   failed_rule?: string[];
   failed_rule_match?: FailedRuleMatch;
+  /** A `RuleFilter` as `ruleFilterParam` writes it; a control node from before the rule filter ignores it. */
+  rule_filter?: string;
   run_index?: number;
   sensitive?: boolean;
   retried?: boolean;
@@ -203,6 +230,8 @@ export const findingsSchema = z.object({
       rule: z.string(),
       count: z.number().int(),
       first_failure_time_s: z.object({ min: z.number().nullable(), median: z.number().nullable() }),
+      /** A rule of an encounter of two vessels, or of a vessel's own manoeuvre; null when the failed rule names no pair, missing from an older control node. */
+      scope: z.enum(["pair", "maneuver"]).nullable().optional(),
     })
   ),
   /** Phase 7: vessel pairs by the first encounter type of each (COLREGSType name); missing from an older control node, empty for an unmonitored step. */

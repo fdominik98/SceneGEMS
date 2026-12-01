@@ -188,12 +188,17 @@ class ClassCoverage:
 
 @dataclass(frozen=True)
 class RuleFindings:
-    """One rule over the failed verdicts of a step: in how many it failed, and when it failed first (min and median over those verdicts)."""
+    """One rule over the failed verdicts of a step: in how many it failed, when it failed first (min and median over those verdicts) and its scope.
+
+    The scope is "pair" for a rule of an encounter of two vessels, "maneuver" for a rule of a vessel's own manoeuvre
+    (its self relation) and None when the failed rule names no relation.
+    """
 
     rule: str
     count: int
     first_failure_time_min_s: Optional[float]
     first_failure_time_median_s: Optional[float]
+    scope: Optional[str] = None
 
 
 @dataclass(frozen=True)

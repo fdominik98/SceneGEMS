@@ -46,7 +46,10 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
                                            log as the artifact) and repeats. parent_id=0 lists the roots. An input source whose campaign was
                                            deleted reads as {}. With step alone: monitor_result=, failed_rule= (repeatable, a rule name
                                            without its relation) with failed_rule_match=all (default: every named rule failed) or any,
-                                           run_index=, sensitive=, retried=, sort= and order=
+                                           rule_filter= (JSON: {"match": "all" or "any", "conditions": [{"vessel": own_ship, target_ship,
+                                           any or a vessel's name, "outcome": failed, not_failed or passed, "scope": any, pair or maneuver,
+                                           "rules": rule names without the vessel in brackets}]}, see task_output_query; 422 when it does
+                                           not parse), run_index=, sensitive=, retried=, sort= and order=
     GET  <id>/tasks/<task id>              the task with its progress, its chain of parents (parents, root first), every try of its jobs
                                            (jobs: try_index, outcome, outcome_reason, the job's state), its run records, its verdict (null
                                            while it has none) and its children
@@ -130,7 +133,7 @@ from scenegems_tool.persistence.schema import (
 from scenegems_tool.persistence.stores import UNSET, AssuranceStores, CampaignRecord, CampaignStateConflict, UnknownCampaign
 from scenegems_tool.persistence.stores.job_executions import executions_by_job, total_runtime_s
 from scenegems_tool.persistence.stores.result_store import VerdictSort
-from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, RuleMatch, TaskOutputFilter, TaskSort
+from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, RuleMatch, TaskOutputFilter, TaskSort, parse_rule_filter
 
 MAX_LISTED = 1000
 NEWEST_EVENTS_MAX = 1000
@@ -487,6 +490,7 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
         monitor_result: Optional[List[Literal["passed", "failed", "unmonitored", "none"]]] = Query(None),
         failed_rule: Optional[List[str]] = Query(None),
         failed_rule_match: RuleMatch = "all",
+        rule_filter: Optional[str] = Query(None),
         run_index: Optional[int] = Query(None, ge=0),
         sensitive: Optional[bool] = None,
         retried: Optional[bool] = None,
@@ -498,7 +502,11 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
         await _campaign_or_404(stores, campaign_id)
         parent: Any = UNSET if parent_id is None else (None if parent_id == 0 else parent_id)  # 0: the roots
         verdicts = None if monitor_result is None else [value if value == NO_VERDICT else VerdictState(value) for value in monitor_result]
-        narrowed = TaskOutputFilter(verdicts=verdicts, run_index=run_index, sensitive=sensitive, retried=retried, failed_rules=failed_rule, rule_match=failed_rule_match)
+        try:
+            rules = None if rule_filter is None else parse_rule_filter(rule_filter)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=f"rule_filter: {error}") from error
+        narrowed = TaskOutputFilter(verdicts=verdicts, run_index=run_index, sensitive=sensitive, retried=retried, failed_rules=failed_rule, rule_match=failed_rule_match, rule_filter=rules)
         if step is not None:
             config = await _run(_step_of_campaign, stores, campaign_id, step)
             listing = dict(states=state, class_id=fec_id, limit=_page(limit), offset=max(0, offset), parent_id=parent, narrowed=narrowed, sort=sort, descending=order == "desc")
@@ -506,7 +514,7 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
             _with_total(response, total)
             return views
         if not narrowed.is_empty or sort != "path" or order != "asc":
-            raise HTTPException(status_code=422, detail="monitor_result, failed_rule, run_index, sensitive, retried, sort and order narrow and sort the tasks of one step: name the step")
+            raise HTTPException(status_code=422, detail="monitor_result, failed_rule, rule_filter, run_index, sensitive, retried, sort and order narrow and sort the tasks of one step: name the step")
 
         def read() -> tuple:
             with stores.transaction() as session:

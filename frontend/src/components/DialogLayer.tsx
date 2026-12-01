@@ -3,6 +3,8 @@ import { useEffect, useId, type ReactNode } from "react";
 export interface DialogLayerProps {
   title: string;
   onClose: () => void;
+  /** A class of the panel, for a dialog of another width. */
+  className?: string;
   children: ReactNode;
 }
 
@@ -10,7 +12,7 @@ export interface DialogLayerProps {
  * A dialog over the page: a dimmed backdrop and a panel with a title. Escape and a click on the
  * backdrop close it. The caller renders it only while it is open.
  */
-export function DialogLayer({ title, onClose, children }: DialogLayerProps) {
+export function DialogLayer({ title, onClose, className, children }: DialogLayerProps) {
   const titleId = useId();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -23,7 +25,7 @@ export function DialogLayer({ title, onClose, children }: DialogLayerProps) {
   }, [onClose]);
   return (
     <div className="dialog-layer" onClick={onClose}>
-      <div className="dialog-panel panel" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(event) => event.stopPropagation()}>
+      <div className={`dialog-panel panel${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(event) => event.stopPropagation()}>
         <h3 id={titleId} className="dialog-title">
           {title}
         </h3>

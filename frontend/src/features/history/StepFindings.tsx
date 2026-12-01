@@ -1,7 +1,9 @@
+import type { RuleFilter } from "../../domain/cluster/historyApi";
 import type { CampaignStep } from "../../domain/cluster/schemas";
 import { encounterTypeLabel } from "../../domain/simulation/encounterTypes";
 import { plural } from "../campaigns/campaignFormat";
 import { findingsParts } from "./historyModel";
+import { hasChipCondition, NO_RULE_FILTER } from "./ruleFilter";
 import { useStepFindings } from "./useHistoryData";
 
 /** How many failed rules and encounter types the line names; the rest are counted. */
@@ -12,18 +14,18 @@ export interface StepFindingsProps {
   campaignId: string;
   step: CampaignStep;
   running: boolean;
-  /** The rules the table is narrowed to; their chips show as pressed. */
-  chosenRules?: readonly string[];
-  /** Adds the rule to the table's failed rule filter, or takes it out when it is in. */
+  /** The table's rule filter: a chip whose condition it holds shows as pressed. */
+  ruleFilter?: RuleFilter;
+  /** Adds the chip's condition (its vessel failed the rule) to the table's rule filter, or takes it out when it is in. */
   onToggleRule?: (rule: string) => void;
 }
 
 /**
  * One line above a step's tasks: how many there are by state, how many were retried, how long a try
- * runs, what the monitor found, the rules that failed most (each a switch of the table's failed rule
- * filter) and the encounter types met. It takes the place of the Results section's findings panel.
+ * runs, what the monitor found, the rules that failed most (each a switch of a condition of the
+ * table's rule filter) and the encounter types met. It takes the place of the Results section's findings panel.
  */
-export function StepFindings({ campaignId, step, running, chosenRules = [], onToggleRule }: StepFindingsProps) {
+export function StepFindings({ campaignId, step, running, ruleFilter = NO_RULE_FILTER, onToggleRule }: StepFindingsProps) {
   const query = useStepFindings(campaignId, step, running);
   const findings = query.data;
   if (!findings) {
@@ -38,7 +40,7 @@ export function StepFindings({ campaignId, step, running, chosenRules = [], onTo
         <p className="history-findings-line">
           <span className="meta">Failed most:</span>{" "}
           {rules.slice(0, RULES_SHOWN).map((rule) => {
-            const chosen = chosenRules.includes(rule.rule);
+            const chosen = hasChipCondition(ruleFilter, rule.rule);
             return (
               <button
                 key={rule.rule}

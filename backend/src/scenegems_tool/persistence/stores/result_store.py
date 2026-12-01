@@ -43,7 +43,7 @@ from scenegems_tool.persistence.stores.result_records import (
     VerdictRecord,
 )
 from scenegems_tool.persistence.stores.store_session import session_scope
-from scenegems_tool.persistence.stores.task_output_query import FAILED_RULE_SEPARATOR
+from scenegems_tool.persistence.stores.task_output_query import FAILED_RULE_SEPARATOR, relation_scope
 from scenegems_tool.persistence.stores.task_store import UnknownTask, output_hash_of, task_filtered, task_outputs_query
 
 VerdictSort = Literal["fec_id", "state", "first_failure_time_s", "step", "run_index", "path", "created_at"]
@@ -76,16 +76,21 @@ def rule_findings(failed_verdicts: Sequence[Tuple[Sequence[str], Mapping[str, An
 
     A verdict's failed rules read "<relation>: <rule>"; its rule outcomes map relation to
     rule to the first time of each outcome. A rule failing for several relations of one run
-    counts once, with its earliest failure. Rules sort by count (most first), then name.
+    counts once, with its earliest failure. Its scope (pair or maneuver) comes from the first
+    relation that names one. Rules sort by count (most first), then name.
     """
     counts: Dict[str, int] = {}
     times: Dict[str, List[float]] = {}
+    scopes: Dict[str, str] = {}
     for failed_rules, rule_outcomes in failed_verdicts:
         earliest: Dict[str, Optional[float]] = {}
         for entry in failed_rules:
             relation, separator, rule = str(entry).partition(FAILED_RULE_SEPARATOR)
             if not separator:
                 relation, rule = "", relation
+            scope = relation_scope(relation)
+            if scope is not None:
+                scopes.setdefault(rule, scope)
             outcome = ((rule_outcomes or {}).get(relation) or {}).get(rule) or {}
             failed_at = outcome.get("failed") if isinstance(outcome, Mapping) else None
             known = earliest.get(rule)
@@ -97,7 +102,11 @@ def rule_findings(failed_verdicts: Sequence[Tuple[Sequence[str], Mapping[str, An
                 times.setdefault(rule, []).append(failed_at)
     return tuple(
         RuleFindings(
-            rule=rule, count=count, first_failure_time_min_s=min(times[rule]) if rule in times else None, first_failure_time_median_s=statistics.median(times[rule]) if rule in times else None
+            rule=rule,
+            count=count,
+            first_failure_time_min_s=min(times[rule]) if rule in times else None,
+            first_failure_time_median_s=statistics.median(times[rule]) if rule in times else None,
+            scope=scopes.get(rule),
         )
         for rule, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     )

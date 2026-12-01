@@ -334,11 +334,30 @@
   gap: var(--space-2);
 }
 
-/* The failed rule filter: the rules to tick, each with the number of tasks that failed it, and all or any */
+/* The rule filter: its button and line under the filter bar, and its dialog of quick picks and conditions */
 
-.history-rule-filter .popover-menu-panel {
-  width: min(440px, 90vw);
-  max-width: min(440px, 90vw);
+.history-rule-filter-button--on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.history-rule-filter-line {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.dialog-panel.history-rule-dialog {
+  width: min(760px, 100%);
+}
+
+.history-rule-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.history-rule-presets .history-chip {
+  margin-right: 0;
 }
 
 .history-rule-match {
@@ -349,6 +368,7 @@
   margin: 0;
   padding: 0;
   border: 0;
+  font-size: var(--font-size-sm);
 }
 
 .history-rule-match legend {
@@ -363,13 +383,55 @@
   gap: var(--space-1);
 }
 
+.history-rule-conditions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.history-rule-condition-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.history-rule-picked {
+  margin: var(--space-1) 0 0;
+}
+
+.history-rule-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 22rem;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+}
+
+.history-rule-group {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.history-rule-group legend {
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.history-rule-group-all {
+  font-size: var(--font-size-xs);
+}
+
 .history-rule-options {
-  max-height: 18rem;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
-  border-top: 1px solid var(--border);
 }
 
 .history-rule-options label {
@@ -378,6 +440,7 @@
   align-items: start;
   gap: var(--space-2);
   padding: var(--space-1) 0;
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 
@@ -387,10 +450,15 @@
 
 .history-rule-count {
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-.history-rule-clear {
-  align-self: flex-start;
+.history-rule-preview {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-pane);
+  font-size: var(--font-size-sm);
 }
 
 .camp-step-note {

@@ -493,7 +493,8 @@ def findings_view(step: str, findings: StepFindings) -> Dict[str, Any]:
         "outputs": {"count": findings.outputs_count, "valid": findings.outputs_valid, "complete": findings.outputs_complete},
         "verdicts": {"passed": verdicts.get("passed", 0), "failed": verdicts.get("failed", 0), "unmonitored": verdicts.get("unmonitored", 0)},
         "failed_rules": [
-            {"rule": rule.rule, "count": rule.count, "first_failure_time_s": {"min": rule.first_failure_time_min_s, "median": rule.first_failure_time_median_s}} for rule in findings.failed_rules
+            {"rule": rule.rule, "count": rule.count, "first_failure_time_s": {"min": rule.first_failure_time_min_s, "median": rule.first_failure_time_median_s}, "scope": rule.scope}
+            for rule in findings.failed_rules
         ],
         "encounter_types": findings.encounter_types,
         "fecs": [{"fec_id": entry.class_id, "tasks": entry.tasks, "passed": entry.passed, "failed": entry.failed} for entry in findings.classes],

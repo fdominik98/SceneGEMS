@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { deleteCampaign, getFindings, listHistory, listStepTasks, type FailedRuleMatch, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
+import { deleteCampaign, getFindings, listHistory, listStepTasks, ruleFilterParam, type MonitorResultFilter, type RuleFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import { CAMPAIGNS_TOPIC } from "../../domain/cluster/liveProtocol";
 import { campaignsReducer, type CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import type { ListPage, OperatorClient } from "../../domain/cluster/operatorApi";
@@ -9,6 +9,7 @@ import { useLiveTopic } from "../../domain/cluster/useLiveTopic";
 import { retryUnlessUnreachable, useOperatorClient } from "../campaigns/useCampaignData";
 import { listQuery, type ListViewState } from "./campaignModel";
 import { liveNeedsRefetch, mergeLiveRows, OUTPUT_PAGE_SIZE } from "./historyModel";
+import { NO_RULE_FILTER } from "./ruleFilter";
 
 /** Queries of Campaign History: the entry list kept live, the tasks of a step, one task, a step's findings, the export's size and deleting an entry. */
 
@@ -85,29 +86,22 @@ export function useKnownEntryNames(): ReadonlyMap<string, string> {
   }, [queryClient, client]);
 }
 
-/** How a step's task table is narrowed and sorted; "any" leaves a filter out, and so do no failed rules. */
+/** How a step's task table is narrowed and sorted; "any" leaves a filter out, and so does a rule filter without conditions. */
 export interface StepTaskQuery {
   state: TaskState | "any";
   monitorResult: MonitorResultFilter | "any";
-  /** Rules a task failed, named as the step's findings name them; `ruleMatch` says whether every one or any one of them. */
-  failedRules: readonly string[];
-  ruleMatch: FailedRuleMatch;
+  /** Conditions on the outcome of rules by vessel and kind of rule (`ruleFilter.ts`). */
+  ruleFilter: RuleFilter;
   retried: boolean;
   sort: TaskSort;
   descending: boolean;
 }
 
-export const DEFAULT_STEP_TASK_QUERY: StepTaskQuery = { state: "any", monitorResult: "any", failedRules: [], ruleMatch: "all", retried: false, sort: "path", descending: false };
+export const DEFAULT_STEP_TASK_QUERY: StepTaskQuery = { state: "any", monitorResult: "any", ruleFilter: NO_RULE_FILTER, retried: false, sort: "path", descending: false };
 
-/** Whether the query narrows and sorts nothing; the rule match counts only with rules chosen. */
+/** Whether the query narrows and sorts nothing; the rule filter's match counts only with conditions. */
 export function isDefaultTaskQuery(query: StepTaskQuery): boolean {
-  return query.state === "any" && query.monitorResult === "any" && query.failedRules.length === 0 && !query.retried && query.sort === "path" && !query.descending;
-}
-
-/** The query with the rule chosen, or no longer chosen when it was. */
-export function toggleFailedRule(query: StepTaskQuery, rule: string): StepTaskQuery {
-  const chosen = query.failedRules.includes(rule);
-  return { ...query, failedRules: chosen ? query.failedRules.filter((name) => name !== rule) : [...query.failedRules, rule] };
+  return query.state === "any" && query.monitorResult === "any" && query.ruleFilter.conditions.length === 0 && !query.retried && query.sort === "path" && !query.descending;
 }
 
 /** The control node's filters of a step's tasks for a table's query and page. */
@@ -116,8 +110,7 @@ export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: 
     step,
     ...(query.state === "any" ? {} : { state: query.state }),
     ...(query.monitorResult === "any" ? {} : { monitor_result: query.monitorResult }),
-    ...(query.failedRules.length === 0 ? {} : { failed_rule: [...query.failedRules] }),
-    ...(query.failedRules.length > 1 && query.ruleMatch === "any" ? { failed_rule_match: query.ruleMatch } : {}),
+    ...(query.ruleFilter.conditions.length === 0 ? {} : { rule_filter: ruleFilterParam(query.ruleFilter) }),
     ...(query.retried ? { retried: true } : {}),
     ...(query.sort === "path" && !query.descending ? {} : { sort: query.sort, order: query.descending ? ("desc" as const) : ("asc" as const) }),
     limit: OUTPUT_PAGE_SIZE,

@@ -495,7 +495,7 @@ def test_findings_of_the_trajectory_step_name_the_failed_rules(stores, step_outp
     assert (findings.outputs_count, findings.outputs_valid, findings.outputs_complete) == (2, 1, 1)
     assert findings.verdicts == {VerdictState.FAILED: 1}
     # rule_13 failed for two relations of the one verdict: counted once, at its earliest failure
-    assert findings.failed_rules == (RuleFindings("rule_13", 1, 30.0, 30.0), RuleFindings("rule_16", 1, 12.0, 12.0))
+    assert findings.failed_rules == (RuleFindings("rule_13", 1, 30.0, 30.0, "pair"), RuleFindings("rule_16", 1, 12.0, 12.0, "pair"))
     assert findings.classes == (ClassFindings(CLASS_A, 1, 0, 1), ClassFindings(CLASS_B, 1, 0, 0))
     assert (findings.duration_median_s, findings.duration_p90_s) == (None, None)
 
@@ -508,7 +508,7 @@ def test_findings_of_an_unmonitored_step_are_statistics_only(stores, step_output
     assert (findings.outputs_count, findings.outputs_valid, findings.outputs_complete) == (1, 1, 1)
     assert findings.classes == (ClassFindings(CLASS_A, 2, 0, 0), ClassFindings(CLASS_B, 0, 0, 0))
     monitored = stores.results.findings(step_outputs.campaign_id, StepKind.SIMULATION)
-    assert monitored.verdicts == {VerdictState.FAILED: 1, VerdictState.PASSED: 1} and monitored.failed_rules == (RuleFindings("rule_8", 1, None, None),)
+    assert monitored.verdicts == {VerdictState.FAILED: 1, VerdictState.PASSED: 1} and monitored.failed_rules == (RuleFindings("rule_8", 1, None, None, "pair"),)
     assert monitored.classes == (ClassFindings(CLASS_A, 2, 1, 1), ClassFindings(CLASS_B, 0, 0, 0))
 
 
@@ -529,4 +529,14 @@ def test_rule_findings_count_rules_over_verdicts():
             (["A - B: rule_13"], {}),
         ]
     )
-    assert findings == (RuleFindings("rule_13", 3, 4.0, 12.0), RuleFindings("rule_14", 1, 7.0, 7.0), RuleFindings("rule_15", 1, None, None))
+    assert findings == (RuleFindings("rule_13", 3, 4.0, 12.0, "pair"), RuleFindings("rule_14", 1, 7.0, 7.0, "pair"), RuleFindings("rule_15", 1, None, None))
+
+
+def test_rule_findings_name_the_scope_of_each_rule_by_its_relation():
+    findings = rule_findings(
+        [
+            (["os - os: Rule 8(b): Course (os)", "os - ts1: Rule 16: Give-Way (ts1)"], {}),
+            (["rule_2", "os - ts1: rule_2", "0->1: rule_3"], {}),  # the first relation that names a scope counts
+        ]
+    )
+    assert {rule.rule: rule.scope for rule in findings} == {"Rule 8(b): Course (os)": "maneuver", "Rule 16: Give-Way (ts1)": "pair", "rule_2": "pair", "rule_3": None}

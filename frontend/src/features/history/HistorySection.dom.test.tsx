@@ -416,86 +416,151 @@ describe("Campaign History in the DOM", () => {
     expect(chip).toHaveAttribute("aria-pressed", "false");
     const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
     await user.click(chip);
-    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual(["rule_15"]));
+    await waitFor(() => expect(JSON.parse(taskReads().at(-1)?.query.get("rule_filter") ?? "null")).toEqual({ match: "all", conditions: [{ vessel: "any", outcome: "failed", scope: "any", rules: ["rule_15"] }] }));
     expect(chip).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /^Failed rules: 1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rule filter (1)" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Rule filter")).toHaveTextContent("Rule filter: the tasks where a vessel failed rule_15.");
     expect(screen.getByRole("combobox", { name: "Monitor result" })).toHaveValue("any");
     await user.click(chip);
-    await waitFor(() => expect(taskReads().at(-1)?.query.has("failed_rule")).toBe(false));
+    await waitFor(() => expect(taskReads().at(-1)?.query.has("rule_filter")).toBe(false));
     expect(chip).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("narrows the tasks to those that failed every ticked rule, or any of them, and puts the ticked rules first", async () => {
+  it("builds the rule filter in a dialog from quick picks and conditions, and puts the rules it looks for first", async () => {
     const user = userEvent.setup();
-    const giveWay = "Rule 16: Give-Way Vessel Takes Early and Substantial Action (ts1)";
+    const giveWay = "Rule 16: Give-Way Vessel Takes Early and Substantial Action";
     findings = sampleFindings({
       failed_rules: [
         { rule: "rule_15", count: 2, first_failure_time_s: { min: 12.5, median: 20.1 } },
-        { rule: giveWay, count: 1, first_failure_time_s: { min: 61, median: 61 } },
+        { rule: `${giveWay} (ts1)`, count: 1, first_failure_time_s: { min: 61, median: 61 }, scope: "pair" },
+        { rule: `${giveWay} (os)`, count: 3, first_failure_time_s: { min: 40, median: 50 }, scope: "pair" },
       ],
     });
     entryConfig = { trajectories: { monitor: "post_hoc" } };
-    // The pair failed four rules: the summary shows three, and the give-way rule is the fourth
-    const failedRules = ["os - ts1: rule_15", "os - ts1: rule_3", "os - ts1: rule_4", `os - ts1: ${giveWay}`];
+    // The pair failed four rules: the summary shows three, and the give-way rule of ts1 is the fourth
+    const failedRules = ["os - ts1: rule_15", "os - ts1: rule_3", "os - ts1: rule_4", `os - ts1: ${giveWay} (ts1)`];
     outputs = [sampleTrajectoryTask({ verdict: sampleMonitorVerdict({ failed_rules: failedRules }) })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     const ruleItems = () => [...document.querySelectorAll(".history-monitor-pair--failed .history-monitor-rules li")].map((item) => [item.textContent, item.className]);
     expect(await screen.findByText("and 1 more")).toBeInTheDocument();
-    const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
+    const lastFilter = () => {
+      const read = calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step")).at(-1);
+      return JSON.parse(read?.query.get("rule_filter") ?? "null");
+    };
 
-    await user.click(screen.getByRole("button", { name: /^Failed rules/ }));
-    const panel = screen.getByRole("group", { name: "Failed rules" });
-    expect(within(panel).getAllByRole("checkbox").map((box) => (box as HTMLInputElement).checked)).toEqual([false, false]);
-    await user.click(within(panel).getByRole("checkbox", { name: `${giveWay}, failed in 1 task` }));
-    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual([giveWay]));
-    expect(ruleItems()[0]).toEqual([giveWay, "history-monitor-rule--chosen"]);
+    // A quick pick fills the conditions; nothing is asked for before Apply
+    await user.click(screen.getByRole("button", { name: "Rule filter" }));
+    let dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    await user.click(within(dialog).getByRole("button", { name: "Only target ships failed" }));
+    expect(within(dialog).getByRole("button", { name: "Only target ships failed" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByText("Shows the tasks where a target ship failed a rule and the own ship did not fail any rule.")).toBeInTheDocument();
+    expect(lastFilter()).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(lastFilter()).toEqual({
+        match: "all",
+        conditions: [
+          { vessel: "target_ship", outcome: "failed", scope: "any", rules: [] },
+          { vessel: "own_ship", outcome: "not_failed", scope: "any", rules: [] },
+        ],
+      })
+    );
+    expect(screen.getByRole("button", { name: "Rule filter (2)" })).toBeInTheDocument();
 
-    await user.click(within(panel).getByRole("checkbox", { name: "rule_15, failed in 2 tasks" }));
-    await waitFor(() => expect(taskReads().at(-1)?.query.getAll("failed_rule")).toEqual([giveWay, "rule_15"]));
-    expect(taskReads().at(-1)?.query.get("failed_rule_match")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Failed rules: all of 2/ })).toBeInTheDocument();
-    expect(ruleItems().slice(0, 2)).toEqual([
-      ["rule_15", "history-monitor-rule--chosen"],
-      [giveWay, "history-monitor-rule--chosen"],
-    ]);
+    // Change it: one condition, target ships failing the give-way rule, picked once over every vessel
+    await user.click(within(screen.getByLabelText("Rule filter")).getByRole("button", { name: "Change" }));
+    dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    expect(within(dialog).getByRole("radio", { name: "every condition" })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Remove condition 2" }));
+    expect(within(dialog).queryByRole("radio", { name: "every condition" })).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Rules of condition 1" }), "pick");
+    expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+    const picker = within(dialog).getByRole("group", { name: "Rules of condition 1" });
+    expect(within(picker).getByRole("group", { name: /Pairwise rules/ })).toHaveTextContent(`${giveWay}failed: os 3, ts1 1`);
+    expect(within(picker).getByRole("group", { name: /Other rules/ })).toHaveTextContent("rule_15failed: 2");
+    await user.click(within(picker).getAllByRole("checkbox")[0]);
+    expect(within(dialog).getByText(`Shows the tasks where a target ship failed ${giveWay}.`)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastFilter()).toEqual({ match: "all", conditions: [{ vessel: "target_ship", outcome: "failed", scope: "any", rules: [giveWay] }] }));
+    expect(ruleItems()[0]).toEqual([`${giveWay} (ts1)`, "history-monitor-rule--chosen"]);
+    expect(ruleItems()[1]).toEqual(["rule_15", ""]);
 
-    await user.click(within(panel).getByRole("radio", { name: "any ticked rule" }));
-    await waitFor(() => expect(taskReads().at(-1)?.query.get("failed_rule_match")).toBe("any"));
-    expect(screen.getByRole("button", { name: /^Failed rules: any of 2/ })).toBeInTheDocument();
+    // Several conditions, one of them enough; Escape leaves the filter as it was
+    await user.click(screen.getByRole("button", { name: "Rule filter (1)" }));
+    dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    await user.click(within(dialog).getByRole("button", { name: "Add a condition" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Vessel of condition 2" }), "ts1");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Outcome of condition 2" }), "passed");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Rules of condition 2" }), "maneuver");
+    await user.click(within(dialog).getByRole("radio", { name: "one of the conditions" }));
+    expect(within(dialog).getByText(`Shows the tasks where a target ship failed ${giveWay} or ts1 passed its maneuvering rules.`)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(lastFilter().conditions).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Rule filter (1)" }));
+    dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    await user.click(within(dialog).getByRole("button", { name: "Add a condition" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Rules of condition 2" }), "pair");
+    await user.click(within(dialog).getByRole("radio", { name: "one of the conditions" }));
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastFilter()).toMatchObject({ match: "any", conditions: [{ rules: [giveWay] }, { vessel: "own_ship", outcome: "failed", scope: "pair", rules: [] }] }));
     expect(screen.queryByText(/The control node did not narrow/)).not.toBeInTheDocument();
 
-    await user.click(within(panel).getByRole("button", { name: "Clear the rules" }));
-    await waitFor(() => expect(taskReads().at(-1)?.query.has("failed_rule")).toBe(false));
-    expect(screen.getByRole("button", { name: /^Failed rules$/ })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("group", { name: "Failed rules" })).not.toBeInTheDocument();
+    // Removing every condition clears the filter
+    await user.click(screen.getByRole("button", { name: "Rule filter (2)" }));
+    dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove every condition" }));
+    expect(within(dialog).getByText("Shows every task.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastFilter()).toBeNull());
+    expect(screen.getByRole("button", { name: "Rule filter" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Rule filter")).not.toBeInTheDocument();
   });
 
-  it("clears the failed rules with Show all, and says when the control node did not narrow by them", async () => {
+  it("clears the rule filter with Show all, and says when the control node did not narrow by it", async () => {
     const user = userEvent.setup();
     findings = sampleFindings();
     entryConfig = { trajectories: { monitor: "post_hoc" } };
-    // A control node from before the filter ignores failed_rule: the passed task comes back with it
+    // A control node from before the rule filter ignores it: the passed task comes back with it
     outputs = [sampleTrajectoryTask({ verdict: { state: "passed", failed_rules: [] } })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     await screen.findByText("incomplete");
     await user.click(within(screen.getByLabelText("Findings of the step")).getByRole("button", { name: "rule_15 (2)" }));
-    expect(await screen.findByText(/The control node did not narrow the tasks by failed rule/)).toBeInTheDocument();
+    expect(await screen.findByText(/The control node did not narrow the tasks by the rule filter/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all" }));
-    await waitFor(() => expect(screen.queryByText(/The control node did not narrow the tasks by failed rule/)).not.toBeInTheDocument());
-    expect(calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step")).at(-1)?.query.has("failed_rule")).toBe(false);
+    await waitFor(() => expect(screen.queryByText(/The control node did not narrow the tasks by the rule filter/)).not.toBeInTheDocument());
+    expect(calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step")).at(-1)?.query.has("rule_filter")).toBe(false);
   });
 
-  it("leaves the failed rule filter out of a step whose findings list no failed rule", async () => {
+  it("offers the rule filter on a step without failed rules, with nothing to pick one by one", async () => {
+    const user = userEvent.setup();
     findings = sampleFindings({ verdicts: { passed: 5, failed: 0, unmonitored: 0 }, failed_rules: [] });
     entryConfig = { trajectories: { monitor: "post_hoc" } };
     renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByLabelText("Findings of the step");
+    await user.click(screen.getByRole("button", { name: "Rule filter" }));
+    const dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    expect(within(dialog).getByText(/No condition: every task shows/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Add a condition" }));
+    expect(within(dialog).getByRole("combobox", { name: "Vessel of condition 1" })).toHaveValue("own_ship");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Rules of condition 1" }), "pick");
+    expect(within(dialog).getByText(/No rule failed in the tasks of this step/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("leaves the rule filter out of a step without a monitor", async () => {
+    findings = sampleFindings({ monitored: false, verdicts: { passed: 0, failed: 0, unmonitored: 0 }, failed_rules: [] });
+    entryConfig = { trajectories: { monitor: "empty" } };
+    renderSection();
     await userEvent.setup().click(await screen.findByRole("button", { name: "Trajectory generation" }));
     await screen.findByLabelText("Findings of the step");
-    expect(screen.getByRole("combobox", { name: "Monitor result" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Failed rules/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Monitor result" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Rule filter/ })).not.toBeInTheDocument();
   });
 
   it("opens a task from its step's table and comes back to the entry", async () => {

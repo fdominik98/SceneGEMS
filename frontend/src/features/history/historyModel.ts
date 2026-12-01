@@ -1,4 +1,4 @@
-import { pathLabel, type FailedRuleMatch, type Findings, type InputSource, type OutputVerdict, type TaskRow } from "../../domain/cluster/historyApi";
+import { pathLabel, type Findings, type InputSource, type OutputVerdict, type TaskRow } from "../../domain/cluster/historyApi";
 import type { CampaignsTopicState, CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
 import {
@@ -25,7 +25,7 @@ import { isEncounter, type VesselRole } from "../workbench/monitor/encounterPair
 import { WORKBENCH_PAGE_OF_STEP, type WorkbenchTarget } from "../workbench/pages/workbenchTarget";
 import { isFinalState, newerSummary, type ListViewState, type Tone } from "./campaignModel";
 import { isExploredFec } from "../../domain/designSpace/explorationResult";
-import { failsChosenRules, splitFailedRule } from "./ruleOutcomes";
+import { splitFailedRule } from "./ruleOutcomes";
 import { formatBytes } from "./task/taskFormat";
 
 /**
@@ -469,37 +469,6 @@ export function monitorSummary(verdict: OutputVerdict): MonitorSummary {
     .filter((pair) => pair.encounters.length > 0 || pair.failedRules.length > 0)
     .sort((a, b) => a.relation.localeCompare(b.relation, undefined, { numeric: true }));
   return { state: verdict.state, headline: monitorHeadline(verdict), pairs: listed, quietPairs: pairs.size - listed.length, otherFailedRules };
-}
-
-// The failed rule filter of a step's tasks
-
-export interface RuleFilterOption {
-  rule: string;
-  /** In how many tasks of the step the rule failed; null for a chosen rule the findings no longer list. */
-  count: number | null;
-}
-
-/** The rules a step's tasks can be narrowed to: those the findings say failed, most failures first, then chosen rules they do not list. */
-export function ruleFilterOptions(failed: Findings["failed_rules"], chosen: readonly string[]): RuleFilterOption[] {
-  const options: RuleFilterOption[] = failed.map(({ rule, count }) => ({ rule, count }));
-  const listed = new Set(options.map((option) => option.rule));
-  return [...options, ...chosen.filter((rule) => !listed.has(rule)).map((rule) => ({ rule, count: null }))];
-}
-
-/** The text of the failed rule filter's button: "Failed rules", "Failed rules: 1" or "Failed rules: all of 3" ("any of 3"). */
-export function ruleFilterLabel(chosen: readonly string[], match: FailedRuleMatch): string {
-  if (chosen.length === 0) {
-    return "Failed rules";
-  }
-  return chosen.length === 1 ? "Failed rules: 1" : `Failed rules: ${match} of ${chosen.length}`;
-}
-
-/**
- * Whether the rows show that the control node did not narrow them by the chosen rules (one from before the filter
- * ignores it): a row whose verdict does not fail them as the match asks.
- */
-export function ruleFilterIgnored(rows: readonly Pick<TaskRow, "verdict">[], chosen: readonly string[], match: FailedRuleMatch): boolean {
-  return chosen.length > 0 && rows.some((row) => !failsChosenRules(row.verdict?.failed_rules ?? [], chosen, match));
 }
 
 /** Whether the outputs show the summary: the step has a monitor configured, or (the config not read yet, or changed since) a row says a monitor judged it. */

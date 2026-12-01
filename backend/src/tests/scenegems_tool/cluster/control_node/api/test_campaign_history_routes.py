@@ -500,6 +500,29 @@ def test_the_tasks_of_a_step_are_narrowed_to_those_that_failed_every_or_any_name
     assert client.get(path, params={"step": "simulation", "failed_rule": "rule_8", "failed_rule_match": "some"}).status_code == 422
 
 
+def test_the_tasks_of_a_step_are_narrowed_by_a_rule_filter(client, worked):
+    campaign_id, _a0, _a1, _b0, simulations, _jobs = worked
+    path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
+
+    def ids(step, *conditions, match="all"):
+        response = client.get(path, params={"step": step, "rule_filter": json.dumps({"match": match, "conditions": list(conditions)})})
+        assert response.status_code == 200, response.text
+        assert int(response.headers["x-total-count"]) == len(response.json())
+        return [row["task_id"] for row in response.json()]
+
+    failed, passed = simulations[0].task_id, simulations[1].task_id  # failed "OS_0 - TS_1: rule_8", passed
+    assert ids("simulation", {"vessel": "own_ship"}) == [failed] and ids("simulation", {"vessel": "target_ship", "scope": "pair", "rules": ["rule_8"]}) == [failed]
+    assert ids("simulation", {"vessel": "own_ship", "outcome": "not_failed"}) == [passed]
+    assert ids("simulation", {"scope": "maneuver"}, {"vessel": "TS_1"}, match="any") == [failed] and ids("simulation", {"scope": "maneuver"}, {"vessel": "TS_1"}) == []
+    assert ids("simulation", {"outcome": "passed"}) == [], "the passed run's verdict holds no rule outcomes"
+    with_rule = client.get(path, params={"step": "simulation", "failed_rule": "rule_8", "rule_filter": json.dumps({"conditions": [{"outcome": "not_failed"}]})})
+    assert with_rule.json() == [], "the failed rules and the rule filter both narrow"
+    bad = client.get(path, params={"step": "simulation", "rule_filter": '{"conditions": [{"outcome": "won"}]}'})
+    assert bad.status_code == 422 and "rule_filter: condition 1: outcome is one of" in bad.text
+    assert client.get(path, params={"step": "simulation", "rule_filter": "{"}).status_code == 422
+    assert client.get(path, params={"rule_filter": '{"conditions": [{}]}'}).status_code == 422, "only with a step"
+
+
 def test_the_tasks_of_a_step_are_sorted_with_the_tasks_without_the_value_last(client, worked):
     campaign_id, a0, a1, b0, simulations, _jobs = worked
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
@@ -625,7 +648,7 @@ def test_findings_summarize_a_step(client, stores):
     simulation = client.get(path, params={"step": "simulation"}).json()
     assert simulation["monitored"] is True and simulation["verdicts"] == {"passed": 1, "failed": 1, "unmonitored": 0}
     assert simulation["encounter_types"] == {"OVERTAKING_TO_PORT": 1}
-    assert simulation["failed_rules"] == [{"rule": "rule_8", "count": 1, "first_failure_time_s": {"min": 4.0, "median": 4.0}}]
+    assert simulation["failed_rules"] == [{"rule": "rule_8", "count": 1, "first_failure_time_s": {"min": 4.0, "median": 4.0}, "scope": "pair"}]
 
 
 def test_findings_use_the_config_to_tell_whether_a_step_is_monitored(client, stores):
@@ -633,7 +656,7 @@ def test_findings_use_the_config_to_tell_whether_a_step_is_monitored(client, sto
     seed_outputs(stores, monitored)
     findings = client.get(f"{CAMPAIGNS_PATH}/{monitored}/findings", params={"step": "trajectory_generation"}).json()
     assert findings["monitored"] is True and findings["verdicts"] == {"passed": 0, "failed": 1, "unmonitored": 0}
-    assert findings["failed_rules"] == [{"rule": "rule_13", "count": 1, "first_failure_time_s": {"min": 12.0, "median": 12.0}}]
+    assert findings["failed_rules"] == [{"rule": "rule_13", "count": 1, "first_failure_time_s": {"min": 12.0, "median": 12.0}, "scope": "pair"}]
 
 
 def test_findings_need_a_known_step_that_the_campaign_runs(client):

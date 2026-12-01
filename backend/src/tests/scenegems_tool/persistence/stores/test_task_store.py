@@ -8,7 +8,7 @@ from scenegems_tool.persistence.database import transaction
 from scenegems_tool.persistence.schema import CampaignClassRow, CampaignClassState, MonitorImplementation, PipelineStage, StepKind, TaskState, TaskStep, VerdictState
 from scenegems_tool.persistence.stores import ClassCounts, ClassStateConflict, NewVerdict, TaskConflict, UnknownClass, UnknownTask
 from scenegems_tool.persistence.stores.campaign_records import path_key, task_path
-from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, TaskOutputFilter
+from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, RuleCondition, RuleFilter, TaskOutputFilter
 from tests.scenegems_tool.persistence.stores.builders import make_class_spec, make_submission, sha256_of
 from tests.scenegems_tool.persistence.stores.conftest import CLASS_A, CLASS_B, SCENE, SCENE_0, SIMULATION, STATE_LOG_0, TRAJECTORIES, TRAJECTORY_DATA_0, new_child, new_root
 
@@ -420,6 +420,88 @@ def test_a_step_is_narrowed_to_the_tasks_that_failed_every_or_any_named_rule(sto
     assert paths(SCENE, failed_rules=["rule_2"]) == [(CLASS_B, "0")], "the tasks without a verdict drop out"
     assert paths(SCENE, failed_rules=["rule_2", "rule_17"]) == [(CLASS_B, "0")]
     assert len(paths(SCENE, failed_rules=[])) == 4 and TaskOutputFilter(failed_rules=[]).is_empty and not TaskOutputFilter(failed_rules=["rule_2"]).is_empty
+
+
+GIVE_WAY, SAFE_DISTANCE, COURSE_CHANGE = "Rule 16: Give-Way Vessel Takes Early and Substantial Action", "Rule 8(d): Passing at a Safe Distance", "Rule 8(b): Readily Apparent Course Change"
+
+
+def _rule_filter(*conditions, match="all"):
+    return TaskOutputFilter(rule_filter=RuleFilter(tuple(RuleCondition(**condition) for condition in conditions), match))
+
+
+def test_a_step_is_narrowed_by_rule_outcome_of_vessel_and_scope(stores, campaign):
+    campaign_id = campaign.campaign_id
+    a0, a1, a2 = stores.tasks.create_tasks(campaign_id, [new_root(CLASS_A, index, seed=index) for index in range(3)])
+    b0, b1 = stores.tasks.create_tasks(campaign_id, [new_root(CLASS_B, index, seed=index) for index in range(2)])
+    post_hoc = MonitorImplementation.POST_HOC
+
+    def verdict(task, failed, outcomes):
+        state = VerdictState.FAILED if failed else VerdictState.PASSED
+        stores.results.add_verdict(NewVerdict(task_id=task.task_id, run_index=0, state=state, monitor=post_hoc, failed_rules=tuple(failed), rule_outcomes=outcomes, step=StepKind.SCENE))
+
+    # a0: only target ship ts1 failed (its give-way rule of the pair); the own ship passed its manoeuvre
+    verdict(
+        a0,
+        [f"os - ts1: {GIVE_WAY} (ts1)"],
+        {"os - ts1": {f"{GIVE_WAY} (ts1)": {"failed": 5.0}, f"{SAFE_DISTANCE} (os - ts1)": {"passed": 9.0}}, "os - os": {f"{COURSE_CHANGE} (os)": {"passed": 3.0}}},
+    )
+    # a1: the own ship failed its manoeuvre and passed its give-way rule
+    verdict(a1, [f"os - os: {COURSE_CHANGE} (os)"], {"os - os": {f"{COURSE_CHANGE} (os)": {"passed": 1.0, "failed": 4.0}}, "os - ts1": {f"{GIVE_WAY} (os)": {"passed": 2.0}}})
+    # a2: a rule of the encounter as a whole failed, which counts for both vessels
+    verdict(a2, [f"os - ts2: {SAFE_DISTANCE} (os - ts2)"], {})
+    # b0: passed, the own ship judged on its give-way rule; b1 has no verdict
+    verdict(b0, [], {"os - ts1": {f"{GIVE_WAY} (os)": {"passed": 6.0}}})
+    names = {a0.task_id: "a0", a1.task_id: "a1", a2.task_id: "a2", b0.task_id: "b0", b1.task_id: "b1"}
+
+    def tasks(narrowed):
+        listed = stores.tasks.list_task_outputs(campaign_id, SCENE, narrowed=narrowed)
+        assert stores.tasks.count_task_outputs(campaign_id, SCENE, narrowed=narrowed) == len(listed)
+        return {names[output.task.task_id] for output in listed}
+
+    assert tasks(_rule_filter(dict(vessel="own_ship"))) == {"a1", "a2"}
+    assert tasks(_rule_filter(dict(vessel="target_ship"))) == {"a0", "a2"}
+    assert tasks(_rule_filter(dict(vessel="own_ship", outcome="not_failed"))) == {"a0", "b0"}, "judged tasks only"
+    assert tasks(_rule_filter(dict(vessel="target_ship"), dict(vessel="own_ship", outcome="not_failed"))) == {"a0"}
+    assert tasks(_rule_filter(dict(scope="pair"))) == {"a0", "a2"}
+    assert tasks(_rule_filter(dict(scope="maneuver"))) == {"a1"}
+    assert tasks(_rule_filter(dict(vessel="ts2"))) == {"a2"} and tasks(_rule_filter(dict(vessel="ts9"))) == set()
+    assert tasks(_rule_filter(dict(rules=(GIVE_WAY,)))) == {"a0"}, "a rule is named without the vessel in brackets"
+    assert tasks(_rule_filter(dict(rules=(f"{GIVE_WAY} (ts1)",)))) == set()
+    assert tasks(_rule_filter(dict(vessel="own_ship", outcome="passed", rules=(GIVE_WAY,)))) == {"a1", "b0"}
+    assert tasks(_rule_filter(dict(vessel="own_ship", outcome="passed", scope="maneuver"))) == {"a0"}, "a1 failed the manoeuvre it passed first"
+    assert tasks(_rule_filter(dict(vessel="target_ship", outcome="passed", rules=(SAFE_DISTANCE,)))) == {"a0"}
+    assert tasks(_rule_filter(dict(vessel="target_ship", outcome="passed"))) == set(), "ts1 failed in a0, the others judged no target"
+    assert tasks(_rule_filter(dict(vessel="own_ship", scope="maneuver"), dict(vessel="ts2"), match="any")) == {"a1", "a2"}
+    assert tasks(_rule_filter(dict(vessel="own_ship", scope="maneuver"), dict(vessel="ts2"))) == set()
+    combined = TaskOutputFilter(verdicts=[VerdictState.FAILED], failed_rules=["Rule 8(b): Readily Apparent Course Change (os)"], rule_filter=RuleFilter((RuleCondition(vessel="own_ship"),)))
+    assert tasks(combined) == {"a1"} and not _rule_filter(dict()).is_empty
+
+
+def test_the_rule_filter_reads_older_names_and_rule_outcomes_of_any_shape(stores, step_outputs):
+    campaign_id = step_outputs.campaign_id
+    stores.results.add_verdict(
+        NewVerdict(
+            task_id=step_outputs.b0.task_id,
+            run_index=0,
+            state=VerdictState.FAILED,
+            monitor=MonitorImplementation.POST_HOC,
+            failed_rules=("rule_2",),
+            rule_outcomes={"note": "no relations", "os - ts1": {"rule_13": "passed"}},
+            step=StepKind.SCENE,
+        )
+    )
+
+    def paths(step, *conditions):
+        listed = stores.tasks.list_task_outputs(campaign_id, step, narrowed=_rule_filter(*conditions))
+        return [(output.task.class_id, output.task.path) for output in listed]
+
+    trajectory = [(CLASS_A, "0/0")]
+    # "OS_0 - TS_1: rule_13" names no vessel in brackets, so it counts for both of the pair
+    assert paths(TRAJECTORIES, dict(vessel="own_ship")) == trajectory and paths(TRAJECTORIES, dict(vessel="target_ship")) == trajectory
+    assert paths(TRAJECTORIES, dict(vessel="TS_2")) == trajectory and paths(TRAJECTORIES, dict(vessel="own_ship", outcome="not_failed")) == []
+    assert paths(SCENE, dict()) == [(CLASS_B, "0")] and paths(SCENE, dict(scope="pair")) == [], "a failed rule without a relation has no scope"
+    assert paths(SCENE, dict(outcome="passed", rules=("rule_13",))) == [(CLASS_B, "0")]
+    assert paths(SCENE, dict(outcome="passed", rules=("rule_99",))) == []
 
 
 def test_a_step_is_sorted_by_monitor_result_with_the_path_as_the_tie_break(stores, step_outputs):

@@ -35,9 +35,6 @@ import {
   outputFlags,
   outputTarget,
   rowTotalsSummary,
-  ruleFilterIgnored,
-  ruleFilterLabel,
-  ruleFilterOptions,
   runtimeText,
   showsMonitorSummary,
   stepsLabel,
@@ -288,42 +285,5 @@ describe("the tasks of a step", () => {
     expect(initialStep(["scene_generation", "trajectory_generation"], null)).toBe("trajectory_generation");
     expect(initialStep(["scene_generation", "trajectory_generation"], "scene_generation")).toBe("scene_generation");
     expect(initialStep(["simulation"], "scene_generation")).toBe("simulation");
-  });
-});
-
-describe("the failed rule filter", () => {
-  const failed = [
-    { rule: "Rule 16: Give-Way (ts1)", count: 3, first_failure_time_s: { min: 1, median: 2 } },
-    { rule: "rule_8", count: 1, first_failure_time_s: { min: null, median: null } },
-  ];
-
-  it("offers the rules the findings list, most failures first, then chosen rules they do not list", () => {
-    expect(ruleFilterOptions(failed, [])).toEqual([
-      { rule: "Rule 16: Give-Way (ts1)", count: 3 },
-      { rule: "rule_8", count: 1 },
-    ]);
-    expect(ruleFilterOptions(failed, ["rule_8", "rule_2"]).map((option) => [option.rule, option.count])).toEqual([
-      ["Rule 16: Give-Way (ts1)", 3],
-      ["rule_8", 1],
-      ["rule_2", null],
-    ]);
-    expect(ruleFilterOptions([], [])).toEqual([]);
-  });
-
-  it("names the filter by how many rules are ticked and how they match", () => {
-    expect(ruleFilterLabel([], "all")).toBe("Failed rules");
-    expect(ruleFilterLabel(["rule_8"], "any")).toBe("Failed rules: 1");
-    expect(ruleFilterLabel(["rule_8", "rule_2"], "all")).toBe("Failed rules: all of 2");
-    expect(ruleFilterLabel(["rule_8", "rule_2", "rule_3"], "any")).toBe("Failed rules: any of 3");
-  });
-
-  it("tells a page the control node narrowed from one it did not", () => {
-    const rows = [{ verdict: output(sampleTrajectoryTask({ verdict: { state: "failed", failed_rules: ["os - ts1: rule_8", "os - ts2: Rule 16: Give-Way (ts1)"] } })).verdict }];
-    expect(ruleFilterIgnored(rows, ["rule_8", "Rule 16: Give-Way (ts1)"], "all")).toBe(false);
-    expect(ruleFilterIgnored(rows, ["rule_8", "rule_2"], "all")).toBe(true);
-    expect(ruleFilterIgnored(rows, ["rule_8", "rule_2"], "any")).toBe(false);
-    expect(ruleFilterIgnored([...rows, { verdict: null }], ["rule_8"], "any")).toBe(true);
-    expect(ruleFilterIgnored([{ verdict: null }], [], "all")).toBe(false);
-    expect(ruleFilterIgnored([], ["rule_8"], "all")).toBe(false);
   });
 });

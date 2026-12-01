@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { TaskRow } from "../../domain/cluster/historyApi";
+import type { RuleFilter, TaskRow } from "../../domain/cluster/historyApi";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
 import type { CampaignStep } from "../../domain/cluster/schemas";
 import type { VesselRole } from "../workbench/monitor/encounterPairs";
@@ -15,8 +15,6 @@ import {
   OUTPUT_PAGE_SIZE,
   outputProblemFlags,
   outputTarget,
-  ruleFilterIgnored,
-  ruleFilterOptions,
   runtimeText,
   showsMonitorSummary,
   STEP_LABELS,
@@ -28,13 +26,12 @@ import {
   type MonitorEncounter,
 } from "./historyModel";
 import { OutputFilters } from "./OutputFilters";
-import { failedRuleName } from "./ruleOutcomes";
+import { failedRulePicked, NO_RULE_FILTER, ruleChoices, ruleFilterIgnored, toggleChipCondition, vesselChoices } from "./ruleFilter";
 import { StepFindings } from "./StepFindings";
-import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, toggleFailedRule, useStepFindings, useStepTasks, type StepTaskQuery } from "./useHistoryData";
+import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, useStepFindings, useStepTasks, type StepTaskQuery } from "./useHistoryData";
 
 /** How many failed rules a list shows; the rest are in the tooltip of its last line, and all of them in the task's view. */
 const FAILED_RULES_SHOWN = 3;
-const NO_RULES: readonly string[] = [];
 
 const ROLE_TONES: Record<VesselRole, Tone> = {
   "give-way": "warn",
@@ -53,14 +50,12 @@ export interface StepOutputsProps {
   onOpenTask: (taskId: number) => void;
 }
 
-/** A list of failed rules; the rules the table is narrowed to come first and stand out, so "and N more" never hides them. */
-function FailedRules({ rules, chosen }: { rules: readonly string[]; chosen: ReadonlySet<string> }) {
+/** A list of failed rules; those the table's rule filter looks for come first and stand out, so "and N more" never hides them. */
+function FailedRules({ rules, isChosen }: { rules: readonly string[]; isChosen: (rule: string) => boolean }) {
   if (rules.length === 0) {
     return null;
   }
-  // A pair's rule is listed without the pair; a rule of no listed pair may still carry its relation
-  const isChosen = (rule: string) => chosen.has(rule) || chosen.has(failedRuleName(rule));
-  const ordered = chosen.size === 0 ? rules : [...rules.filter(isChosen), ...rules.filter((rule) => !isChosen(rule))];
+  const ordered = [...rules.filter(isChosen), ...rules.filter((rule) => !isChosen(rule))];
   const hidden = ordered.slice(FAILED_RULES_SHOWN);
   return (
     <ul className="history-monitor-rules">
@@ -101,14 +96,16 @@ function EncounterLine({ encounter }: { encounter: MonitorEncounter }) {
 
 /**
  * The monitor result summary of a task, very brief: passed or failed and, per vessel pair, the encounter types, the
- * vessels' roles and the rules that failed, those of the table's failed rule filter first.
+ * vessels' roles and the rules that failed, those a "failed" condition of the table's rule filter looks for first.
  */
-export function MonitorSummaryCell({ row, chosenRules = NO_RULES }: { row: Pick<TaskRow, "verdict" | "state">; chosenRules?: readonly string[] }) {
+export function MonitorSummaryCell({ row, ruleFilter = NO_RULE_FILTER }: { row: Pick<TaskRow, "verdict" | "state">; ruleFilter?: RuleFilter }) {
   if (row.verdict === null) {
     return <span className="meta">{row.state === "active" ? "no monitor result summary yet" : "no monitor result summary"}</span>;
   }
   const summary = monitorSummary(row.verdict);
-  const chosen = new Set(chosenRules);
+  // A pair's rule is listed without the pair, a vessel's own without its self relation; a rule of no listed pair keeps its relation
+  const picked = new Set(row.verdict.failed_rules.filter((text) => failedRulePicked(ruleFilter, text)));
+  const pickedOther = new Set([...picked].flatMap((text) => (text.includes(": ") ? [text, text.slice(text.indexOf(": ") + 2)] : [text])));
   if (summary.headline === null) {
     return <span className="camp-verdict camp-verdict--unmonitored">not monitored</span>;
   }
@@ -122,10 +119,10 @@ export function MonitorSummaryCell({ row, chosenRules = NO_RULES }: { row: Pick<
         <div key={pair.relation} className={`history-monitor-pair${pair.failedRules.length > 0 ? " history-monitor-pair--failed" : ""}`}>
           <span className="history-monitor-relation">{pair.relation}</span>
           {pair.encounters.length === 0 ? <span className="meta">no encounter</span> : pair.encounters.map((encounter) => <EncounterLine key={encounter.type} encounter={encounter} />)}
-          <FailedRules rules={pair.failedRules} chosen={chosen} />
+          <FailedRules rules={pair.failedRules} isChosen={(rule) => picked.has(`${pair.relation}: ${rule}`)} />
         </div>
       ))}
-      <FailedRules rules={summary.otherFailedRules} chosen={chosen} />
+      <FailedRules rules={summary.otherFailedRules} isChosen={(rule) => pickedOther.has(rule)} />
       {summary.quietPairs > 0 && <span className="meta">{plural(summary.quietPairs, "pair")} without an encounter</span>}
     </div>
   );
@@ -137,14 +134,14 @@ function TaskRowView({
   showMonitor,
   showSource,
   showTries,
-  chosenRules,
+  ruleFilter,
   onOpenEntry,
   onOpenTask,
 }: {
   campaignId: string;
   row: TaskRow;
   showMonitor: boolean;
-  chosenRules: readonly string[];
+  ruleFilter: RuleFilter;
   showSource: boolean;
   showTries: boolean;
   onOpenEntry: (campaignId: string) => void;
@@ -197,7 +194,7 @@ function TaskRowView({
       )}
       {showMonitor && (
         <td>
-          <MonitorSummaryCell row={row} chosenRules={chosenRules} />
+          <MonitorSummaryCell row={row} ruleFilter={ruleFilter} />
         </td>
       )}
       {showSource && (
@@ -237,14 +234,15 @@ function TaskRowView({
  * The tasks of one executed step, a page at a time: a line of findings, a filter bar and one table
  * with each task's FEC, path, seed, state and what is off about it, its tries and runtime, the
  * monitor result summary of a monitored step and the way onto its workbench page. A column with
- * nothing to say is left out. The failed rules to narrow by are the rules the step's findings list.
+ * nothing to say is left out. The rules to pick in the rule filter are the rules the step's findings list.
  */
 export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry, onOpenTask }: StepOutputsProps) {
   const [page, setPage] = useState(0);
   const [taskQuery, setTaskQuery] = useState<StepTaskQuery>(DEFAULT_STEP_TASK_QUERY);
   const query = useStepTasks(campaignId, step, page, taskQuery, running);
   const findings = useStepFindings(campaignId, step, running).data;
-  const ruleOptions = ruleFilterOptions(findings?.monitored ? findings.failed_rules : [], taskQuery.failedRules);
+  const failedRules = findings?.monitored ? findings.failed_rules : [];
+  const picked = taskQuery.ruleFilter.conditions.flatMap((condition) => condition.rules);
   const total = query.data?.total ?? null;
   const rows = query.data?.items ?? [];
   const nouns = STEP_OUTPUT_NOUNS[step];
@@ -254,8 +252,20 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
   };
   const head = (
     <>
-      <StepFindings campaignId={campaignId} step={step} running={running} chosenRules={taskQuery.failedRules} onToggleRule={(rule) => narrow(toggleFailedRule(taskQuery, rule))} />
-      <OutputFilters query={taskQuery} onChange={narrow} monitored={monitored !== false} ruleOptions={ruleOptions} />
+      <StepFindings
+        campaignId={campaignId}
+        step={step}
+        running={running}
+        ruleFilter={taskQuery.ruleFilter}
+        onToggleRule={(rule) => narrow({ ...taskQuery, ruleFilter: toggleChipCondition(taskQuery.ruleFilter, rule) })}
+      />
+      <OutputFilters
+        query={taskQuery}
+        onChange={narrow}
+        monitored={monitored !== false}
+        ruleChoices={ruleChoices(failedRules, picked)}
+        vessels={vesselChoices(failedRules, taskQuery.ruleFilter)}
+      />
     </>
   );
 
@@ -309,9 +319,9 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
     <div className="history-outputs">
       {head}
       {query.error ? <p className="meta warning">The tasks may be stale: {describeOperatorError(query.error)}</p> : null}
-      {ruleFilterIgnored(rows, taskQuery.failedRules, taskQuery.ruleMatch) && (
+      {ruleFilterIgnored(rows, taskQuery.ruleFilter) && (
         <p className="meta warning" role="status">
-          The control node did not narrow the tasks by failed rule: the table also shows tasks that did not fail the ticked rules. Update the control node to use this filter.
+          The control node did not narrow the tasks by the rule filter: the table also shows tasks that do not meet it. Update the control node to use this filter.
         </p>
       )}
       <div className="camp-table-wrap">
@@ -340,7 +350,7 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
                 showMonitor={showMonitor}
                 showSource={showSource}
                 showTries={showTries}
-                chosenRules={taskQuery.failedRules}
+                ruleFilter={taskQuery.ruleFilter}
                 onOpenEntry={onOpenEntry}
                 onOpenTask={onOpenTask}
               />
