@@ -1,8 +1,9 @@
-from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from concrete_level.colregs_monitoring.colregs_monitor import COLREGSMonitor
+from concrete_level.colregs_monitoring.colregs_rules.colregs_rules import COLREGSRule
 from concrete_level.colregs_monitoring.colregs_rules.conditions.stand_on_course_persistence_condition import StandOnCoursePersistenceCondition
 from concrete_level.colregs_monitoring.monitored_trajectory import MonitoredSceneWithResults
 from concrete_level.colregs_monitoring.situation_context import COLREGSType, SituationContext
@@ -36,7 +37,8 @@ CorridorShapes = Dict[ConcreteActor, CorridorShape]
 # factor. An angle of 0 keeps the slant the corridor has (the readily apparent change).
 CORRIDOR_OUTBOUND_ANGLES_DEG = (0.0, 45.0, 60.0, 80.0)
 CORRIDOR_WIDTH_FACTORS = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
-# A shape is taken when it moves the first failure of the seed at least this many steps on.
+# A shape is taken when, at the first failure onset where its seed differs from the seed in use,
+# that onset comes at least this many steps later, or not at all (`onsets_improve`).
 SEARCH_MIN_GAIN_STEPS = 4
 SEARCH_MAX_ROUNDS = 12
 SEARCH_MAX_BUILDS = 200
@@ -194,15 +196,16 @@ def build_seed_nodes(
     should_stop: Optional[Callable[[], bool]] = None,
     on_progress: Optional[Callable[[List[SceneNode]], None]] = None,
     shapes: Optional[CorridorShapes] = None,
-    stop_at_first_failure: bool = False,
+    stop_when: Optional[Callable[[List[SceneNode]], bool]] = None,
 ) -> List[SceneNode]:
     """The seed: every give-way ship follows its corridor, shaped by ``shapes`` where given.
 
     It ends once every give-way ship is back on its original track, or at ``horizon`` when no
     ship has had to give way by then (``seed_goes_on``).
 
-    With ``stop_at_first_failure`` the seed ends at the first node the monitor fails, which
-    is all the corridor search needs to know of a shape it is trying.
+    ``stop_when`` is asked after every step, with the nodes so far, and ends the seed early
+    when it says so: the corridor search passes a `TrialJudge`, which stops a trial as soon as
+    it is known whether it beats the seed in use.
     """
     root = SceneNode(monitored_scene_with_results=monitor.initial_monitored_scene_with_results)
     root.heading_steps = {actor: 0.0 for actor in root.scene.vessels}
@@ -216,7 +219,7 @@ def build_seed_nodes(
         current = _append_seed_step(nodes, current, monitor, original_headings, time_step, latched)
         if on_progress is not None:
             on_progress(nodes)
-        if stop_at_first_failure and current.monitor_result_map_set.is_failed():
+        if stop_when is not None and stop_when(nodes):
             break
     return nodes
 
@@ -272,12 +275,17 @@ def search_seed_corridors(
     """The seed, with the corridors reshaped until the monitor passes it or no shape helps.
 
     The first seed has every corridor as its frozen domains size it, and is reported step
-    by step through ``on_progress``. While the seed fails, the ships named by the failed
-    rules try the other shapes of the ladder, mildest first, and the first shape that moves
-    the first failure `SEARCH_MIN_GAIN_STEPS` on (or removes it) is kept. The monitor judges
-    every trial, so a shape is taken for what it does to the whole scene: the manoeuvres
-    of the other vessels, the vessels the ship has no encounter with, and every rule.
-    Trials end at their first failure and report nothing. There are no random numbers.
+    by step through ``on_progress``. While the seed fails, the ships named by its failures
+    try the other shapes of the ladder, mildest first, and the first shape whose seed beats
+    the one in use is kept: at the first failure onset where the two differ, the trial's
+    comes `SEARCH_MIN_GAIN_STEPS` later or not at all (`onsets_improve`). A failure that
+    every shape keeps, at the same step, therefore no longer hides the failures after it: a
+    Rule 8(c) from the first turn, which every shape makes at the same place, used to stop
+    the search, while a wider corridor removed every later failure. The monitor judges
+    every trial, so a shape is taken for what it does to the whole scene: the manoeuvres of
+    the other vessels, the vessels the ship has no encounter with, and every rule. Trials
+    end as soon as their comparison is decided (`TrialJudge`) and report nothing; a trial
+    that is taken is built again in full when it was cut short. There are no random numbers.
 
     Returns the seed and the shapes it was built with (ships on the default shape are left
     out). A seed that still fails is returned whole, for the window repair.
@@ -286,27 +294,25 @@ def search_seed_corridors(
     nodes = build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, on_progress=on_progress)
     ladder = corridor_shape_ladder(monitor.colregs_constants.READILY_APPARENT_HEADING_CHANGE)
     builds = 0
-    cut_short = False
     for _ in range(SEARCH_MAX_ROUNDS):
-        failure = first_failure_index(nodes)
-        if failure is None or (should_stop is not None and should_stop()):
+        onsets = failure_onsets(nodes)
+        if not onsets or (should_stop is not None and should_stop()):
             break
-        spent, improved = _first_improving_shape(nodes, failure, shapes, ladder, monitor, time_step, horizon, should_stop, SEARCH_MAX_BUILDS - builds)
+        spent, improved = _first_improving_shape(nodes, onsets, shapes, ladder, monitor, time_step, horizon, should_stop, SEARCH_MAX_BUILDS - builds)
         builds += spent
         if improved is None:
             break
-        actor, shape, nodes = improved
+        actor, shape, nodes, cut_short = improved
         shapes[actor] = shape
-        cut_short = True
-    if cut_short and first_failure_index(nodes) is not None:
-        # A trial ends at its first failure; the window repair needs the whole seed.
-        nodes = build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, shapes=shapes)
+        if cut_short:
+            # The next round compares against this seed's every failure, and the window repair needs it whole.
+            nodes = build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, shapes=shapes)
     return nodes, {actor: shape for actor, shape in shapes.items() if shape != CorridorShape()}
 
 
 def _first_improving_shape(
     nodes: List[SceneNode],
-    failure: int,
+    onsets: Sequence["FailureOnset"],
     shapes: CorridorShapes,
     ladder: Sequence[CorridorShape],
     monitor: COLREGSMonitor,
@@ -314,32 +320,132 @@ def _first_improving_shape(
     horizon: float,
     should_stop: Optional[Callable[[], bool]],
     build_budget: int,
-) -> Tuple[int, Optional[Tuple[ConcreteActor, CorridorShape, List[SceneNode]]]]:
-    """The seed builds spent, and the first ship and shape that move the failure on (None when none does)."""
+) -> Tuple[int, Optional[Tuple[ConcreteActor, CorridorShape, List[SceneNode], bool]]]:
+    """The seed builds spent, and the first ship and shape whose seed beats ``nodes`` (None when none does).
+
+    The trial comes with whether its judge cut it short.
+    """
     builds = 0
-    for actor in _reshapable_actors(nodes, failure, shapes):
+    for actor in _reshapable_actors(nodes, onsets, shapes):
         current = shapes.get(actor, CorridorShape())
         for shape in ladder:
             if shape == current:
                 continue
             if builds >= build_budget or (should_stop is not None and should_stop()):
                 return builds, None
-            trial = build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, shapes={**shapes, actor: shape}, stop_at_first_failure=True)
+            judge = TrialJudge(onsets, SEARCH_MIN_GAIN_STEPS)
+            trial = build_seed_nodes(monitor, time_step, horizon, should_stop=should_stop, shapes={**shapes, actor: shape}, stop_when=judge)
             builds += 1
-            trial_failure = first_failure_index(trial)
-            if trial_failure is None or trial_failure >= failure + SEARCH_MIN_GAIN_STEPS:
-                return builds, (actor, shape, trial)
+            if onsets_improve(onsets, failure_onsets(trial), SEARCH_MIN_GAIN_STEPS):
+                return builds, (actor, shape, trial, judge.decided)
     return builds, None
 
 
-def _reshapable_actors(nodes: Sequence[SceneNode], failure: int, shapes: CorridorShapes) -> List[ConcreteActor]:
-    """The ships with a corridor that the failed rules name; every ship with a corridor when they name none."""
-    corridors = latched_domains_from_nodes(nodes[: failure + 1], shapes)
-    named: Set[ConcreteActor] = set()
-    for relation, rules in nodes[failure].monitor_result_map_set.get_failed_rules().items():
-        if rules:
-            named.update(actor for actor in (relation.actor1, relation.actor2) if actor in corridors)
-    return sorted(named or corridors, key=lambda actor: actor.id)
+def _reshapable_actors(nodes: Sequence[SceneNode], onsets: Sequence["FailureOnset"], shapes: CorridorShapes) -> List[ConcreteActor]:
+    """The ships with a corridor that the failures of the seed name.
+
+    First those named at the seed's first failed node, by id, as the search has always tried
+    them; then those named by later failure onsets, in the order of their first onset. Every
+    ship with a corridor when the failures name none.
+    """
+    corridors = latched_domains_from_nodes(nodes, shapes)
+    first_index = onsets[0].node if onsets else None
+    leading = {actor for onset in onsets if onset.node == first_index for actor in (onset.relation.actor1, onset.relation.actor2) if actor in corridors}
+    named = sorted(leading, key=lambda actor: actor.id)
+    for onset in onsets:
+        for actor in sorted((onset.relation.actor1, onset.relation.actor2), key=lambda actor: actor.id):
+            if actor in corridors and actor not in named:
+                named.append(actor)
+    return named or sorted(corridors, key=lambda actor: actor.id)
+
+
+class FailureOnset(NamedTuple):
+    """A rule of a vessel pair (or of one vessel, keyed by itself) turning FAILED at the node with index ``node`` of a seed."""
+
+    node: int
+    relation: Relation
+    rule: COLREGSRule
+
+
+def _failed_rule_keys(node: SceneNode) -> List[Tuple[Relation, COLREGSRule]]:
+    """The rules failed at ``node``, in the monitor's order."""
+    return [(relation, rule) for relation, rules in node.monitor_result_map_set.get_failed_rules().items() for rule in rules]
+
+
+def failure_onsets(nodes: Sequence[SceneNode]) -> List[FailureOnset]:
+    """Every failure of the seed where it begins, in node order.
+
+    A rule's result is carried from node to node, so a failed rule stays failed at every later
+    node until the rule restarts; it counts once, at the node where it turned FAILED, and once
+    more for every time it fails again after a restart. The root is not judged
+    (`first_failure_index`), so the first onset is at the first failed node.
+    """
+    onsets: List[FailureOnset] = []
+    previous: Set[Tuple[Relation, COLREGSRule]] = set()
+    for index, node in enumerate(nodes):
+        if index == 0:
+            continue
+        failed = _failed_rule_keys(node)
+        onsets.extend(FailureOnset(index, relation, rule) for relation, rule in failed if (relation, rule) not in previous)
+        previous = set(failed)
+    return onsets
+
+
+def onsets_improve(current: Sequence[FailureOnset], trial: Sequence[FailureOnset], min_gain: int) -> bool:
+    """Whether a trial seed with the failure onsets ``trial`` beats the seed with ``current``.
+
+    The onsets are compared by node, position by position; a missing one is later than any.
+    At the first position where they differ, the trial is better when its onset comes at least
+    ``min_gain`` nodes after the current one, or it has none there. Equal lists are not better.
+    """
+    for position in range(max(len(current), len(trial))):
+        if position >= len(trial):
+            return True
+        if position >= len(current):
+            return False
+        if trial[position].node != current[position].node:
+            return trial[position].node >= current[position].node + min_gain
+    return False
+
+
+class TrialJudge:
+    """Ends a trial seed as soon as `onsets_improve` of it against ``current`` can no longer change.
+
+    Given to `build_seed_nodes` as ``stop_when``: each call reads the nodes appended since the
+    last one. The trial is decided when it has a failure onset that differs from the current
+    seed's at that position (earlier, or less than ``min_gain`` later), when it has gone
+    ``min_gain`` nodes past the current seed's next onset without one of its own, or when it has
+    matched every onset of the current seed (it can then tie or fail more, never do better).
+    The verdict itself is `onsets_improve` of what was built.
+    """
+
+    def __init__(self, current: Sequence[FailureOnset], min_gain: int) -> None:
+        self._current = [onset.node for onset in current]
+        self._min_gain = min_gain
+        self._matched = 0
+        self._previous: Set[Tuple[Relation, COLREGSRule]] = set()
+        self._judged = 1  # the root is not judged
+        self.decided = False
+
+    def __call__(self, nodes: Sequence[SceneNode]) -> bool:
+        while not self.decided and self._judged < len(nodes):
+            self.decided = self._judge(self._judged, nodes[self._judged])
+            self._judged += 1
+        return self.decided
+
+    def _judge(self, index: int, node: SceneNode) -> bool:
+        failed = _failed_rule_keys(node)
+        for key in failed:
+            if key in self._previous:
+                continue
+            if self._matched >= len(self._current) or self._current[self._matched] != index:
+                return True
+            self._matched += 1
+        self._previous = set(failed)
+        if self._matched >= len(self._current):
+            return True
+        upcoming = self._current[self._matched]
+        return index >= upcoming and index + 1 >= upcoming + self._min_gain
 
 
 class RepairHold:

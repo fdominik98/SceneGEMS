@@ -24,8 +24,10 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     PHASE_INBOUND,
     PHASE_OUTBOUND,
     PHASE_PARALLEL,
+    FailureOnset,
     LatchedGiveWayStore,
     RepairHold,
+    TrialJudge,
     build_seed_nodes,
     clone_as_root,
     corridor_shape_ladder,
@@ -33,10 +35,12 @@ from concrete_level.trajectory_generation.seed_trajectory import (
     extend_seed_nodes,
     failed_pairs,
     failure_give_way_actors,
+    failure_onsets,
     first_failure_index,
     follow_step,
     latched_domains_from_nodes,
     next_phase,
+    onsets_improve,
     original_headings_from_root,
     phase_of_actor,
     phase_of_pose,
@@ -572,7 +576,7 @@ class TestCorridorSearch:
         assert self._closest_approach(nodes, vessels) < vessels["ts2"].safety_radius
 
     def test_a_seed_cut_at_its_first_failure_ends_there(self, monitor):
-        nodes = build_seed_nodes(monitor, self.TIME_STEP, self.HORIZON, stop_at_first_failure=True)
+        nodes = build_seed_nodes(monitor, self.TIME_STEP, self.HORIZON, stop_when=lambda nodes: nodes[-1].monitor_result_map_set.is_failed())
         assert len(nodes) == 104 and first_failure_index(nodes) == 103
 
     def test_the_search_gives_a_seed_that_fails_no_rule(self, searched):
@@ -629,6 +633,187 @@ class TestCorridorSearch:
     def test_a_stop_signal_ends_the_search_at_once(self, monitor):
         nodes, shapes = search_seed_corridors(monitor, self.TIME_STEP, self.HORIZON, should_stop=lambda: True)
         assert (len(nodes), shapes) == (1, {})
+
+
+PAIR = Relation(OWN_SHIP, TARGET)
+TARGET_ALONE = Relation(TARGET, TARGET)
+
+
+def _stub_nodes(length, failed_at):
+    """``length`` node stubs; ``failed_at`` maps a node index to the (relation, rule) pairs failed there."""
+
+    def node(failed):
+        by_relation = {}
+        for relation, rule in failed:
+            by_relation.setdefault(relation, []).append(rule)
+        return SimpleNamespace(monitor_result_map_set=SimpleNamespace(get_failed_rules=lambda: by_relation, is_failed=lambda: bool(by_relation)))
+
+    return [node(failed_at.get(index, ())) for index in range(length)]
+
+
+def _onsets(*indices):
+    return [FailureOnset(index, PAIR, "a rule") for index in indices]
+
+
+class TestFailureOnsets:
+    """A rule's result is carried from node to node, so a failure is counted where it begins."""
+
+    def test_a_failure_counts_once_at_the_node_where_it_begins(self):
+        nodes = _stub_nodes(6, {2: [(PAIR, "8(d)")], 3: [(PAIR, "8(d)")], 4: [(PAIR, "8(d)"), (TARGET_ALONE, "17")], 5: [(TARGET_ALONE, "17")]})
+        assert failure_onsets(nodes) == [FailureOnset(2, PAIR, "8(d)"), FailureOnset(4, TARGET_ALONE, "17")]
+
+    def test_a_rule_that_fails_again_after_a_restart_counts_again(self):
+        nodes = _stub_nodes(4, {1: [(PAIR, "8(d)")], 3: [(PAIR, "8(d)")]})
+        assert [onset.node for onset in failure_onsets(nodes)] == [1, 3]
+
+    def test_the_root_is_not_judged_so_the_first_onset_is_the_first_failed_node(self):
+        nodes = _stub_nodes(3, {0: [(PAIR, "8(d)")], 1: [(PAIR, "8(d)")], 2: [(PAIR, "8(d)")]})
+        assert failure_onsets(nodes) == [FailureOnset(1, PAIR, "8(d)")]
+        assert first_failure_index(nodes) == 1
+
+    def test_on_a_monitored_run(self, failing_nodes, clean_nodes):
+        """The target turns to port while it stands on: Rules 17(a)(i) and 17(c) at node 31. The own ship, which
+        holds its course, then fails Rule 16 at node 61. Each failure counts once, though it stays failed."""
+        onsets = failure_onsets(failing_nodes)
+        assert [(onset.node, onset.relation, onset.rule.rule_number) for onset in onsets] == [(31, TARGET_ALONE, "17(a)(i)"), (31, TARGET_ALONE, "17(c)"), (61, PAIR, "16")]
+        assert onsets[0].node == first_failure_index(failing_nodes)
+        assert failure_onsets(clean_nodes) == []
+
+
+class TestOnsetsImprove:
+    """Seeds are compared by the nodes of their failure onsets, at the first position where they differ."""
+
+    def test_a_trial_whose_onset_comes_the_gain_later_is_better(self):
+        assert onsets_improve(_onsets(4, 4, 33, 42), _onsets(4, 4, 37), 4)
+        assert not onsets_improve(_onsets(4, 4, 33, 42), _onsets(4, 4, 36), 4), "three steps later is too little"
+
+    def test_a_trial_without_the_failure_is_better(self):
+        assert onsets_improve(_onsets(4, 4, 33, 42), _onsets(4, 4, 33), 4)
+        assert onsets_improve(_onsets(4), [], 4)
+
+    def test_an_earlier_onset_is_worse(self):
+        assert not onsets_improve(_onsets(4, 4, 33), _onsets(4, 3), 4)
+        assert not onsets_improve(_onsets(4), _onsets(2), 4)
+
+    def test_more_failures_or_the_same_ones_are_not_better(self):
+        assert not onsets_improve(_onsets(4, 4), _onsets(4, 4, 100), 4)
+        assert not onsets_improve(_onsets(4, 4), _onsets(4, 4), 4)
+        assert not onsets_improve([], [], 4)
+
+    def test_onsets_at_the_same_node_match_whatever_the_rule(self):
+        current = [FailureOnset(4, PAIR, "8(c)"), FailureOnset(33, PAIR, "17(c)")]
+        trial = [FailureOnset(4, TARGET_ALONE, "16")]
+        assert onsets_improve(current, trial, 4)
+
+
+class TestTrialJudge:
+    """The judge ends a trial seed as soon as its comparison with the seed in use is decided."""
+
+    CURRENT = [FailureOnset(4, PAIR, "8(c)"), FailureOnset(4, TARGET_ALONE, "8(c)"), FailureOnset(33, PAIR, "17(c)")]
+
+    @staticmethod
+    def _first_stop(judge, nodes):
+        for length in range(1, len(nodes) + 1):
+            if judge(nodes[:length]):
+                return length
+        return None
+
+    def test_a_trial_that_keeps_the_shared_failure_runs_until_it_has_gone_the_gain_past_the_next(self):
+        shared = [(PAIR, "8(c)"), (TARGET_ALONE, "8(c)")]
+        nodes = _stub_nodes(60, {index: shared for index in range(4, 60)})
+        judge = TrialJudge(self.CURRENT, 4)
+        assert self._first_stop(judge, nodes) == 37, "node 36 is four nodes past the onset at 33"
+        assert judge.decided
+        assert onsets_improve(self.CURRENT, failure_onsets(nodes[:37]), 4)
+
+    def test_an_earlier_onset_decides_at_once(self):
+        nodes = _stub_nodes(60, {index: [(PAIR, "8(d)")] for index in range(2, 60)})
+        judge = TrialJudge(self.CURRENT, 4)
+        assert self._first_stop(judge, nodes) == 3
+        assert not onsets_improve(self.CURRENT, failure_onsets(nodes[:3]), 4)
+
+    def test_an_onset_less_than_the_gain_later_decides_there(self):
+        current = [FailureOnset(4, PAIR, "8(c)")]
+        nodes = _stub_nodes(60, {index: [(PAIR, "8(d)")] for index in range(6, 60)})
+        judge = TrialJudge(current, 4)
+        assert self._first_stop(judge, nodes) == 7
+        assert not onsets_improve(current, failure_onsets(nodes[:7]), 4)
+
+    def test_a_trial_that_matches_every_onset_is_decided_not_better(self):
+        current = [FailureOnset(4, PAIR, "8(c)")]
+        nodes = _stub_nodes(60, {index: [(PAIR, "8(c)")] for index in range(4, 60)})
+        judge = TrialJudge(current, 4)
+        assert self._first_stop(judge, nodes) == 5
+        assert not onsets_improve(current, failure_onsets(nodes[:5]), 4)
+
+    def test_a_clean_trial_is_decided_better_the_gain_past_the_first_onset(self):
+        nodes = _stub_nodes(60, {})
+        judge = TrialJudge(self.CURRENT, 4)
+        assert self._first_stop(judge, nodes) == 8, "node 7 is four nodes past the onset at 4"
+        assert onsets_improve(self.CURRENT, failure_onsets(nodes[:8]), 4)
+
+    def test_a_trial_that_ends_undecided_is_judged_on_what_it_has(self):
+        nodes = _stub_nodes(7, {})
+        judge = TrialJudge(self.CURRENT, 4)
+        assert self._first_stop(judge, nodes) is None
+        assert onsets_improve(self.CURRENT, failure_onsets(nodes), 4), "a seed that ends clean before the first failure is better"
+
+
+class TestCorridorSearchPastASharedFailure:
+    """Task 1810 of a scene campaign: TS1 and TS2 both give way to the own ship, crossing from port, and have no encounter of their own.
+
+    On constant courses TS1 and TS2 pass 1732 m apart (TS2's safety radius is 1464 m). The first step of
+    either ship's starboard turn for the own ship, 17 degrees at 30 s, puts them on a collision course: a
+    TS1-TS2 crossing begins at 40 s and Rule 8(c) fails for both, at every corridor shape, since every shape
+    makes that first turn. On the default corridors TS2 then turns back to port while it stands on for TS1
+    (Rule 17(c), 330 s) and they pass 1070 m apart (Rule 8(d), 420 s). The search used to compare the first
+    failure only, so it kept no shape; it now looks past the failure every shape keeps.
+    """
+
+    TIME_STEP = 10
+    HORIZON = 3600.0
+
+    @pytest.fixture(scope="class")
+    def monitor(self):
+        with open(os.path.join(os.path.dirname(__file__), "data", "three_vessel_two_give_way_ships_crossing.json"), encoding="utf-8") as file:
+            scene = ConcreteScene.from_dict(json.load(file)["best_scene"])
+        return COLREGSMonitor(scene, constants(), judge_initial_scene=False)
+
+    @pytest.fixture(scope="class")
+    def searched(self, monitor):
+        nodes, shapes = search_seed_corridors(monitor, self.TIME_STEP, self.HORIZON)
+        return nodes, shapes, {vessel.name: vessel for vessel in nodes[0].scene.vessels}
+
+    @staticmethod
+    def _onsets(nodes):
+        return [(onset.node * TestCorridorSearchPastASharedFailure.TIME_STEP, onset.rule.rule_number, onset.relation.actor1.name, onset.relation.actor2.name) for onset in failure_onsets(nodes)]
+
+    @staticmethod
+    def _closest(nodes, vessels):
+        return min(float(np.linalg.norm(node.scene[vessels["ts1"]].p - node.scene[vessels["ts2"]].p)) for node in nodes)
+
+    def test_the_default_corridors_fail_rule_8c_at_the_first_turn_and_clash_later(self, monitor):
+        nodes = build_seed_nodes(monitor, self.TIME_STEP, self.HORIZON)
+        vessels = {vessel.name: vessel for vessel in nodes[0].scene.vessels}
+        assert self._onsets(nodes) == [(40, "8(c)", "ts1", "ts1"), (40, "8(c)", "ts2", "ts2"), (330, "17(c)", "ts2", "ts2"), (420, "8(d)", "ts1", "ts2")]
+        assert self._closest(nodes, vessels) < vessels["ts2"].safety_radius
+
+    def test_the_search_removes_every_failure_after_the_shared_one(self, searched):
+        nodes, shapes, vessels = searched
+        assert self._onsets(nodes) == [(40, "8(c)", "ts1", "ts1"), (40, "8(c)", "ts2", "ts2")]
+        assert self._closest(nodes, vessels) > max(vessels["ts1"].safety_radius, vessels["ts2"].safety_radius)
+
+    def test_both_ships_are_reshaped_ts1_first_as_ships_are_tried_by_id(self, searched):
+        """TS1 at 45 degrees removes the Rule 8(d), TS2 one and a half times as wide its Rule 17(c) at 330 s, and TS1
+        at 80 degrees and one and a half times as wide the Rule 17(c) that TS2 then has at 470 s."""
+        _, shapes, vessels = searched
+        assert shapes == {vessels["ts1"]: CorridorShape(math.radians(80.0), 1.5), vessels["ts2"]: CorridorShape(0.0, 1.5)}
+
+    def test_the_seed_comes_back_whole(self, searched):
+        """The trials taken were cut short by their judge; the seed returned is built again in full."""
+        nodes, shapes, _ = searched
+        assert seed_reached_its_end(nodes, shapes, self.HORIZON)
+        assert len(nodes) == 178
 
 
 class TestShapedHelpers:
