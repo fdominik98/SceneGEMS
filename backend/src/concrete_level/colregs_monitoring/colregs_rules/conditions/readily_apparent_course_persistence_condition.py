@@ -23,6 +23,8 @@ class ReadilyApparentCoursePersistenceCondition(RuleCondition):
         return maneuver_state.is_persisting_course and maneuver_state.previous_maneuver_type in COURSE_CHANGES
 
     def condition(self, current_monitored_scene: MonitoredScene, next_monitored_scene: MonitoredScene) -> COLREGSRuleResult:
+        if not self.running_encounters(current_monitored_scene):
+            return COLREGSRuleResult.UNKNOWN
         if self.give_way_has_taken_first_evasive(current_monitored_scene):
             return COLREGSRuleResult.UNKNOWN
         current_maneuver_state = current_monitored_scene.maneuver_state_set[self.relation]

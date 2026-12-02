@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from math import degrees
 from typing import Callable, Dict, List, Set
@@ -128,6 +128,11 @@ class SpeedChange:
     # Seconds covered by speed_diff_since_previous. Detection is a rate comparison, so
     # the verdict does not change when the same path is sampled at a different rate.
     time_step: float = 0.0
+    # Seconds since the change was first detected in this maneuver, counted from the start of
+    # the step it was detected in. 0 while none was.
+    time_since_detected: float = 0.0
+    # The change reached READILY_APPARENT_SPEED_CHANGE within the window at some step of this maneuver.
+    has_been_readily_apparent: bool = False
 
     @property
     def undetectable_step(self) -> float:
@@ -150,7 +155,7 @@ class SpeedChange:
             speed_diff_time_window=[self.speed_diff_since_previous],
             colregs_constants=self.colregs_constants,
             time_step=self.time_step,
-        )
+        )._with_history(0.0, False)
 
     def step(self, speed_diff_since_previous: float, time_step: float, slide_time_window: bool = True) -> "SpeedChange":
         if slide_time_window:
@@ -163,6 +168,15 @@ class SpeedChange:
             speed_diff_since_start=self.speed_diff_since_start + speed_diff_since_previous,
             speed_diff_time_window=speed_diff_time_window,
             colregs_constants=self.colregs_constants,
+        )._with_history(self.time_since_detected, self.has_been_readily_apparent)
+
+    def _with_history(self, time_since_detected: float, has_been_readily_apparent: bool) -> "SpeedChange":
+        """This change with what is known of the maneuver before this step carried on."""
+        detected = time_since_detected > 0 or self.speed_change_detected_since_start
+        return replace(
+            self,
+            time_since_detected=time_since_detected + self.time_step if detected else 0.0,
+            has_been_readily_apparent=has_been_readily_apparent or self.is_readily_apparent_since_readily_apparent_time,
         )
 
     @property

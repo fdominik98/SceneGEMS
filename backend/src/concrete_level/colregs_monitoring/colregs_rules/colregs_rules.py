@@ -5,7 +5,7 @@ from math import degrees
 
 from concrete_level.models.concrete_actors import ConcreteActor
 from concrete_level.models.relation import Relation
-from utils.colregs_approximations import COLREGSConstraints
+from utils.colregs_approximations import SUBSTANTIAL_SLOW_DOWN, COLREGSConstraints
 
 # Kinds of monitored item.
 RULE_KIND = "rule"  # a normative COLREGS rule: a violation is a compliance failure
@@ -110,7 +110,7 @@ class PersistingCourseAfterCourseChangeRule(COLREGSRule):
             "8(b)",
             "Course Held After the Manoeuvre",
             "Once an avoidance course change is complete, the vessel should keep the changed heading and not drift back toward its original course. "
-            "A give-way vessel may steer any way after its first evasive manoeuvre.",
+            "A give-way vessel may steer any way after its first evasive manoeuvre. Judged while an encounter is running.",
             RULE_KIND,
             actor.id,
             actor.name,
@@ -124,7 +124,8 @@ class ReadilyApparentCourseChangeRule(COLREGSRule):
             "8(b)",
             "Readily Apparent Course Change",
             f"If a course change is used to avoid collision, it should be at least {degrees(colregs_constants.READILY_APPARENT_HEADING_CHANGE):.0f} deg "
-            f"within {colregs_constants.READILY_APPARENT_COURSE_CHANGE_TIME} seconds so that it is readily apparent to the other vessel.",
+            f"within {colregs_constants.READILY_APPARENT_COURSE_CHANGE_TIME} seconds so that it is readily apparent to the other vessel. "
+            "Judged while an encounter is running; a turn back towards the course the encounter began with is not judged.",
             RULE_KIND,
             actor.id,
             actor.name,
@@ -138,7 +139,7 @@ class ReadilyApparentCoursePersistenceRule(COLREGSRule):
             "8(b)",
             "Course Change Persistence",
             f"After a readily apparent course change, the new heading should be held for at least {colregs_constants.HEADING_PERSISTENCE_TIME} seconds. "
-            "A give-way vessel may steer any way after its first evasive manoeuvre.",
+            "A give-way vessel may steer any way after its first evasive manoeuvre. Judged while an encounter is running.",
             RULE_KIND,
             actor.id,
             actor.name,
@@ -152,7 +153,7 @@ class ReadilyApparentSpeedChangeRule(COLREGSRule):
             "8(b)",
             "Readily Apparent Speed Change",
             f"If a speed change is used to avoid collision, it should be at least {colregs_constants.READILY_APPARENT_SPEED_CHANGE} m/s "
-            f"within {colregs_constants.READILY_APPARENT_COURSE_CHANGE_TIME} seconds so that it is readily apparent to the other vessel.",
+            f"within {colregs_constants.READILY_APPARENT_COURSE_CHANGE_TIME} seconds so that it is readily apparent to the other vessel. Judged while an encounter is running.",
             RULE_KIND,
             actor.id,
             actor.name,
@@ -191,7 +192,9 @@ class GiveWayEarlyActionRule(COLREGSRule):
             "16",
             "Give-Way Vessel Takes Early and Substantial Action",
             "A vessel directed to keep out of the way of another should, so far as possible, take early and substantial action "
-            f"(within about {colregs_constants.IMMEDIATE_HEADING_CHANGE_TIME} seconds) to keep well clear.",
+            f"(within about {colregs_constants.IMMEDIATE_HEADING_CHANGE_TIME} seconds) to keep well clear. The action is substantial with a turn of "
+            f"{degrees(colregs_constants.substantial_heading_change):.0f} deg to the required side or {SUBSTANTIAL_SLOW_DOWN:.0%} of the speed taken off, before the closest point of approach "
+            f"is {colregs_constants.substantial_action_tcpa:.0f} seconds away. An overtaking vessel may turn to either side, and a smaller turn that ends the collision course is enough.",
             RULE_KIND,
             actor.id,
             actor.name,

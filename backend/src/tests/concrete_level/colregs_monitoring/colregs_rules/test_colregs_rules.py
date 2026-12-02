@@ -1,6 +1,18 @@
-"""COLREGSRule.rule_id: the stable id of a rule on the wire."""
+"""COLREGSRule: the stable id of a rule on the wire, and the descriptions that name the monitor's limits."""
 
-from concrete_level.colregs_monitoring.colregs_rules.colregs_rules import GoAroundCollisionDomainSuggestion, NoNewSituationRule, SafeDistanceRule, StandOnCoursePersistenceRule
+import pytest
+
+from concrete_level.colregs_monitoring.colregs_rules.colregs_rules import (
+    GiveWayEarlyActionRule,
+    GoAroundCollisionDomainSuggestion,
+    NoNewSituationRule,
+    PersistingCourseAfterCourseChangeRule,
+    ReadilyApparentCourseChangeRule,
+    ReadilyApparentCoursePersistenceRule,
+    ReadilyApparentSpeedChangeRule,
+    SafeDistanceRule,
+    StandOnCoursePersistenceRule,
+)
 from concrete_level.models.relation import Relation
 from scenegems_tool.vessel_stack.calibration.reference_scenarios import make_vessel
 from tests.concrete_level.colregs_monitoring.monitor_runs import OWN_SHIP, TARGET, constants
@@ -28,3 +40,18 @@ def test_the_id_does_not_depend_on_names():
     renamed = make_vessel(1, True)  # an own ship type, so another name for the same id
     assert renamed.name != TARGET.name
     assert StandOnCoursePersistenceRule(renamed, constants()).rule_id == StandOnCoursePersistenceRule(TARGET, constants()).rule_id
+
+
+@pytest.mark.parametrize("rule", [PersistingCourseAfterCourseChangeRule, ReadilyApparentCourseChangeRule, ReadilyApparentCoursePersistenceRule, ReadilyApparentSpeedChangeRule])
+def test_the_rules_of_8_b_say_when_they_are_judged(rule):
+    description = rule(OWN_SHIP, constants()).description
+    assert "Judged while an encounter is running" in description
+    assert ("back towards the course the encounter began with" in description) is (rule is ReadilyApparentCourseChangeRule)
+
+
+def test_rule_16_names_its_limits():
+    description = GiveWayEarlyActionRule(OWN_SHIP, constants()).description
+    assert "within about 60 seconds" in description
+    assert "a turn of 15 deg to the required side or 40% of the speed taken off" in description
+    assert "before the closest point of approach is 360 seconds away" in description
+    assert "An overtaking vessel may turn to either side" in description

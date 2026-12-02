@@ -1,5 +1,6 @@
 """Rule 8 course change persistence: the new heading of a course change has to be held for
-HEADING_PERSISTENCE_TIME; the course a vessel starts on was never changed to, so it may end at any time."""
+HEADING_PERSISTENCE_TIME; the course a vessel starts on was never changed to, so it may end at any time.
+It is judged while an encounter of the vessel is running."""
 
 import math
 from typing import List, Sequence, Tuple
@@ -35,21 +36,31 @@ def failed_rules(own_turns: Sequence[Tuple[int, float]], target_start: ActorStat
 
 FAR_AWAY = ActorState(0.0, 20000.0, SPEED, 0.0)  # in no encounter with the own ship
 HEAD_ON = ActorState(4000.0, 0.0, SPEED, math.pi)
+FROM_PORT = ActorState(4000.0, 4000.0, SPEED, -math.pi / 2)  # crosses from the own ship's port side: the own ship stands on
+
+
+def persistence_failures(own_turns: Sequence[Tuple[int, float]], steps: int = 300) -> List[int]:
+    """When the rule failed for an own ship that stands on; a stand-on vessel that turns fails other rules too."""
+    return [first_failed_at for rule, first_failed_at in failed_rules(own_turns, FROM_PORT, steps=steps) if rule == PERSISTENCE]
 
 
 def test_a_first_course_change_is_not_failed_for_ending_the_course_the_vessel_started_on():
-    assert failed_rules([(20, -RATE)], FAR_AWAY) == []
+    assert persistence_failures([(20, -RATE)]) == []
 
 
 def test_turning_again_before_the_new_heading_was_held_long_enough_fails():
-    held = constants().HEADING_PERSISTENCE_TIME // 2
-    second = 20 + TURN_S + held
-    assert failed_rules([(20, -RATE), (second, RATE)], FAR_AWAY) == [(PERSISTENCE, second + 1)]
+    second = 20 + TURN_S + constants().HEADING_PERSISTENCE_TIME // 2
+    assert persistence_failures([(20, -RATE), (second, RATE)]) == [second + 1]
 
 
 def test_turning_again_after_the_new_heading_was_held_long_enough_passes():
     second = 20 + TURN_S + constants().HEADING_PERSISTENCE_TIME + 10
-    assert failed_rules([(20, -RATE), (second, RATE)], FAR_AWAY, steps=second + 120) == []
+    assert persistence_failures([(20, -RATE), (second, RATE)], steps=second + 120) == []
+
+
+def test_turning_again_is_not_judged_while_no_encounter_is_running():
+    second = 20 + TURN_S + constants().HEADING_PERSISTENCE_TIME // 2
+    assert failed_rules([(20, -RATE), (second, RATE)], FAR_AWAY) == []
 
 
 def test_give_way_vessels_may_turn_early_in_a_head_on_encounter():

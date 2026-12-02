@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict
 
 from concrete_level.models.concrete_actors import ConcreteActor
@@ -37,6 +37,11 @@ class COLREGSMonitorState:
     # so an unrelated encounter ending would change it, and the vessel would then be
     # judged against a side opposite to the alteration the monitor itself demanded of it.
     actors_avoidance_direction: Dict[ConcreteActor, Direction]
+    # The largest alteration each actor has made since THIS encounter began, against the course
+    # and speed it began with: to either side (rad, 0 or more) and as a share of the speed taken off.
+    actors_largest_right_alteration: Dict[ConcreteActor, float] = field(default_factory=dict)
+    actors_largest_left_alteration: Dict[ConcreteActor, float] = field(default_factory=dict)
+    actors_largest_slow_down: Dict[ConcreteActor, float] = field(default_factory=dict)
 
 
 class COLREGSMonitorStateSet(Dict[Relation, COLREGSMonitorState]):

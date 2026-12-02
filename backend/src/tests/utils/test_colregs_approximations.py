@@ -1,5 +1,11 @@
-"""Visibility distances: two vessels are in sight when either one sees the other."""
+"""Visibility distances: two vessels are in sight when either one sees the other. The limits of substantial action."""
 
+import math
+from dataclasses import replace
+
+import pytest
+
+from tests.concrete_level.colregs_monitoring.monitor_runs import constants
 from utils.colregs_approximations import o2VisibilityByo1, possible_vis_distances_by_bearing, possible_vis_distances_by_length, vis_distance, vis_distance_with_obstacle
 from utils.global_constants import VISIBILITY_DIST_2, VISIBILITY_DIST_3, VISIBILITY_DIST_5, VISIBILITY_DIST_6
 
@@ -40,3 +46,16 @@ def test_possible_distances_by_bearing_are_the_stern_ranges_only_when_both_vesse
     assert set(possible_vis_distances_by_bearing(True, False)) == every_range
     assert set(possible_vis_distances_by_bearing(False, True)) == every_range
     assert set(possible_vis_distances_by_bearing(False, False)) == every_range
+
+
+def test_substantial_action_with_the_shipped_constants():
+    assert math.degrees(constants().substantial_heading_change) == pytest.approx(15.0)
+    assert constants().substantial_action_tcpa == pytest.approx(360.0)
+    assert constants().substantial_action_time == 130
+
+
+def test_substantial_action_follows_the_constants():
+    changed = replace(constants(), READILY_APPARENT_HEADING_CHANGE=math.radians(20.0), SAFE_TEMPORAL_DISTANCE=600, IMMEDIATE_HEADING_CHANGE_TIME=40, READILY_APPARENT_COURSE_CHANGE_TIME=50)
+    assert math.degrees(changed.substantial_heading_change) == pytest.approx(10.0)
+    assert changed.substantial_action_tcpa == pytest.approx(180.0)
+    assert changed.substantial_action_time == 90

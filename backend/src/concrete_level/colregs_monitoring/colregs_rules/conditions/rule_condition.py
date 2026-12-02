@@ -1,11 +1,12 @@
 from abc import ABC, abstractmethod
-from typing import Dict
+from typing import Dict, List
 
 from concrete_level.colregs_monitoring.colregs_rules.colregs_rule_results import COLREGSRuleResult, COLREGSRuleResultMap, COLREGSRuleResultMapSet
 from concrete_level.colregs_monitoring.colregs_rules.colregs_rules import COLREGSRule
 from concrete_level.colregs_monitoring.colregs_rules.maneuver_suggestions import ManeuverSuggestions
 from concrete_level.colregs_monitoring.maneuver import ManeuverType
 from concrete_level.colregs_monitoring.monitored_trajectory import MonitoredScene
+from concrete_level.colregs_monitoring.situation_context import COLREGSType, SituationContext
 from concrete_level.models.concrete_actors import ConcreteActor
 from concrete_level.models.relation import Relation, relation_order
 from utils.colregs_approximations import COLREGSConstraints
@@ -95,6 +96,17 @@ class RuleCondition(ABC):
             if state.actors_have_been_in_right_maneuver.get(self.actor, False) or state.actors_have_been_in_left_maneuver.get(self.actor, False):
                 return True
         return False
+
+    def running_encounters(self, monitored_scene: MonitoredScene) -> List[SituationContext]:
+        """The encounters this actor is in at this scene: a COLREGS situation that is not finally past and clear."""
+        encounters = []
+        for relation, context in monitored_scene.situation_context_set.items():
+            if self.actor not in relation or context.situation_type is COLREGSType.OTHER:
+                continue
+            state = monitored_scene.colregs_state_set.get(relation)
+            if state is None or not state.actors_passed_each_other:
+                encounters.append(context)
+        return encounters
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__} : ({self.relation}, {self.actor})"

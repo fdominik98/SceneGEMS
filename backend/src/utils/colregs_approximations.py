@@ -28,6 +28,13 @@ import yaml
 from utils.file_system_utils import COLREGS_CONSTANTS_FOLDER
 from utils.global_constants import VISIBILITY_DIST_2, VISIBILITY_DIST_3, VISIBILITY_DIST_5, VISIBILITY_DIST_6
 
+# Share of READILY_APPARENT_HEADING_CHANGE a turn needs to be substantial action (Rule 16); less is a nudge.
+SUBSTANTIAL_HEADING_CHANGE_FRACTION: float = 0.5
+# Share of the speed taken off that is substantial action as well (Rule 8(e)).
+SUBSTANTIAL_SLOW_DOWN: float = 0.4
+# Share of SAFE_TEMPORAL_DISTANCE: the action has to be substantial before the closest point of approach is nearer than that.
+SUBSTANTIAL_ACTION_TCPA_FRACTION: float = 0.3
+
 
 @dataclass(frozen=True)
 class COLREGSConstraints:
@@ -73,6 +80,21 @@ class COLREGSConstraints:
     def readily_apparent_heading_change(self, time_step: float) -> float:
         """Heading change per step needed to keep a course change readily apparent."""
         return self.readily_apparent_heading_rate * max(time_step, 0.0)
+
+    @property
+    def substantial_heading_change(self) -> float:
+        """Alteration of course (rad) that is substantial action: 15 degrees with the shipped 30."""
+        return SUBSTANTIAL_HEADING_CHANGE_FRACTION * self.READILY_APPARENT_HEADING_CHANGE
+
+    @property
+    def substantial_action_tcpa(self) -> float:
+        """Time to the closest point of approach (s) by which the action has to be substantial: 360 with the shipped 1200."""
+        return SUBSTANTIAL_ACTION_TCPA_FRACTION * self.SAFE_TEMPORAL_DISTANCE
+
+    @property
+    def substantial_action_time(self) -> int:
+        """Seconds into an encounter before which the action need not be substantial: the first turn's window and its readily apparent time."""
+        return self.IMMEDIATE_HEADING_CHANGE_TIME + self.READILY_APPARENT_COURSE_CHANGE_TIME
 
     @property
     def undetectable_speed_rate(self) -> float:

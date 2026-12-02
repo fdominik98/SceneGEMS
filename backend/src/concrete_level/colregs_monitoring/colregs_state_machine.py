@@ -7,7 +7,8 @@ from concrete_level.colregs_monitoring.situation_context import COLREGSType, Sit
 from concrete_level.models.concrete_actors import ConcreteActor
 from concrete_level.models.concrete_scene import ConcreteScene
 from concrete_level.models.relation import Relation
-from utils.math_utils import Direction
+from utils.global_constants import EPSILON
+from utils.math_utils import Direction, heading_diff
 
 
 class COLREGSStateMachine:
@@ -107,11 +108,28 @@ class COLREGSStateMachine:
                 actors_side_offset={actor: situation_context.get_actor_side_offset(next_scene, actor) for actor in situation_context.actors},
                 min_step_clearance=situation_context.get_actor_min_step_clearance(current_monitored_scene.scene, next_scene),
                 actors_avoidance_direction=COLREGSStateMachine.get_actors_avoidance_direction(next_situation_context_set, relation, current_state, committed_avoidance_directions, context_is_new),
+                **COLREGSStateMachine.get_largest_alterations(situation_context, current_state, next_scene, context_is_new),
             )
         return COLREGSMonitorStateSet(
             next_monitor_state_set,
             actors_violate_safety_domain=COLREGSMonitorStateSet.collect_actors_violate_safety_domain(next_monitor_state_set),
         )
+
+    @staticmethod
+    def get_largest_alterations(situation_context: SituationContext, current_state: COLREGSMonitorState, next_scene: ConcreteScene, context_is_new: bool) -> Dict[str, Dict[ConcreteActor, float]]:
+        """The largest alteration of course and speed of each actor during this encounter, up to this scene."""
+        right, left, slow_down = {}, {}, {}
+        for actor in situation_context.actors:
+            start, state = situation_context.start_scene[actor], next_scene[actor]
+            turn = heading_diff(state.heading, start.heading)
+            slowed = 1.0 - state.speed / start.speed if start.speed > EPSILON else 0.0
+            for largest, carried, value in (
+                (right, current_state.actors_largest_right_alteration, -turn),
+                (left, current_state.actors_largest_left_alteration, turn),
+                (slow_down, current_state.actors_largest_slow_down, slowed),
+            ):
+                largest[actor] = max(0.0 if context_is_new else carried.get(actor, 0.0), value, 0.0)
+        return {"actors_largest_right_alteration": right, "actors_largest_left_alteration": left, "actors_largest_slow_down": slow_down}
 
     @staticmethod
     def get_committed_avoidance_directions(monitored_scene: MonitoredScene) -> Dict[ConcreteActor, Direction]:
