@@ -765,9 +765,10 @@ class TestCorridorSearchPastASharedFailure:
     On constant courses TS1 and TS2 pass 1732 m apart (TS2's safety radius is 1464 m). The first step of
     either ship's starboard turn for the own ship, 17 degrees at 30 s, puts them on a collision course: a
     TS1-TS2 crossing begins at 40 s and Rule 8(c) fails for both, at every corridor shape, since every shape
-    makes that first turn. On the default corridors TS2 then turns back to port while it stands on for TS1
-    (Rule 17(c), 330 s) and they pass 1070 m apart (Rule 8(d), 420 s). The search used to compare the first
-    failure only, so it kept no shape; it now looks past the failure every shape keeps.
+    makes that first turn. On the default corridors they pass 1070 m apart (Rule 8(d), 420 s). TS2 turns back
+    to port at 330 s while it stands on for TS1, which is no Rule 17(c) failure: it still gives way to the own
+    ship then. The search used to compare the first failure only, so it kept no shape; it now looks past the
+    failure every shape keeps.
     """
 
     TIME_STEP = 10
@@ -795,7 +796,7 @@ class TestCorridorSearchPastASharedFailure:
     def test_the_default_corridors_fail_rule_8c_at_the_first_turn_and_clash_later(self, monitor):
         nodes = build_seed_nodes(monitor, self.TIME_STEP, self.HORIZON)
         vessels = {vessel.name: vessel for vessel in nodes[0].scene.vessels}
-        assert self._onsets(nodes) == [(40, "8(c)", "ts1", "ts1"), (40, "8(c)", "ts2", "ts2"), (330, "17(c)", "ts2", "ts2"), (420, "8(d)", "ts1", "ts2")]
+        assert self._onsets(nodes) == [(40, "8(c)", "ts1", "ts1"), (40, "8(c)", "ts2", "ts2"), (420, "8(d)", "ts1", "ts2")]
         assert self._closest(nodes, vessels) < vessels["ts2"].safety_radius
 
     def test_the_search_removes_every_failure_after_the_shared_one(self, searched):
@@ -803,17 +804,16 @@ class TestCorridorSearchPastASharedFailure:
         assert self._onsets(nodes) == [(40, "8(c)", "ts1", "ts1"), (40, "8(c)", "ts2", "ts2")]
         assert self._closest(nodes, vessels) > max(vessels["ts1"].safety_radius, vessels["ts2"].safety_radius)
 
-    def test_both_ships_are_reshaped_ts1_first_as_ships_are_tried_by_id(self, searched):
-        """TS1 at 45 degrees removes the Rule 8(d), TS2 one and a half times as wide its Rule 17(c) at 330 s, and TS1
-        at 80 degrees and one and a half times as wide the Rule 17(c) that TS2 then has at 470 s."""
+    def test_ts1_alone_is_reshaped_as_ships_are_tried_by_id(self, searched):
+        """TS1 at 45 degrees removes the Rule 8(d); with no Rule 17(c) left, TS2 keeps its default corridor."""
         _, shapes, vessels = searched
-        assert shapes == {vessels["ts1"]: CorridorShape(math.radians(80.0), 1.5), vessels["ts2"]: CorridorShape(0.0, 1.5)}
+        assert shapes == {vessels["ts1"]: CorridorShape(math.radians(45.0), 1.0)}
 
     def test_the_seed_comes_back_whole(self, searched):
         """The trials taken were cut short by their judge; the seed returned is built again in full."""
         nodes, shapes, _ = searched
         assert seed_reached_its_end(nodes, shapes, self.HORIZON)
-        assert len(nodes) == 178
+        assert len(nodes) == 145
 
 
 class TestShapedHelpers:

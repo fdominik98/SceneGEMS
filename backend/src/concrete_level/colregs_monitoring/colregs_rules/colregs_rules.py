@@ -245,7 +245,7 @@ class StandOnNoPortTurnRule(COLREGSRule):
             "17(c)",
             "Stand-On Vessel Does Not Turn to Port",
             "A stand-on vessel in a crossing situation that acts to avoid collision under Rule 17(a)(ii) does not, if the circumstances of the case admit, alter course to port for a vessel on her own port side. "
-            "A course change to port fails while the vessel stands on in a crossing from port. The encounter ends when a safety domain is violated, so the rule does not judge the action Rule 17(b) asks for.",
+            "A course change to port fails while the vessel stands on in a crossing from port and gives way in no other encounter. The encounter ends when a safety domain is violated, so the rule does not judge the action Rule 17(b) asks for.",
             RULE_KIND,
             actor.id,
             actor.name,

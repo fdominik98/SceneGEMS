@@ -18,6 +18,13 @@ class StandOnNoPortTurnCondition(RuleCondition):
     stand-on vessel's port side, so any course change to port fails. A turn to port made
     before the vessel was released also fails Rule 17(a)(i); this rule judges the side only.
 
+    Rule 17(c) covers the action a stand-on vessel takes under 17(a)(ii). A vessel that also
+    gives way in another encounter acts under that encounter's rule (Rule 13 when it
+    overtakes, which applies notwithstanding the crossing), so the rule does not bind while
+    it has to give way anywhere, as ``StandOnCoursePersistenceCondition.actor_has_to_give_way``
+    releases Rule 17(a)(i). It binds again, from unknown, when that encounter ends while the
+    crossing still runs. A vessel released under 17(a)(ii) stays bound.
+
     Rule 17(b) needs no exception here: the clearance of an encounter is gone exactly when a
     safety domain is violated, and the monitor ends a running encounter at that moment
     (``SituationContextStateMachine.step``), so the rule no longer binds when the stand-on
@@ -46,7 +53,9 @@ class StandOnNoPortTurnCondition(RuleCondition):
         return result
 
     def is_bound(self, monitored_scene: MonitoredScene) -> bool:
-        """The vessel stands on in a crossing from port that has not ended at this scene."""
+        """The vessel stands on in a crossing from port that has not ended at this scene, and gives way in no encounter."""
+        if monitored_scene.situation_context_set.actor_has_to_give_way(self.actor):
+            return False
         for relation, situation_context in monitored_scene.situation_context_set.items():
             if self.actor not in relation or situation_context.situation_type is not COLREGSType.CROSSING_FROM_PORT:
                 continue
