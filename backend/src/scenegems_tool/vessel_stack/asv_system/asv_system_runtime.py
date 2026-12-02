@@ -36,6 +36,7 @@ class ParticipantRequest:
     trajectories: Trajectories
     dt: float
     parameters: Optional[Any] = None  # the software's own parameters, where it has any (UsvNavigationParameters, MoosIvpParameters)
+    run_up_s: float = 0.0  # scenario time 0 on the trajectories' clock: how long a run-up they begin with (vessel_stack/run_up.py)
 
     @property
     def participant_id(self) -> str:

@@ -12,9 +12,10 @@ The correction to the path's course is -atan((e + i) / lookahead), e the cross-t
 - integral: time integral_factor times the line of sight's own time constant lookahead / speed,
   so the damping is the same at every scale (0.71 for a factor of 2). It corrects at most
   MAX_BIAS_CORRECTION of a constant heading bias (ArduPilot's EKF heading on SITL's motorboat is
-  biased by up to about 2 degrees, WP3), and integrates only while the error is one such a bias
-  can cause: no larger than the integral's own limit, with the lookahead not stretched, and only
-  where the path ahead is straight (the follower tells, within STRAIGHT_PATH_TOLERANCE). A turn,
+  biased by up to about 2 degrees, WP3; a follower whose vessel only drifts gives a smaller
+  max_bias), and integrates only while the error is one such a bias can cause: no larger than the
+  integral's own limit, with the lookahead not stretched, and only where the path ahead is straight
+  (the follower tells, within STRAIGHT_PATH_TOLERANCE). A turn,
   and the error a turn leaves, then do not wind it up: on the Gazebo hulls they did, and the
   5 m hull swung across the path for more than 20 s after each turn while the 100 m hull held
   3 m off it (WP6).
@@ -46,10 +47,11 @@ def catch_up_speed(gap: float, catch_up_s: float, max_acceleration: float) -> fl
 
 
 class LineOfSight:
-    def __init__(self, vessel: ConcreteVessel, lookahead_s: float, integral_factor: Optional[float]):
+    def __init__(self, vessel: ConcreteVessel, lookahead_s: float, integral_factor: Optional[float], max_bias: float = MAX_BIAS_CORRECTION):
         self.vessel = vessel
         self.lookahead_s = lookahead_s
         self.integral_factor = integral_factor  # None: no integral term
+        self.max_bias = max_bias  # rad of constant heading bias the integral corrects at most
         self.integral = 0.0  # meters
 
     def reset(self) -> None:
@@ -69,7 +71,7 @@ class LineOfSight:
         """Update the integral for one step of dt at the path's speed; return the lookahead (m). straight: the path ahead is straight."""
         base = self.base_lookahead(speed)
         lookahead = self.lookahead(speed, cross_track)
-        limit = base * math.tan(MAX_BIAS_CORRECTION)
+        limit = base * math.tan(self.max_bias)
         if self.integral_factor is not None and straight and speed > 0 and lookahead == base and abs(cross_track) <= limit:
             increment = cross_track * dt * speed / (self.integral_factor * base)
             self.integral = min(max(self.integral + increment, -limit), limit)

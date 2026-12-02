@@ -11,6 +11,7 @@ The world is paused and advances only through the gz-transport actuator (gz_tran
     for every scenario step of dt:
         the participants compute heading and speed commands from the states at the step's start
         for every control step of control_dt within it:
+            a participant that guides control steps (the waypoint follower) sets its command from its hull's latest odometry
             each autopilot turns its command and its hull's latest odometry into thrusts and, with a helm, a helm angle
             the actuator applies them and steps the world control_dt / PHYSICS_STEP_S iterations
 
@@ -33,6 +34,7 @@ import hashlib
 import struct
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -44,7 +46,7 @@ from logical_level.mapping.vessel_type import SteeringType
 from scenegems_tool.vessel_stack.asv_system.asv_system_runtime import ParticipantRequest, RunParameters
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_parameters import MoosIvpParameters
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_parameters import UsvNavigationParameters
-from scenegems_tool.vessel_stack.contracts.clock import LockstepClock, LockstepParticipant, StepAck, derive_seed
+from scenegems_tool.vessel_stack.contracts.clock import LockstepClock, LockstepParticipant, StepAck, StepRequest, derive_seed
 from scenegems_tool.vessel_stack.contracts.ports import HeadingSpeedCommand, VesselStateObservation
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
 from scenegems_tool.vessel_stack.contracts.stack_services import vessel_stack_name
@@ -54,7 +56,7 @@ from scenegems_tool.vessel_stack.control_layers.custom.twin_thrust_autopilot imp
 from scenegems_tool.vessel_stack.hosting import InProcessHosting, StackHosting
 from scenegems_tool.vessel_stack.registry.catalog import default_resolver
 from scenegems_tool.vessel_stack.registry.resolver import StackResolver, StackUnavailableError, vessel_steering_types
-from scenegems_tool.vessel_stack.run_up import RunUp, handed_over, reference_trajectories, run_up_steps_of
+from scenegems_tool.vessel_stack.run_up import RunUp, handed_over, reference_trajectories, run_up_duration_of, run_up_steps_of
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_dynamics import VesselDynamics, derive_vessel_dynamics
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_catalog import vessel_dynamics_overrides
 from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_model_generator import sdf_value, thruster_names
@@ -183,8 +185,9 @@ def run_gz_lockstep(
                 on_step(index - run_up_steps, dict(states))
         if index == last:
             break
+        request = clock.request()
         commands = _step_commands(clock, participants, vessels, states)
-        latest, step_late, step_odometry = _control_steps(link, latest, models, autopilots, commands, sub_steps, iterations, control_dt)
+        latest, step_late, step_odometry = _control_steps(link, latest, request, models, participants, vessels, autopilots, commands, sub_steps, iterations, control_dt)
         late += step_late  # the run-up's too: a late command there moves the scenario's start
         if index >= run_up_steps:
             odometry_log.extend(step_odometry)
@@ -207,7 +210,10 @@ def run_gz_lockstep(
 def _control_steps(
     link: GzLockstepLink,
     latest: Any,
+    request: StepRequest,
     models: Mapping[int, str],
+    participants: Mapping[int, LockstepParticipant],
+    vessels: Mapping[int, ConcreteVessel],
     autopilots: Mapping[int, TwinThrustAutopilot],
     commands: Mapping[int, HeadingSpeedCommand],
     sub_steps: int,
@@ -216,16 +222,24 @@ def _control_steps(
 ) -> Tuple[Any, int, List[Tuple[HullOdometry, ...]]]:
     """The control steps of one scenario step: each autopilot turns its command and its hull's latest odometry into an actuation, then the world steps.
 
+    The command is that of the participant's guide where it has one, and otherwise the scenario step's.
     Returns the latest reading, how many thrusts were late, and every vessel's odometry after each control step.
     """
     vessel_ids = tuple(sorted(models))
     late = 0
     odometry: List[Tuple[HullOdometry, ...]] = []
-    for _ in range(sub_steps):
+    guides = {vessel_id: guide for vessel_id in vessel_ids if (guide := getattr(participants[vessel_id], "guide", None)) is not None}
+    for sub_step in range(sub_steps):
+        time_s = request.time + sub_step * control_dt
+        control_step = StepRequest(index=request.index, time=time_s, target_time=time_s + control_dt)
         actuation = {}
         for vessel_id in vessel_ids:
             hull = latest.odometry[models[vessel_id]]
-            actuation[models[vessel_id]] = autopilots[vessel_id].command(commands[vessel_id].heading, commands[vessel_id].speed, hull.observation(), control_dt)
+            command = commands[vessel_id]
+            if vessel_id in guides:
+                observation = VesselStateObservation(sim_time=time_s, vessel=vessels[vessel_id], own_state=hull.actor_state(), target_states={})
+                command = guides[vessel_id](control_step, observation) or command
+            actuation[models[vessel_id]] = autopilots[vessel_id].command(command.heading, command.speed, hull.observation(), control_dt)
         latest = link.step(iterations, actuation)
         late += len(latest.late)
         odometry.append(tuple(latest.odometry[models[vessel_id]] for vessel_id in vessel_ids))
@@ -302,7 +316,7 @@ def run_gz_custom(
     hosting decides where each vessel's ASV system and autopilot run: in this process by default,
     in the vessel's ASV system and controller containers with ContainerHosting. Replay hands the
     controller its trajectory as a waypoint mission, which the controller's line-of-sight follower
-    steers; USV Navigation and MOOS-IvP (parameters from the vessel's trajectory unless given) set
+    steers every control step; USV Navigation and MOOS-IvP (parameters from the vessel's trajectory unless given) set
     the autopilot's heading and speed every step. host and port reach the gz-transport actuator in the Gazebo
     container. dt defaults to the trajectory time step and steps to its timespan. The run seed is
     environment.seed.
@@ -345,12 +359,14 @@ def run_gz_custom(
                 trajectories=reference_trajectories(trajectories, run_up, software),
                 dt=dt,
                 parameters=parameters.resolve(software, vessel, trajectories, dt),
+                run_up_s=run_up_duration_of(run_up, software),
             )
             dynamics = hull_dynamics(vessel, simulation.environment, preset_id=vessel_config.vessel_model_preset)
             if vessel_config.vessel_model_preset is not None:
                 presets[str(vessel.id)] = vessel_config.vessel_model_preset
-            participant, autopilots[vessel.id] = hosting.custom_control(request, AutopilotGains.from_dynamics(dynamics, vessel, control_dt))
-            participants[vessel.id] = handed_over(participant, vessel, software, run_up, LosWaypointFollower)
+            gains = AutopilotGains.from_dynamics(dynamics, vessel, control_dt)
+            participant, autopilots[vessel.id] = hosting.custom_control(request, gains)
+            participants[vessel.id] = handed_over(participant, vessel, software, run_up, partial(LosWaypointFollower, gains=gains, run_up_s=run_up.duration_s if run_up is not None else 0.0))
             thrusters[vessel.id] = thruster_constants(dynamics)
             models[vessel.id] = agent_name
             vessels[vessel.id] = vessel

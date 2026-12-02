@@ -202,9 +202,16 @@ custom_controller_waypoint_follower:
   evidence: >-
     The line-of-sight waypoint follower and the twin-thrust autopilot run in process in the
     runner and are pure functions of the odometry they get: the gazebo repeats were bit-identical
-    whenever no thrust arrived late. Tracking on gazebo from rest: within 0.05 m on the straight
-    runs at 5, 30 and 100 m; on the turning runs 1.12, 0.47 and 0.48 m on straight legs and 5.5,
-    7.1 and 10.7 m anywhere, without orbits. Its pace is the actuator's.
+    whenever no thrust arrived late. Tracking on gazebo from rest with the follower up to
+    2026-12-02: within 0.05 m on the straight runs at 5, 30 and 100 m; on the turning runs 1.12,
+    0.47 and 0.48 m on straight legs and 5.5, 7.1 and 10.7 m anywhere, without orbits. The follower
+    since then smooths the path to what the hull can turn and is guided every control step. Three
+    scenes of campaign 63a832c7 replayed on gazebo with a run-up (hulls of 24 to 350 m, 10 s plan,
+    calm water): position RMS 0.2 and 1.0 m on the two straight target ships (0.2 and 13.1 m before)
+    and 4.0 to 109 m on the seven turning ones (29 to 987 m before), overshoot of a 30 degree turn
+    0.4 to 2.2 degrees (10.1 to 14.4 before). A turn that starts in the first 30 s cannot be
+    prepared: hulls of 270 m and more overshoot it by 7.7 to 14.4 degrees and stay 209 to 391 m
+    outside of it at most. Its pace is the actuator's.
 
 moos_ivp_heading_speed:
   repeatability_tier: exact

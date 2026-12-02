@@ -1,15 +1,18 @@
 """gz lockstep runner: participants, autopilots and the stepped world on one clock, against a fake link whose hulls are the surge-yaw model."""
 
 import dataclasses
+import math
 
 import numpy as np
 import pytest
 
 from concrete_level.models.actor_state import ActorState
 from concrete_level.models.concrete_scene import ConcreteScene
+from concrete_level.models.trajectories import Trajectories
 from concrete_level.trajectory_generation.trajectory_builder import TrajectoryBuilder
 from scenegems_tool.vessel_stack.calibration.reference_scenarios import reference_run, scaled_vessel
 from scenegems_tool.vessel_stack.calibration.repeat_analysis import TrackSamples, tracking_error
+from scenegems_tool.vessel_stack.contracts.ports import HeadingSpeedCommand
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
 from scenegems_tool.vessel_stack.contracts.vessel_stack_config import EnvironmentConfig
 from scenegems_tool.vessel_stack.control_layers.custom.hull_surge_yaw_model import HullState, HullSurgeYawModel
@@ -53,12 +56,17 @@ def panamax_run():
     return TrajectoryBuilder.default_trajectory_from_scene(ConcreteScene({vessel: ActorState(0.0, 0.0, 8.0, 0.0)}), 1, 30), vessel
 
 
+def replaying(vessel, trajectories, dynamics, run_up_s=0.0):
+    """The vessel's participant and autopilot on the custom controller, replaying the trajectories."""
+    gains = AutopilotGains.from_dynamics(dynamics, vessel, 0.1)
+    return {0: LosWaypointFollower(vessel, trajectories.state_list(vessel), trajectories.time_step, gains, run_up_s=run_up_s)}, {0: TwinThrustAutopilot(gains)}
+
+
 def setup_run(trajectories, vessel, late_steps=()):
     dynamics = hull_dynamics(vessel, CALM)
     initial = trajectories.initial_scene[vessel]
     link = FakeHullLink({"os": (HullSurgeYawModel(dynamics), HullState(initial.x, initial.y, initial.heading, 0.0, 0.0, 0.0))}, late_steps)
-    participants = {0: LosWaypointFollower(vessel, trajectories.state_list(vessel), trajectories.time_step)}
-    autopilots = {0: TwinThrustAutopilot(AutopilotGains.from_dynamics(dynamics, vessel, 0.1))}
+    participants, autopilots = replaying(vessel, trajectories, dynamics)
     return link, participants, autopilots, {0: thruster_constants(dynamics)}
 
 
@@ -137,8 +145,7 @@ class TestRunUp:
         run_up = hull_run_up(trajectories)
         link = run_up_link(run_up, vessel)
         dynamics = hull_dynamics(vessel, CALM)
-        participants = {0: LosWaypointFollower(vessel, run_up.trajectories.state_list(vessel), run_up.trajectories.time_step)}
-        autopilots = {0: TwinThrustAutopilot(AutopilotGains.from_dynamics(dynamics, vessel, 0.1))}
+        participants, autopilots = replaying(vessel, run_up.trajectories, dynamics, run_up.duration_s)
         seen = []
         result = run_gz_lockstep(
             link, {0: "os"}, participants, autopilots, {0: vessel}, {0: thruster_constants(dynamics)}, 1.0, 30, 7, on_step=lambda index, states: seen.append(index), run_up_steps=run_up.steps
@@ -194,8 +201,7 @@ class TestSteeringTypes:
         trajectories = TrajectoryBuilder.default_trajectory_from_scene(ConcreteScene({vessel: ActorState(0.0, 0.0, 8.0, 0.5)}), 1, 30)
         dynamics = hull_dynamics(vessel, CALM)
         link = FakeHullLink({"os": (HullSurgeYawModel(dynamics), HullState(0.0, 0.0, 0.0, 8.0, 0.0, 0.0))})
-        participants = {0: LosWaypointFollower(vessel, trajectories.state_list(vessel), trajectories.time_step)}
-        autopilots = {0: TwinThrustAutopilot(AutopilotGains.from_dynamics(dynamics, vessel, 0.1))}
+        participants, autopilots = replaying(vessel, trajectories, dynamics)
         helm_angles = []
         result = run_gz_lockstep(
             link, {0: "os"}, participants, autopilots, {0: vessel}, {0: thruster_constants(dynamics)}, 1.0, 30, 7, on_step=lambda index, states: helm_angles.append(link.states["os"].helm_angle)
@@ -219,6 +225,126 @@ class TestSteeringTypes:
         result = run_gz_custom(trajectories, gz_custom_instance(trajectories), steps=5)
         assert result.run_record["steering_types"] == {"0": steering}
         assert result.states[-1][0].x > 0.0
+
+
+CAMPAIGN_DT = 10.0  # a campaign's scenario step
+TRACKING_SHIPS = {"30m": 8.0, "panamax": 9.0}  # ships with a rudder, and their speed
+
+
+def ship(name):
+    if name == "panamax":
+        return dataclasses.replace(panamax_run()[1], _max_angular_speed=0.03)  # a generated container ship's
+    return dataclasses.replace(scaled_vessel(name), _steering_type="rudder")
+
+
+def turning_reference(vessel, speed, turn_time, duration):
+    """A straight course with a turn of 30 degrees in two steps of 10 s at turn_time (None: no turn): how a generated trajectory turns."""
+    x, y, heading = 0.0, 0.0, 0.0
+    scenes = []
+    for index in range(int(duration / CAMPAIGN_DT) + 1):
+        scenes.append(ConcreteScene({vessel: ActorState(x, y, speed, heading)}))
+        if turn_time is not None and turn_time <= index * CAMPAIGN_DT < turn_time + 2.0 * CAMPAIGN_DT:
+            heading += math.radians(15.0)
+        x, y = x + speed * CAMPAIGN_DT * math.cos(heading), y + speed * CAMPAIGN_DT * math.sin(heading)
+    return Trajectories(scenes, CAMPAIGN_DT)
+
+
+class TestReplayTracking:
+    """A replayed ship with a rudder at a campaign's 10 s step, as a job runs it: with its run-up, and the waypoint follower guiding every control step.
+
+    On the follower this replaced (a lookahead of 5 s, its setpoint held over the 10 s step) these
+    ships swung across a straight path by several degrees and turned about 40 degrees for 30.
+    """
+
+    def replay(self, trajectories, vessel, offset=0.0):
+        run_up = hull_run_up(trajectories, CAMPAIGN_DT)
+        link = run_up_link(run_up, vessel)
+        link.states["os"] = dataclasses.replace(link.states["os"], y=offset)
+        dynamics = hull_dynamics(vessel, CALM)
+        participants, autopilots = replaying(vessel, run_up.trajectories, dynamics, run_up.duration_s)
+        steps = int(trajectories.timespan / CAMPAIGN_DT)
+        return run_gz_lockstep(link, {0: "os"}, participants, autopilots, {0: vessel}, {0: thruster_constants(dynamics)}, CAMPAIGN_DT, steps, 7, run_up_steps=run_up.steps)
+
+    @pytest.mark.parametrize("name", sorted(TRACKING_SHIPS))
+    def test_a_ship_beside_its_straight_path_returns_to_it_without_swinging(self, name):
+        vessel = ship(name)
+        result = self.replay(turning_reference(vessel, TRACKING_SHIPS[name], None, 400.0), vessel, offset=20.0)
+        states = [step[0] for step in result.states]
+        assert max(abs(math.degrees(state.heading)) for state in states[20:]) < 1.0
+        assert abs(states[-1].y) < 2.0 and min(state.y for state in states) > -8.0, "back on the path, without crossing it far"
+
+    @pytest.mark.parametrize("name", sorted(TRACKING_SHIPS))
+    def test_a_turn_of_30_degrees_overshoots_next_to_nothing(self, name):
+        vessel, speed = ship(name), TRACKING_SHIPS[name]
+        trajectories = turning_reference(vessel, speed, 150.0, 450.0)
+        result = self.replay(trajectories, vessel)
+        hulls = [odometry[0].actor_state() for odometry in result.odometry]
+        reference = trajectories.state_list(vessel)
+        assert max(math.degrees(hull.heading) for hull in hulls) < 32.0, "the heading"
+        assert max(abs(hull.speed - speed) for hull in hulls) < 0.3, "the speed"
+        errors = [math.hypot(step[0].x - reference[index].x, step[0].y - reference[index].y) for index, step in enumerate(result.states)]
+        assert max(errors) < 0.25 * vessel.length, "off the reference only where the turn is rounded"
+        assert errors[-1] < 5.0, "on the next leg, on time"
+
+    def test_a_turn_right_at_scenario_time_0_leaves_the_initial_state_alone(self):
+        vessel, speed = ship("panamax"), TRACKING_SHIPS["panamax"]
+        arrived = self.replay(turning_reference(vessel, speed, 0.0, 50.0), vessel).states[0][0]
+        assert abs(math.degrees(arrived.heading)) < 0.5 and abs(arrived.speed - speed) < 0.1
+        assert math.hypot(arrived.x, arrived.y) < 5.0
+
+
+class TestControlStepGuide:
+    """A participant with a guide sets the command of every control step, from the hull's latest odometry."""
+
+    class Guide:
+        participant_id = "guide/0"
+
+        def __init__(self, setpoint):
+            self.setpoint = setpoint
+            self.requests = []
+
+        def start(self, seed):
+            del seed
+
+        def on_step(self, request, observation):
+            del request, observation
+            return HeadingSpeedCommand(heading=0.0, speed=1.0)
+
+        def guide(self, request, observation):
+            self.requests.append((request, observation))
+            return self.setpoint
+
+    class Recorder:
+        def __init__(self, autopilot):
+            self.autopilot = autopilot
+            self.setpoints = []
+
+        def reset(self):
+            self.autopilot.reset()
+
+        def command(self, heading, speed, observation, dt):
+            self.setpoints.append((heading, speed))
+            return self.autopilot.command(heading, speed, observation, dt)
+
+    def run(self, setpoint):
+        trajectories, vessel = straight_run()
+        link, _, autopilots, thrusters = setup_run(trajectories, vessel)
+        guide, recorder = self.Guide(setpoint), self.Recorder(autopilots[0])
+        result = run_gz_lockstep(link, {0: "os"}, {0: guide}, {0: recorder}, {0: vessel}, thrusters, 1.0, 3, 7)
+        return guide, recorder, result
+
+    def test_its_setpoint_is_commanded_every_control_step(self):
+        guide, recorder, result = self.run(HeadingSpeedCommand(heading=0.0, speed=2.0))
+        assert recorder.setpoints == [(0.0, 2.0)] * 30
+        assert [request.index for request, _ in guide.requests] == [0] * 10 + [1] * 10 + [2] * 10
+        assert [request.time for request, _ in guide.requests] == pytest.approx([0.1 * step for step in range(30)])
+        assert all(request.target_time == pytest.approx(request.time + 0.1) for request, _ in guide.requests)
+        own = [observation.own_state for _, observation in guide.requests]
+        assert own == [result.odometry[step][0].actor_state() for step in range(30)], "the latest odometry"
+
+    def test_without_a_setpoint_the_scenario_steps_command_holds(self):
+        _, recorder, _ = self.run(None)
+        assert recorder.setpoints == [(0.0, 1.0)] * 30
 
 
 class TestHull:

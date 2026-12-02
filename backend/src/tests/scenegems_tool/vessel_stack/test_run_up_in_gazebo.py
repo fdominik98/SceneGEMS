@@ -65,8 +65,9 @@ def run(tmp_path_factory):
     world = generate_world(np.array([58.0, 10.0]), [(f"{MOUNT}/{name}_model.sdf", start)], CALM.wind_vector, CALM.wave, 1, headless=True, wave_forces=False, externally_stepped=True)
     (folder / "ocean_world.sdf").write_text(world, encoding="utf-8", newline="\n")
     with gazebo_with_actuator(folder) as link:
-        follower = LosWaypointFollower(vessel, run_up.trajectories.state_list(vessel), run_up.trajectories.time_step)
-        autopilot = TwinThrustAutopilot(AutopilotGains.from_dynamics(dynamics, vessel, CONTROL_DT_S))
+        gains = AutopilotGains.from_dynamics(dynamics, vessel, CONTROL_DT_S)
+        follower = LosWaypointFollower(vessel, run_up.trajectories.state_list(vessel), run_up.trajectories.time_step, gains, run_up_s=run_up.duration_s)
+        autopilot = TwinThrustAutopilot(gains)
         result = run_gz_lockstep(link, {0: name}, {0: follower}, {0: autopilot}, {0: vessel}, {0: thruster_constants(dynamics)}, 1.0, SCENARIO_S, run_seed=1, run_up_steps=run_up.steps)
     states = [step[0] for step in result.states]
     arrival = run_up.record(trajectories.initial_scene, {0: states[0]})["arrival"]["0"]

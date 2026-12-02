@@ -76,6 +76,34 @@ class TestGains:
         assert autopilot.turn_rate_demand(0.0) == 0.0
         assert autopilot.turn_rate_demand(0.3) == -autopilot.turn_rate_demand(-0.3)
 
+    @pytest.mark.parametrize("scale,steering", HELM_HULLS + [(scale, "skid") for scale in sorted(VESSEL_SCALES)])
+    def test_the_heading_lead_is_the_error_that_demands_a_turn_rate(self, scale, steering):
+        gains = setup(scale, steering)[2].gains
+        for authority in (1.0, 0.3):
+            for share in (0.0, 0.02, 0.1, 0.5, 1.0, -0.5):
+                turn_rate = share * gains.max_turn_rate
+                assert gains.turn_rate_demand(gains.heading_lead(turn_rate, authority), authority) == pytest.approx(turn_rate)
+        assert gains.heading_lead(5.0 * gains.max_turn_rate) == gains.heading_lead(gains.max_turn_rate), "no more than the autopilot demands"
+
+    @pytest.mark.parametrize("scale,steering", HELM_HULLS)
+    def test_a_small_heading_step_is_followed_in_the_heading_lag(self, scale, steering):
+        """The lag of the two loops in cascade: after it most of a small step is done, after four of them all of it."""
+        _, _, autopilot, model = setup(scale, steering)
+        cruise = VESSEL_SCALES[scale].cruise_speed
+        state = HullState(0.0, 0.0, 0.0, cruise, 0.0, 0.0)
+        lag, step = autopilot.gains.heading_lag_s, math.radians(0.5)
+        state = fly(autopilot, model, state, step, cruise, lag)
+        assert 0.6 * step < state.heading < 1.1 * step
+        state = fly(autopilot, model, state, step, cruise, 3.0 * lag)
+        assert abs(state.heading - step) < 0.1 * step
+
+    def test_a_turn_is_planned_no_faster_than_the_heading_loop_follows(self):
+        gains = dataclasses.replace(setup("30m", "rudder")[2].gains, heading_p=0.05, max_turn_rate=0.04)
+        ample, weak = (dataclasses.replace(gains, yaw_inertia=gains.max_yaw_moment / acceleration) for acceleration in (1.0, 1e-4))
+        assert ample.planned_yaw_acceleration(20.0) == pytest.approx(0.05 * 0.04), "the heading loop's"
+        assert weak.planned_yaw_acceleration(20.0) == weak.heading_deceleration, "the steering's"
+        assert weak.planned_yaw_acceleration(0.5 * weak.steering_speed) == pytest.approx(0.25 * weak.heading_deceleration), "a rudder's follows the speed squared"
+
     def test_a_skid_steered_hull_has_no_steering_gear_in_its_gains(self):
         gains = setup("30m")[2].gains
         assert gains.steering_type == "skid" and gains.thruster_arm > 0

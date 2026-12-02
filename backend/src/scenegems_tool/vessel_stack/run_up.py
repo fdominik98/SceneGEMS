@@ -215,8 +215,15 @@ def reference_trajectories(trajectories: Trajectories, run_up: Optional[RunUp], 
     return run_up.trajectories if run_up is not None and asv_system == AsvSystemId.REPLAY else trajectories
 
 
+def run_up_duration_of(run_up: Optional[RunUp], asv_system: Any) -> float:
+    """Scenario time 0 on the clock of the trajectories a vessel's ASV system is given (reference_trajectories)."""
+    from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId
+
+    return run_up.duration_s if run_up is not None and asv_system == AsvSystemId.REPLAY else 0.0
+
+
 def handed_over(participant: LockstepParticipant, vessel: ConcreteVessel, asv_system: Any, run_up: Optional[RunUp], follower_class: Callable[..., LockstepParticipant]) -> LockstepParticipant:
-    """The participant of a vessel behind its run-up: a follower_class (vessel, reference, time step) on the run-up until scenario time 0, then the participant.
+    """The participant of a vessel behind its run-up: what follower_class (vessel, reference, time step) gives on the run-up until scenario time 0, then the participant.
 
     A replay needs none, since its reference starts with the run-up, and neither does a run without one.
     """
@@ -232,7 +239,9 @@ class RunUpHandover:
     """A vessel's ASV system behind a run-up: a replay of the run-up steers it until scenario time 0, then its ASV system does.
 
     The ASV system sees the run as it would without a run-up: its first step is index 0 at time 0,
-    at the initial scene. It keeps the ASV system's participant id and report.
+    at the initial scene. It keeps the ASV system's participant id and report. The follower of the
+    run-up may guide every control step of it (contracts/clock.py, ControlStepGuide); the ASV
+    system's command holds for its whole step.
     """
 
     def __init__(self, follower: LockstepParticipant, asv_system: LockstepParticipant, run_up_steps: int, dt: float):
@@ -252,6 +261,10 @@ class RunUpHandover:
         index = request.index - self.run_up_steps
         shifted = StepRequest(index=index, time=index * self.dt, target_time=(index + 1) * self.dt)
         return self.asv_system.on_step(shifted, dataclasses.replace(observation, sim_time=shifted.time))
+
+    def guide(self, request: StepRequest, observation: VesselStateObservation) -> Optional[HeadingSpeedCommand]:
+        guide = getattr(self.follower, "guide", None) if request.index < self.run_up_steps else None
+        return guide(request, observation) if guide is not None else None
 
     def report(self) -> Mapping[str, Any]:
         report = getattr(self.asv_system, "report", None)

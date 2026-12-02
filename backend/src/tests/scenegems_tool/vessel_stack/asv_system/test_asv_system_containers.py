@@ -19,7 +19,6 @@ from scenegems_tool.vessel_stack.contracts.lockstep_wire import ROLE_ASV_SYSTEM,
 from scenegems_tool.vessel_stack.contracts.ports import VesselStateObservation
 from scenegems_tool.vessel_stack.contracts.roles import AsvSystemId, ControlLayerId, SimulationLayerId
 from scenegems_tool.vessel_stack.contracts.vessel_stack_config import VesselStackConfig
-from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
 from scenegems_tool.vessel_stack.registry.catalog import default_resolver
 from tests.scenegems_tool.vessel_stack.scenarios import encounter_trajectories
 
@@ -70,7 +69,8 @@ class TestReplay:
     def test_towards_the_custom_controller_it_hands_over_its_trajectory_as_the_mission(self, head_on):
         request = request_for(head_on, control_layer=ControlLayerId.CUSTOM, simulation_layer=SimulationLayerId.GAZEBO)
         assert request.hands_over_mission
-        assert isinstance(asv_system_runtime(AsvSystemId.REPLAY).in_process(request), LosWaypointFollower), "in process the controller's follower is the participant"
+        with pytest.raises(ValueError, match="hands its controller a waypoint mission"):
+            asv_system_runtime(AsvSystemId.REPLAY).in_process(request)  # in process the controller's follower is the participant (InProcessHosting.custom_control)
         link = served(ReplaySession, "replay", request)
         link.start(0)
         reference = head_on.state_list(request.vessel)

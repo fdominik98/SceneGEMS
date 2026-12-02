@@ -9,7 +9,7 @@ derived from the integer step index, never accumulated, so it is exact for a fix
 
 import hashlib
 from dataclasses import dataclass
-from typing import Iterable, Protocol, Tuple
+from typing import Iterable, Optional, Protocol, Tuple
 
 from scenegems_tool.vessel_stack.contracts.ports import HeadingSpeedCommand, VesselStateObservation
 
@@ -41,6 +41,19 @@ class LockstepParticipant(Protocol):
 
     def on_step(self, request: StepRequest, observation: VesselStateObservation) -> HeadingSpeedCommand:
         """Compute the command for the interval from request.time to request.target_time."""
+
+
+class ControlStepGuide(Protocol):
+    """A participant that also sets its vessel's heading and speed for every control step of a scenario step (a controller's own waypoint follower).
+
+    A lockstep runner with control steps asks it for the setpoint of each of them, after on_step.
+    """
+
+    def guide(self, request: StepRequest, observation: VesselStateObservation) -> Optional[HeadingSpeedCommand]:
+        """The setpoint from request.time to request.target_time, a control step of scenario step request.index; None keeps the scenario step's command.
+
+        The observation has the vessel's own state at request.time and no target states.
+        """
 
 
 class LockstepClock:

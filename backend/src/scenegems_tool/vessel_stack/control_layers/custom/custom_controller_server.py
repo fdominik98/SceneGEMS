@@ -6,12 +6,13 @@ every control step, it turns the hull's observation and the heading and speed se
 actuator command of the hull's steering type (TwinThrustAutopilot): the port and starboard thrusts
 of a skid steered hull, or the thrust and the helm angle of a hull with a rudder or vectored
 thrust. With a mission, the controller's line-of-sight follower
-(LosWaypointFollower) computes the setpoint of every scenario step from the vessel's state.
+(LosWaypointFollower) computes the setpoint of every control step from the vessel's state.
 
     -> {"op": "start", "seed": 7, "vessel": <ConcreteVessel.to_dict()>, "gains": {<AutopilotGains fields>},
-        "mission": null or {"time_step": 1.0, "waypoints": [[x, y, speed, heading], ..]}}
+        "mission": null or {"time_step": 1.0, "waypoints": [[x, y, speed, heading], ..], "run_up_s": 0.0}}
+       (run_up_s: scenario time 0 on the mission's clock, behind the run-up the waypoints begin with)
     <- {"op": "started"}
-    -> {"op": "guide", "index": 0, "time": 0.0, "target_time": 1.0, "own": [x, y, speed, heading]}   (with a mission only)
+    -> {"op": "guide", "index": 0, "time": 0.0, "target_time": 0.1, "own": [x, y, speed, heading]}   (with a mission only; index: the scenario step)
     <- {"op": "setpoint", "heading": .., "speed": ..}
     -> {"op": "step", "dt": 0.1, "hull": [heading, surge, yaw_rate, sway], "setpoint": [heading, speed]}
     <- {"op": "command", "thrusts": [port, starboard], "helm_angle": null, "force": .., "moment": .., "yaw_saturated": false, "surge_saturated": false}
@@ -48,11 +49,13 @@ class CustomControllerSession(Session):
         if not isinstance(vessel, ConcreteVessel):
             raise ValueError(f"actor {vessel.id} is not a vessel")
         self._vessel = vessel
-        self._autopilot = TwinThrustAutopilot(AutopilotGains(**request["gains"]))
+        gains = AutopilotGains(**request["gains"])
+        self._autopilot = TwinThrustAutopilot(gains)
         self._follower = None
         mission = request.get("mission")
         if mission is not None:
-            self._follower = LosWaypointFollower(vessel, [ActorState(*row) for row in mission["waypoints"]], float(mission["time_step"]))
+            waypoints = [ActorState(*row) for row in mission["waypoints"]]
+            self._follower = LosWaypointFollower(vessel, waypoints, float(mission["time_step"]), gains, run_up_s=float(mission["run_up_s"]))
             self._follower.start(int(request["seed"]))
         return {"op": "started"}
 

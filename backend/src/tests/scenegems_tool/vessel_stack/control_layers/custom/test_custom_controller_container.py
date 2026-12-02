@@ -104,13 +104,15 @@ def test_a_reset_starts_the_integrators_again(controller):
     assert [link.command(1.0, 5.0, hull, 0.1) for _ in range(10)] == first
 
 
-def test_with_a_mission_the_controller_guides_itself_as_its_waypoint_follower_does(controller, run):
+@pytest.mark.parametrize("run_up_s", [0.0, 10.0])
+def test_with_a_mission_the_controller_guides_itself_as_its_waypoint_follower_does(controller, run, run_up_s):
     link, _ = controller
     trajectories, vessel = run
     reference = trajectories.state_list(vessel)
-    follower = LosWaypointFollower(vessel, reference, trajectories.time_step)
+    follower = LosWaypointFollower(vessel, reference, trajectories.time_step, link.gains, run_up_s=run_up_s)
     follower.start(5)
-    link.load_mission({"time_step": float(trajectories.time_step), "waypoints": [[state.x, state.y, state.speed, state.heading] for state in reference]}, seed=5)
+    waypoints = [[state.x, state.y, state.speed, state.heading] for state in reference]
+    link.load_mission({"time_step": float(trajectories.time_step), "waypoints": waypoints, "run_up_s": run_up_s}, seed=5)
     link.reset()
     for index in range(20):
         state = reference[index].modify_copy(y=reference[index].y + 0.4 * index)  # drifting to port of the path

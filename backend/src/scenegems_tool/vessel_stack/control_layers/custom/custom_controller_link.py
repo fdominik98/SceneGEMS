@@ -40,7 +40,7 @@ class CustomControllerLink:
         self._client.request({"op": "start", "seed": self._seed, "vessel": self._vessel.to_dict(), "gains": dataclasses.asdict(self.gains), "mission": self._mission})
 
     def guide(self, request: StepRequest, observation: VesselStateObservation) -> HeadingSpeedCommand:
-        """The setpoint of a scenario step from the controller's own waypoint follower."""
+        """The setpoint of a control step from the controller's own waypoint follower."""
         reply = self._client.request({"op": "guide", "index": request.index, "time": request.time, "target_time": request.target_time, "own": state_row(observation.own_state)})
         return HeadingSpeedCommand(heading=float(reply["heading"]), speed=float(reply["speed"]))
 
@@ -67,10 +67,14 @@ class CustomControllerLink:
 
 
 class MissionGuidance:
-    """Lockstep participant of a vessel whose ASV system gives its controller a waypoint mission."""
+    """Lockstep participant of a vessel whose ASV system gives its controller a waypoint mission.
 
-    def __init__(self, asv_system: AsvSystemLink, controller: CustomControllerLink):
+    run_up_s: scenario time 0 on the mission's clock, which the runner knows and the ASV system does not.
+    """
+
+    def __init__(self, asv_system: AsvSystemLink, controller: CustomControllerLink, run_up_s: float = 0.0):
         self.participant_id = asv_system.participant_id
+        self.run_up_s = float(run_up_s)
         self._asv_system = asv_system
         self._controller = controller
 
@@ -78,9 +82,12 @@ class MissionGuidance:
         self._asv_system.start(seed)
         if self._asv_system.mission is None:
             raise WireError(f"{self.participant_id} handed over no waypoint mission")
-        self._controller.load_mission(self._asv_system.mission, seed)
+        self._controller.load_mission({**self._asv_system.mission, "run_up_s": self.run_up_s}, seed)
 
     def on_step(self, request: StepRequest, observation: VesselStateObservation) -> HeadingSpeedCommand:
+        return self._controller.guide(request, observation)
+
+    def guide(self, request: StepRequest, observation: VesselStateObservation) -> HeadingSpeedCommand:
         return self._controller.guide(request, observation)
 
     def report(self) -> Dict[str, Any]:

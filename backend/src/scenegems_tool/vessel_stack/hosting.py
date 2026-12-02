@@ -57,9 +57,13 @@ class InProcessHosting:
         return KinematicSimulation(initial_scene, dt, participant_ids)
 
     def custom_control(self, request: ParticipantRequest, gains: Any) -> Tuple[LockstepParticipant, Any]:
+        from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
         from scenegems_tool.vessel_stack.control_layers.custom.twin_thrust_autopilot import TwinThrustAutopilot
 
-        return self.asv_system(request), TwinThrustAutopilot(gains)
+        autopilot = TwinThrustAutopilot(gains)
+        if not request.hands_over_mission:
+            return self.asv_system(request), autopilot
+        return LosWaypointFollower(request.vessel, request.reference_states, request.trajectories.time_step, gains, run_up_s=request.run_up_s), autopilot
 
     def close(self) -> None:
         pass
@@ -95,7 +99,7 @@ class ContainerHosting:
         endpoint = self._endpoint(controller_service_name(request.agent_name), controller_endpoint(request.agent_name, request.vessel.id))
         controller = self._connected(CustomControllerLink(endpoint, request.vessel, gains))
         asv_system = self.asv_system(request)
-        return (MissionGuidance(asv_system, controller) if request.hands_over_mission else asv_system), controller
+        return (MissionGuidance(asv_system, controller, request.run_up_s) if request.hands_over_mission else asv_system), controller
 
     def close(self) -> None:
         for link in self._links:

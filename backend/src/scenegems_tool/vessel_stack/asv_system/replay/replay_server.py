@@ -28,11 +28,9 @@ IMPLEMENTATION = "replay"
 
 
 def replay_in_process(request: ParticipantRequest) -> LockstepParticipant:
-    """Replay in the caller's process: the follower that commands every step, or the controller's waypoint follower for a mission."""
+    """Replay in the caller's process: the follower that commands every step. A mission is followed by the controller it is handed to (hosting.InProcessHosting.custom_control)."""
     if request.hands_over_mission:
-        from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
-
-        return LosWaypointFollower(request.vessel, request.reference_states, request.trajectories.time_step)
+        raise ValueError(f"replay of vessel {request.vessel.id} hands its controller a waypoint mission and commands nothing itself")
     return ReplayFollower(request.vessel, request.reference_states, request.trajectories.time_step)
 
 

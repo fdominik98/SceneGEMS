@@ -174,6 +174,31 @@ class TestHosting:
         assert isinstance(simulation, KinematicSimulation) and simulation.clock.participant_ids == ("replay/0",)
         hosting.close()
 
+    def test_in_process_hosting_follows_a_handed_over_mission_in_the_controller(self):
+        from scenegems_tool.vessel_stack.asv_system.asv_system_runtime import ParticipantRequest
+        from scenegems_tool.vessel_stack.control_layers.custom.los_waypoint_follower import LosWaypointFollower
+        from scenegems_tool.vessel_stack.control_layers.custom.twin_thrust_autopilot import AutopilotGains, TwinThrustAutopilot
+        from scenegems_tool.vessel_stack.simulation_layers.gazebo.generators.vessel_dynamics import derive_vessel_dynamics
+
+        vessel = TRAJECTORIES.initial_scene.vessels[0]
+        gains = AutopilotGains.from_dynamics(derive_vessel_dynamics(vessel, 0.0, {}), vessel, 0.1)
+        adapter = default_registry().adapter("custom_controller_waypoint_follower")
+        request = ParticipantRequest(vessel, "agent_0", AsvSystemId.REPLAY, adapter, TRAJECTORIES, 1.0)
+        participant, autopilot = InProcessHosting().custom_control(request, gains)
+        assert isinstance(participant, LosWaypointFollower) and participant.participant_id == request.participant_id
+        assert isinstance(autopilot, TwinThrustAutopilot) and participant.gains is autopilot.gains is gains
+
+    def test_container_hosting_tells_the_controller_where_scenario_time_0_is_on_the_mission(self):
+        from scenegems_tool.vessel_stack.asv_system.asv_system_runtime import ParticipantRequest
+
+        hosting = ContainerHosting()
+        hosting._connected = lambda link: link  # the links are made, not connected
+        adapter = default_registry().adapter("custom_controller_waypoint_follower")
+        for run_up_s in (0.0, 70.0):
+            request = ParticipantRequest(make_vessel(0, True), "agent_0", AsvSystemId.REPLAY, adapter, TRAJECTORIES, 1.0, run_up_s=run_up_s)
+            participant, _ = hosting.custom_control(request, None)
+            assert participant.run_up_s == run_up_s
+
     def test_container_hosting_closes_what_it_opened_even_after_a_failed_connect(self):
         from scenegems_tool.vessel_stack.contracts.lockstep_wire import WireError
 

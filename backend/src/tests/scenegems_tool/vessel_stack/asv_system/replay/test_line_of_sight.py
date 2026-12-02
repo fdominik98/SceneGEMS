@@ -75,6 +75,13 @@ def test_the_integral_is_limited_to_the_max_bias_correction():
     assert line.integral == pytest.approx(100.0 * math.tan(MAX_BIAS_CORRECTION))
 
 
+def test_a_follower_can_limit_the_integral_further():
+    line = LineOfSight(SHIP, 5.0, 2.0, max_bias=math.radians(5.0))
+    for _ in range(10_000):
+        line.correction(2.0, 8.0, 1.0)
+    assert line.integral == pytest.approx(100.0 * math.tan(math.radians(5.0)))
+
+
 def test_a_vessel_that_cannot_turn_keeps_the_base_lookahead():
     rock = make_vessel(0, True, length=10.0, max_angular_speed=0.0)
     assert LineOfSight(rock, 5.0, 2.0).lookahead(4.0, 1000.0) == 20.0

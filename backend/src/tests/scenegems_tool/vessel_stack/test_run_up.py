@@ -22,6 +22,7 @@ from scenegems_tool.vessel_stack.run_up import (
     handed_over,
     hull_acceleration,
     reference_trajectories,
+    run_up_duration_of,
     run_up_steps_of,
     speed_up,
     type_acceleration,
@@ -163,6 +164,19 @@ class TestHandover:
         assert handover.participant_id == "usv_navigation/0" and follower.seeds == asv_system.seeds == [9]
         assert handover.report() == {"from": "usv_navigation/0"}
 
+    def test_the_run_ups_follower_guides_its_control_steps_and_the_asv_systems_command_holds(self):
+        class Guiding(Recording):
+            def guide(self, request: StepRequest, observation: VesselStateObservation) -> HeadingSpeedCommand:
+                return HeadingSpeedCommand(heading=0.5, speed=request.time)
+
+        vessel = make_vessel(0, True)
+        observation = VesselStateObservation(sim_time=0.0, vessel=vessel, own_state=ActorState(0.0, 0.0, 0.0, 0.0), target_states={})
+        handover = RunUpHandover(Guiding("replay/0", 1.0), Guiding("usv_navigation/0", 2.0), 3, 0.5)
+        assert handover.guide(StepRequest(2, 1.1, 1.2), observation) == HeadingSpeedCommand(heading=0.5, speed=1.1)
+        assert handover.guide(StepRequest(3, 1.6, 1.7), observation) is None
+        without = RunUpHandover(Recording("replay/0", 1.0), Guiding("usv_navigation/0", 2.0), 3, 0.5)
+        assert without.guide(StepRequest(2, 1.1, 1.2), observation) is None, "a follower that commands scenario steps"
+
 
 class TestRecord:
     def test_the_record_says_how_far_each_vessel_arrived_from_its_initial_state(self):
@@ -190,6 +204,8 @@ class TestRunnersHelpers:
         assert reference_trajectories(trajectories, run_up, AsvSystemId.REPLAY) is run_up.trajectories
         assert reference_trajectories(trajectories, run_up, AsvSystemId.MOOS_IVP) is trajectories
         assert reference_trajectories(trajectories, None, AsvSystemId.REPLAY) is trajectories
+        assert run_up_duration_of(run_up, AsvSystemId.REPLAY) == pytest.approx(RUN_UP_S), "scenario time 0 on the replay's clock"
+        assert run_up_duration_of(run_up, AsvSystemId.MOOS_IVP) == run_up_duration_of(None, AsvSystemId.REPLAY) == 0.0
 
     def test_only_an_asv_system_behind_a_run_up_is_handed_over(self):
         trajectories = encounter_trajectories("head_on", 60)

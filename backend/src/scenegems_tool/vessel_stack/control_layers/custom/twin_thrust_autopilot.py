@@ -106,6 +106,42 @@ class AutopilotGains:
         """rad/s^2 the heading approach plans with."""
         return YAW_DECELERATION_SHARE * self.max_yaw_moment / self.yaw_inertia
 
+    @property
+    def heading_lag_s(self) -> float:
+        """How long the heading takes to follow a small change of the commanded heading: the time constants of the heading loop and of the turn rate loop inside it."""
+        return (1.0 + 1.0 / HEADING_SEPARATION) / self.heading_p
+
+    def yaw_authority(self, surge: float) -> float:
+        """Share of the steering's full moment that is there at this surge speed: a rudder's force follows the speed squared."""
+        if self.steering_type != SteeringType.RUDDER.value:
+            return 1.0
+        return min((max(abs(surge), self.rudder_speed_floor) / self.steering_speed) ** 2, 1.0)
+
+    def planned_yaw_acceleration(self, surge: float) -> float:
+        """rad/s^2 the autopilot builds a turn up and ends it with at this surge speed: what the steering gives, and no more than the max turn rate in the heading loop's time constant."""
+        return min(self.heading_deceleration * self.yaw_authority(surge), self.heading_p * self.max_turn_rate)
+
+    def turn_rate_demand(self, heading_error: float, authority: float = 1.0) -> float:
+        """Linear near the heading, sqrt(2 a |e|) farther out (a the planned deceleration, with that share of the steering's moment), within the max turn rate."""
+        deceleration = self.heading_deceleration * authority
+        magnitude = abs(heading_error)
+        linear_limit = deceleration / self.heading_p**2
+        if magnitude <= linear_limit:
+            demand = self.heading_p * magnitude
+        else:
+            demand = math.sqrt(2.0 * deceleration * (magnitude - linear_limit / 2.0))
+        return math.copysign(min(demand, self.max_turn_rate), heading_error)
+
+    def heading_lead(self, turn_rate: float, authority: float = 1.0) -> float:
+        """The heading error at which the autopilot demands this turn rate (turn_rate_demand's inverse)."""
+        deceleration = self.heading_deceleration * authority
+        magnitude = min(abs(turn_rate), self.max_turn_rate)
+        if magnitude <= deceleration / self.heading_p:
+            lead = magnitude / self.heading_p
+        else:
+            lead = magnitude**2 / (2.0 * deceleration) + deceleration / (2.0 * self.heading_p**2)
+        return math.copysign(lead, turn_rate)
+
     @classmethod
     def from_dynamics(cls, dynamics: VesselDynamics, vessel: ConcreteVessel, control_dt: float) -> "AutopilotGains":
         surge_mass = dynamics.total_mass + abs(dynamics.xDotU)
@@ -198,23 +234,12 @@ class TwinThrustAutopilot:
         self._helm_angle = 0.0  # rad, where a vectored thruster's helm is: it starts amidships and travels at the steering rate
 
     def yaw_authority(self, surge: float) -> float:
-        """Share of the steering's full moment that is there at this surge speed: a rudder's force follows the speed squared."""
-        g = self.gains
-        if g.steering_type != SteeringType.RUDDER.value:
-            return 1.0
-        return min((max(abs(surge), g.rudder_speed_floor) / g.steering_speed) ** 2, 1.0)
+        """Share of the steering's full moment that is there at this surge speed (AutopilotGains.yaw_authority)."""
+        return self.gains.yaw_authority(surge)
 
     def turn_rate_demand(self, heading_error: float, authority: float = 1.0) -> float:
-        """Linear near the heading, sqrt(2 a |e|) farther out (a the planned deceleration, with that share of the steering's moment), within the max turn rate."""
-        g = self.gains
-        gain, deceleration = g.heading_p, g.heading_deceleration * authority
-        magnitude = abs(heading_error)
-        linear_limit = deceleration / gain**2
-        if magnitude <= linear_limit:
-            demand = gain * magnitude
-        else:
-            demand = math.sqrt(2.0 * deceleration * (magnitude - linear_limit / 2.0))
-        return math.copysign(min(demand, g.max_turn_rate), heading_error)
+        """The turn rate demanded for a heading error (AutopilotGains.turn_rate_demand)."""
+        return self.gains.turn_rate_demand(heading_error, authority)
 
     def allocate(self, force: float, moment: float, observation: HullObservation, dt: float) -> ActuatorCommand:
         """The actuator command of the hull's steering type for a surge force and a yaw moment, held over the control step dt."""
