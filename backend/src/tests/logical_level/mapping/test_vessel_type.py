@@ -64,6 +64,24 @@ class TestHullRatios:
             VesselType(name="T", **{**LIMITS, field: value})
 
 
+class TestMinSpeed:
+    def test_a_type_without_a_min_speed_sets_no_limit(self):
+        assert VesselType(name="T", **LIMITS).min_speed == 0.0
+        assert VesselTypeMap(OLD_FILE)["UnspecifiedVesselType"].min_speed == 0.0
+
+    @pytest.mark.parametrize("min_speed", [0.0, 0.1, 2.0, 11.9])
+    def test_a_min_speed_below_the_max_speed_is_accepted(self, min_speed):
+        assert VesselType(name="T", min_speed=min_speed, **LIMITS).min_speed == min_speed
+
+    @pytest.mark.parametrize("min_speed", [-0.1, 12.0, 13.0, float("nan")])
+    def test_a_min_speed_outside_the_speed_range_is_refused(self, min_speed):
+        with pytest.raises(ValueError, match="vessel type T: min_speed"):
+            VesselType(name="T", min_speed=min_speed, **LIMITS)
+
+    def test_a_vessel_that_cannot_move_needs_no_min_speed(self):
+        assert VesselType(name="T", **{**LIMITS, "max_speed": 0.0}).min_speed == 0.0
+
+
 class TestShippedVesselTypes:
     @pytest.fixture(scope="class")
     def vessel_types(self):
@@ -77,6 +95,17 @@ class TestShippedVesselTypes:
     def test_ships_have_a_rudder_and_the_mini_usv_is_skid_steered(self, vessel_types):
         assert vessel_types["CargoShip"].steering_type == "rudder"
         assert vessel_types["MiniUSV"].steering_type == "skid"
+
+    def test_every_ship_makes_at_least_4_knots(self, vessel_types):
+        """4.0 knots is the minimum navigational speed of IMO MEPC.1/Circ.850/Rev.2, paragraph 3.5."""
+        ships = {name: vessel_type for name, vessel_type in vessel_types.items() if name != "MiniUSV"}
+        assert len(ships) == len(vessel_types) - 1
+        for name, vessel_type in ships.items():
+            assert vessel_type.min_speed == pytest.approx(4.0 * 1852 / 3600, abs=1e-5), name
+
+    def test_the_mini_usv_makes_at_least_a_tenth_of_its_top_speed(self, vessel_types):
+        mini_usv = vessel_types["MiniUSV"]
+        assert mini_usv.min_speed == pytest.approx(0.1 * mini_usv.max_speed)
 
     def test_a_panamax_container_ship_gets_a_panamax_beam(self, vessel_types):
         breadth = vessel_types["ContainerShip"].breadth_of(266.0)

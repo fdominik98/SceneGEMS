@@ -82,7 +82,7 @@ class VesselVariable(ActorVariable):
 
     @property
     def min_speed(self) -> float:
-        return EPSILON
+        return max(self.vessel_type.min_speed, EPSILON)
 
     @property
     def max_speed(self) -> float:

@@ -69,6 +69,7 @@ class VesselType:
     block_coefficient: float = DEFAULT_BLOCK_COEFFICIENT  # displaced volume over length * breadth * draft
     length_to_beam: float = DEFAULT_LENGTH_TO_BEAM  # length over breadth
     beam_to_draft: float = DEFAULT_BEAM_TO_DRAFT  # breadth over draft
+    min_speed: float = 0.0  # lowest speed of a vessel in a generated scene [m/s]; 0 sets no limit
 
     def __post_init__(self):
         object.__setattr__(self, "steering_type", SteeringType(self.steering_type).value)
@@ -76,6 +77,8 @@ class VesselType:
             raise ValueError(f"vessel type {self.name}: block_coefficient must be in (0, 1], got {self.block_coefficient}")
         if self.length_to_beam <= 0 or self.beam_to_draft <= 0:
             raise ValueError(f"vessel type {self.name}: length_to_beam and beam_to_draft must be positive, got {self.length_to_beam} and {self.beam_to_draft}")
+        if self.min_speed != 0.0 and not 0.0 < self.min_speed < self.max_speed:
+            raise ValueError(f"vessel type {self.name}: min_speed must be 0 (no limit) or between 0 and max_speed {self.max_speed}, got {self.min_speed}")
 
     def breadth_of(self, length: float) -> float:
         """Breadth of a vessel of this type and length: its hull ratio, within the type's beam range."""

@@ -304,12 +304,12 @@ def test_the_model_is_immutable():
 # Format 2: steps, input, step monitors
 
 # A config that leaves its domain out takes the default presets, whose content is hashed: these are the hashes with the
-# presets of 2026-12-01 (the vessel types include the three Panamax types, and the COLREGS constants take a speed change of
+# presets of 2026-12-02 (the vessel types include the three Panamax types and a min speed, and the COLREGS constants take a speed change of
 # up to 0.5 m/s as undetectable). Campaigns stored before
 # keep their own hashes: the control node stored them with the domain content filled in.
-EXIT_CAMPAIGN_HASH = "bc790cb8d880b13ce987c9badf585abb153d29738d54293d6957c09bb806a831"
+EXIT_CAMPAIGN_HASH = "f34efe23cf892fc1b577d0987ab69ac76d11a1707bab0fde679ed61dca17a5ea"
 STORED_MINIMAL = {"name": "lab", "scope": [{"classes": ["2vessel_0obstacle_scenarios/functional_model0"], "quota": 2}]}  # with the FEC id it was stored with
-MINIMAL_HASH = "5a7309a8096986077a11610f8b01d0f89d05e5026d0b1edf847408007c02cdb0"
+MINIMAL_HASH = "dba6b16af240bf227678714a0ac78fdebb9350e870a4dfa0bf656da2ba206583"
 SHA = "ab" * 32
 SCENARIO_REF = {"sha256": SHA, "size_bytes": 120, "kind": "functional_scenario", "media_type": "text/plain; charset=utf-8"}
 SCENE_ITEM = {"name": "case 12 scene", "ref": {"sha256": SHA, "size_bytes": 900, "kind": "scene"}, "source": {"campaign_id": "c-1", "case_id": 12, "step": "scene_generation"}}
@@ -520,9 +520,9 @@ def test_the_hashes_cover_the_retired_steps_of_every_stack_but_an_attended_one()
 
 # Format 4: each step's tries and timeouts
 
-# The format 4 counterpart of STORED_MINIMAL (its quota is the first step's replicas), with the default presets of 2026-12-01 (see EXIT_CAMPAIGN_HASH)
+# The format 4 counterpart of STORED_MINIMAL (its quota is the first step's replicas), with the default presets of 2026-12-02 (see EXIT_CAMPAIGN_HASH)
 FORMAT_4_MINIMAL = {"format": 4, "name": "lab", "scope": [{"fecs": ["2vessel_0obstacle_scenarios/fec0"]}], "scene_generation": {"replicas": 2}}
-FORMAT_4_HASH = "baeead1a82f1e3225244bda1b06f476c22ff2542ebac6dd96a136ea9a0a112e9"
+FORMAT_4_HASH = "460ad0f289d1b0f2dde274f7824dd9705d4378c14030da1c635064ccf4fb8e9e"
 STEP_FIELDS = {
     "scene_generation": {"replicas": 2, "timeout_s": 90, "failure_budget": 3, "monitor_timeout_s": 120.0},
     "trajectories": {"replicas": 3, "failure_budget": 4, "monitor_timeout_s": 130.0},
@@ -535,10 +535,10 @@ FORMAT_3_ITEMS = {
     "steps": ["trajectory_generation", "simulation"],
     "input": {"items": [SCENE_ITEM, {"name": "upload", "ref": {"sha256": SHA, "size_bytes": 5, "kind": "scene", "pointer": "/best_scene"}, "source": {"file": "head_on.json"}}]},
 }
-FORMAT_3_ITEMS_HASH = "e547c0405c9b0021384070e07cdb517e35e57410ed6e2fe5ae91b9b1394209e7"
+FORMAT_3_ITEMS_HASH = "28acd0040464c4057d432cb0f04382b209dfe3ad8a02ae597cde48161be7c12d"
 # A format 3 exploring config, as the code before several scopes hashed it
 FORMAT_3_EXPLORING = {"format": 3, "name": "lab", "steps": ["design_space_exploration", "scene_generation"], "design_space_exploration": {"scope": "TS = 2, StaticObstacle = 0"}}
-FORMAT_3_EXPLORING_HASH = "ab845c00a4d1cb404f9c74ce1645c1c44eba9921970b4e7b707fe531f5ac0e42"
+FORMAT_3_EXPLORING_HASH = "d9476329ea9af994c53a8651cc5c9e25e0f938195cb5aa5de44e08c457ca105f"
 
 
 def _format4(**sections) -> dict:

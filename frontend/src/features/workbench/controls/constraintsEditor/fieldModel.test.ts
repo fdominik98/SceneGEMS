@@ -88,7 +88,7 @@ describe("the domain configuration files", () => {
     }
   });
 
-  it("vessel types are a table with fourteen rows and eleven columns", () => {
+  it("vessel types are a table with fourteen rows and twelve columns", () => {
     const table = rootOf(VESSEL_TYPES) as TableModel;
     expect(table.nodeType).toBe("table");
     expect(table.rows).toHaveLength(14);
@@ -98,6 +98,7 @@ describe("the domain configuration files", () => {
       "max_length",
       "min_beam",
       "max_beam",
+      "min_speed",
       "max_speed",
       "max_angular_speed",
       "max_acceleration",
@@ -128,8 +129,8 @@ describe("the domain configuration files", () => {
     expect(byKey.length_to_beam).toMatchObject({ kind: "number", unit: null });
     expect(byKey.beam_to_draft).toMatchObject({ kind: "number", unit: null, description: "Beam over draft" });
     const tanker = table.rows.find((row) => row.key === "Tanker");
-    expect(tanker?.cells.slice(8).map((cell) => cell?.value)).toEqual([0.82, 6.0, 2.5]);
-    expect(tanker?.cells[8]).toMatchObject({ choices: null, unit: null });
+    expect(tanker?.cells.slice(9).map((cell) => cell?.value)).toEqual([0.82, 6.0, 2.5]);
+    expect(tanker?.cells[9]).toMatchObject({ choices: null, unit: null });
   });
 
   it("table columns take their unit and description from the commented row", () => {
@@ -137,6 +138,7 @@ describe("the domain configuration files", () => {
     const byKey = Object.fromEntries(table.columns.map((column) => [column.key, column]));
     expect(byKey.min_length).toMatchObject({ unit: "meters", kind: "number" });
     expect(byKey.max_beam.unit).toBe("meters");
+    expect(byKey.min_speed).toMatchObject({ kind: "number", unit: "m/s" });
     expect(byKey.max_speed.unit).toBe("m/s");
     expect(byKey.max_angular_speed.unit).toBe("rad/s");
     expect(byKey.max_acceleration.unit).toBe("m/s²");
@@ -146,7 +148,7 @@ describe("the domain configuration files", () => {
   it("table cells without their own comment inherit the column unit", () => {
     const table = rootOf(VESSEL_TYPES) as TableModel;
     const cargo = table.rows.find((row) => row.key === "CargoShip");
-    expect(cargo?.cells[4]).toMatchObject({ key: "max_speed", unit: "m/s", value: 12.8611175 });
+    expect(cargo?.cells[5]).toMatchObject({ key: "max_speed", unit: "m/s", value: 12.8611175 });
     expect(cargo?.cells[0]).toMatchObject({ kind: "integer", value: 50, unit: "meters" });
   });
 

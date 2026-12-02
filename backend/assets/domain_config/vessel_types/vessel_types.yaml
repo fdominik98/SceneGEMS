@@ -3,6 +3,7 @@ UnspecifiedVesselType:
     max_length: 400.0 # Maximum vessel length in meters
     min_beam: 2.0 # Minimum vessel beam (width) in meters
     max_beam: 80.0 # Maximum vessel beam (width) in meters
+    min_speed: 2.057778 # Minimum vessel speed in generated scenes: 4.0 knots in m/s
     max_speed: 25.722235 # Maximum vessel speed: 50.0 knots in m/s
     max_angular_speed: 0.03   # ~1.7 deg/s. Maximum angular speed in radians per second
     max_acceleration: 0.3  # generic upper bound. Maximum acceleration in meters per second squared
@@ -15,6 +16,7 @@ UnspecifiedVesselType:
 OSPassengerShip:
     min_length: 30.0
     max_length: 30.0
+    min_speed: 2.057778
     max_speed: 20.57778
     min_beam: 10.0
     max_beam: 10.0
@@ -29,6 +31,7 @@ OSPassengerShip:
 MiniUSV:
     min_length: 1.0
     max_length: 1.0
+    min_speed: 0.1028889
     max_speed: 1.028889
     min_beam: 0.5
     max_beam: 0.5
@@ -43,6 +46,7 @@ MiniUSV:
 CargoShip:
     min_length: 50
     max_length: 400
+    min_speed: 2.057778
     max_speed: 12.8611175
     min_beam: 10
     max_beam: 60
@@ -57,6 +61,7 @@ CargoShip:
 Tanker:
     min_length: 60
     max_length: 350
+    min_speed: 2.057778
     max_speed: 10.28889
     min_beam: 10
     max_beam: 60
@@ -71,6 +76,7 @@ Tanker:
 ContainerShip:
     min_length: 100
     max_length: 400
+    min_speed: 2.057778
     max_speed: 12.8611175
     min_beam: 15
     max_beam: 65
@@ -84,6 +90,7 @@ ContainerShip:
 PassengerShip:
     min_length: 20
     max_length: 350
+    min_speed: 2.057778
     max_speed: 20.57778
     min_beam: 5
     max_beam: 50
@@ -98,6 +105,7 @@ PassengerShip:
 FishingShip:
     min_length: 2
     max_length: 100
+    min_speed: 2.057778
     max_speed: 7.544445
     min_beam: 2
     max_beam: 20
@@ -112,6 +120,7 @@ FishingShip:
 MotorVessel:
     min_length: 10
     max_length: 370
+    min_speed: 2.057778
     max_speed: 15.28889
     min_beam: 3
     max_beam: 80
@@ -126,6 +135,7 @@ MotorVessel:
 SailingVessel:
     min_length: 5
     max_length: 60
+    min_speed: 2.057778
     max_speed: 10.28889
     min_beam: 2
     max_beam: 12
@@ -140,6 +150,7 @@ SailingVessel:
 MilitaryVessel:
     min_length: 20
     max_length: 300
+    min_speed: 2.057778
     max_speed: 25.722235
     min_beam: 5
     max_beam: 40
@@ -155,6 +166,7 @@ MilitaryVessel:
 PanamaxContainerShip:
     min_length: 230
     max_length: 294
+    min_speed: 2.057778
     max_speed: 12.346667
     min_beam: 32.0
     max_beam: 32.3
@@ -170,6 +182,7 @@ PanamaxContainerShip:
 PanamaxBulkCarrier:
     min_length: 200
     max_length: 230
+    min_speed: 2.057778
     max_speed: 7.459438
     min_beam: 32.0
     max_beam: 32.3
@@ -185,6 +198,7 @@ PanamaxBulkCarrier:
 PanamaxCruiseShip:
     min_length: 200
     max_length: 250
+    min_speed: 2.057778
     max_speed: 11.163444
     min_beam: 30.8
     max_beam: 32.3
