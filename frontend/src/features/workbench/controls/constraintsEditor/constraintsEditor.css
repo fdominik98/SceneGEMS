@@ -18,7 +18,7 @@
 .ce-tab {
   flex: 0 0 auto;
   min-height: var(--hit-target);
-  padding: var(--space-2) var(--space-5);
+  padding: var(--space-1) var(--space-4);
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;

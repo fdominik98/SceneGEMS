@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import type { CampaignStep, ClassView } from "../../domain/cluster/schemas";
-import { isExplorationFec } from "../../domain/designSpace/explorationResult";
 import { plural, splitClassId } from "../campaigns/campaignFormat";
 import {
   classProgress,
@@ -44,7 +43,7 @@ function Verdicts({ entry, run }: { entry: ClassView; run: number }) {
   );
 }
 
-/** A FEC's tasks of one step against the plan: complete of planned, and what was lost or not reached. */
+/** A FEC's tasks of one step against the plan: complete of planned, and what is in flight, was lost or not reached. */
 function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
   const coverage = entry.steps?.[step];
   if (!coverage || coverage.planned === 0) {
@@ -53,6 +52,7 @@ function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
   return (
     <td className="camp-num" title={`${coverage.planned} planned, ${coverage.complete} complete, ${coverage.lost} lost, ${coverage.in_flight} in flight, ${coverage.cancelled} cancelled, ${coverage.not_reached} not reached`}>
       {coverage.complete} <span className="camp-num-of">of {coverage.planned}</span>
+      {coverage.in_flight > 0 && <span className="camp-step-note">{coverage.in_flight} in flight</span>}
       {coverage.lost > 0 && <span className="camp-step-note camp-num--warn">{coverage.lost} lost</span>}
       {coverage.not_reached > 0 && <span className="camp-step-note">{coverage.not_reached} not reached</span>}
     </td>
@@ -61,7 +61,8 @@ function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
 
 /**
  * The coverage of each FEC: its state, the complete tasks against the planned ones, per step what is planned,
- * complete, lost and not reached, what is in flight, and the monitor results per run.
+ * complete, in flight, lost and not reached, and the monitor results per run. A control node that reports no steps
+ * per FEC gets the lost tasks and those in flight as columns of their own.
  */
 export function CoverageTable({ classes, runNames, steps = [] }: { classes: readonly ClassView[]; runNames: readonly string[]; steps?: readonly CampaignStep[] }) {
   const [state, setState] = useState<ClassFilter>("all");
@@ -86,22 +87,23 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
   const visible = rows.slice(0, limit);
   // A control node with failure budgets per step sends no budget of cases per FEC: no column for it then
   const budgets = hasClassBudgets(classes);
-  const columns = budgets ? COLUMNS : COLUMNS.filter((column) => column.key !== "budget");
   // A control node before campaign tasks reports no steps per FEC: no columns for them then
   const stepColumns = classes.some((entry) => entry.steps !== undefined) ? steps : [];
+  // The step columns say what was lost and is in flight, step by step: no columns for the sums then
+  const perStep = stepColumns.length > 0;
+  const columns = COLUMNS.filter((column) => (column.key !== "budget" || budgets) && (column.key !== "dropped" || !perStep));
 
   return (
-    <section className="panel camp-coverage" aria-label="Coverage per FEC">
-      <div className="camp-section-head">
-        <h3>Coverage per FEC</h3>
-        <div className="camp-filters" role="group" aria-label="Filter FECs by state">
-          {(["all", "open", "complete", "partial", "abandoned"] as const).filter((key) => key !== "partial" || counts.partial > 0).map((key) => (
+    <div className="camp-coverage">
+      <div className="camp-filters" role="group" aria-label="Filter FECs by state">
+        {(["all", "open", "complete", "partial", "abandoned"] as const)
+          .filter((key) => key === "all" || key === state || counts[key] > 0)
+          .map((key) => (
             <button key={key} type="button" className={`camp-chip${state === key ? " camp-chip--on" : ""}`} aria-pressed={state === key} onClick={() => setState(key)}>
               {key === "all" ? "All" : CLASS_STATE_LABEL[key]} {counts[key]}
             </button>
           ))}
-          <input type="search" className="camp-search" placeholder="Find a FEC" aria-label="Find a FEC" value={search} onChange={(event) => setSearch(event.target.value)} />
-        </div>
+        <input type="search" className="camp-search" placeholder="Find a FEC" aria-label="Find a FEC" value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
       {classes.length === 0 ? (
         <p className="meta">This campaign has no FECs.</p>
@@ -125,7 +127,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                     {STEP_LABELS[step]}
                   </th>
                 ))}
-                <th title="Tasks that are being worked on">In flight</th>
+                {!perStep && <th title="Tasks that are being worked on">In flight</th>}
                 {runs.map((run) => (
                   <th key={run} title="Monitor result summaries of this run by state">
                     {runNames[run] ?? `Run ${run + 1}`}
@@ -142,7 +144,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                       <span className="camp-class-name">{id.name}</span>
                       <span className="camp-class-folder">{id.folder}</span>
                       <span className="camp-class-counts">
-                        {isExplorationFec(entry.fec_id) ? "the design space exploration itself" : `${entry.vessel_count} vessels, ${plural(entry.obstacle_count, "obstacle")}`}
+                        {entry.vessel_count} vessels, {plural(entry.obstacle_count, "obstacle")}
                       </span>
                     </td>
                     <td>
@@ -168,7 +170,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                         }
                       />
                     </td>
-                    <td className={`camp-num${entry.dropped > 0 ? " camp-num--warn" : ""}`}>{entry.dropped}</td>
+                    {!perStep && <td className={`camp-num${entry.dropped > 0 ? " camp-num--warn" : ""}`}>{entry.dropped}</td>}
                     {!budgets ? null : entry.failure_budget === null || entry.failure_budget_left === null || entry.failure_budget === undefined || entry.failure_budget_left === undefined ? (
                       <td className="camp-num" title="Never abandoned">
                         unlimited
@@ -182,7 +184,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                     {stepColumns.map((step) => (
                       <StepCell key={step} entry={entry} step={step} />
                     ))}
-                    <td className="camp-num">{entry.in_flight}</td>
+                    {!perStep && <td className="camp-num">{entry.in_flight}</td>}
                     {runs.map((run) => (
                       <td key={run}>
                         <Verdicts entry={entry} run={run} />
@@ -205,6 +207,6 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 }

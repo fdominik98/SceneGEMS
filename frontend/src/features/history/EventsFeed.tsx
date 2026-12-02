@@ -34,7 +34,7 @@ function EventRow({ event }: { event: CampaignEvent }) {
 }
 
 /** The campaign's events from the oldest to the newest; the feed follows the newest while it is scrolled to the end. */
-export function EventsFeed({ events, live }: { events: readonly CampaignEvent[]; live: boolean }) {
+export function EventsFeed({ events }: { events: readonly CampaignEvent[] }) {
   const listRef = useRef<HTMLOListElement | null>(null);
   const [following, setFollowing] = useState(true);
   const newest = events.length > 0 ? events[events.length - 1].event_id : 0;
@@ -54,10 +54,7 @@ export function EventsFeed({ events, live }: { events: readonly CampaignEvent[];
   };
 
   return (
-    <section className="camp-events" aria-label="Events">
-      <p className="meta">
-        {events.length} {events.length === 1 ? "event" : "events"}, oldest first, {live ? "pushed live" : "polled every 4 s"}
-      </p>
+    <div className="camp-events">
       {events.length === 0 ? (
         <p className="meta">No events yet.</p>
       ) : (
@@ -72,6 +69,6 @@ export function EventsFeed({ events, live }: { events: readonly CampaignEvent[];
           Jump to the newest
         </button>
       )}
-    </section>
+    </div>
   );
 }

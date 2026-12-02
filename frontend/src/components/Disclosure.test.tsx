@@ -46,14 +46,19 @@ describe("Disclosure", () => {
     expect(html).toContain("visible detail");
   });
 
-  it("links the toggle to its region for assistive technology", () => {
-    const html = renderToStaticMarkup(<Disclosure title="Options">x</Disclosure>);
+  it("links the toggle to its region, which its title names without the hint, for assistive technology", () => {
+    const html = renderToStaticMarkup(
+      <Disclosure title="Options" hint="3 of 4">
+        x
+      </Disclosure>
+    );
     const controls = /aria-controls="([^"]+)"/.exec(html)?.[1];
     const labelledBy = /aria-labelledby="([^"]+)"/.exec(html)?.[1];
-    const toggleId = /<button[^>]*id="([^"]+)"/.exec(html)?.[1];
+    const title = /<span id="([^"]+)"[^>]*>([^<]*)<\/span>/.exec(html);
     expect(controls).toBeDefined();
     expect(html).toContain(`id="${controls}"`);
-    expect(labelledBy).toBe(toggleId);
+    expect(title?.[2]).toBe("Options");
+    expect(labelledBy).toBe(title?.[1]);
     expect(html).toContain('role="region"');
   });
 

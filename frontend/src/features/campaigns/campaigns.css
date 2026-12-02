@@ -134,7 +134,7 @@
 
 .camp-chip {
   min-height: var(--hit-target);
-  padding: 1px var(--space-4);
+  padding: 1px var(--space-3);
   border-radius: 999px;
   font-size: var(--font-size-xs);
   font-weight: 600;
@@ -185,7 +185,7 @@
 
 .camp-table--dense th,
 .camp-table--dense td {
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
 }
 
 .camp-table th {
@@ -199,6 +199,11 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   white-space: nowrap;
+}
+
+/* A table of many columns: their names take two lines rather than its width */
+.camp-table--dense th {
+  white-space: normal;
 }
 
 .camp-table tbody tr:last-child td {
@@ -281,15 +286,15 @@
 .camp-detail-head {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
 }
 
 .camp-detail-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-3);
 }
 
 .camp-detail-title h3 {
@@ -301,9 +306,18 @@
   align-self: flex-start;
 }
 
+/* What can be done with the entry or task, at the right of its name */
+.camp-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
 .camp-state-reason {
   margin: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-1) var(--space-3);
   border-left: 3px solid var(--border-strong);
   border-radius: var(--radius);
   background: rgb(var(--neutral-rgb) / 0.08);
@@ -324,7 +338,7 @@
 
 .camp-facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: var(--space-3) var(--space-5);
   margin: 0;
 }
@@ -341,49 +355,22 @@
   overflow-wrap: anywhere;
 }
 
-.camp-results-link {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-5);
-}
-
-.camp-results-link .meta {
-  margin: 0;
-}
-
 /* Controls */
 
 .camp-controls {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  gap: var(--space-2);
 }
 
 .camp-controls-row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-.camp-control-help {
-  display: grid;
   gap: var(--space-2);
-  margin: 0;
-}
-
-.camp-control-help dt {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.camp-control-help dd {
-  margin: 0;
 }
 
 .camp-control-btn {
-  min-width: 84px;
+  min-width: 64px;
   font-weight: 600;
 }
 
@@ -445,8 +432,8 @@
 
 /* Totals */
 
-.camp-tiles {
-  grid-template-columns: minmax(240px, 1.6fr) repeat(auto-fit, minmax(150px, 1fr));
+.camp-tiles .stat-tile {
+  padding: var(--space-2) var(--space-4);
 }
 
 .camp-tile-wide .camp-progress {
@@ -467,23 +454,6 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
-}
-
-.camp-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-5);
-}
-
-.camp-section-head h3 {
-  margin: 0;
-  font-size: var(--font-size);
-}
-
-.camp-section-head .meta {
-  margin: 0;
 }
 
 .camp-search {
@@ -615,8 +585,8 @@
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
   font-size: var(--font-size-sm);
 }
@@ -663,28 +633,16 @@
 
 /* Config */
 
-.camp-config > summary {
-  cursor: pointer;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-5);
-}
-
-.camp-config > summary .meta {
-  margin: 0 0 0 auto;
-}
-
-.camp-config-title {
-  font-weight: 600;
+.camp-config {
+  margin-top: var(--space-4);
 }
 
 .camp-config-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-5);
-  padding: 0 var(--space-5) var(--space-3);
+  gap: var(--space-2) var(--space-4);
+  padding-bottom: var(--space-3);
 }
 
 .camp-config-bar .meta {
@@ -697,7 +655,8 @@
   max-height: 460px;
   overflow: auto;
   background: var(--bg);
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   line-height: 1.5;

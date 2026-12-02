@@ -165,13 +165,13 @@ function TaskRowView({
   const run = showRun ? runCell(row.run_index, runs) : null;
   return (
     <tr>
-      <td>
+      <td className="history-cell-fec">
         <span className="camp-class-name" title={row.fec_id}>
           {name.fec}
         </span>
         {name.detail && <span className="camp-class-folder">{name.detail}</span>}
       </td>
-      <td>
+      <td className="history-cell-task">
         <button type="button" className="camp-link" onClick={() => onOpenTask(row.task_id)} title={`Task ${row.task_id}: its parents, tries, monitor result and children`} aria-label={`Open task ${name.title} of ${name.fec}`}>
           {name.title}
         </button>

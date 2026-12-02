@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RuleFilter } from "../../domain/cluster/historyApi";
+import { DEFAULT_ANALYTICS_CHOICE } from "./analytics/analyticsChoice";
 import { INITIAL_LIST_VIEW } from "./campaignModel";
 import {
   DEFAULT_TASK_TABLE_VIEW,
@@ -70,8 +71,15 @@ describe("the stored history view", () => {
 
   it("takes a version 1 store, which held only the open entry, with the defaults for the rest", () => {
     const merged = mergeStoredHistoryView({ clusterId: "k", entryId: "c1", step: "simulation", taskId: null }, current);
-    expect(merged).toMatchObject({ clusterId: "k", entryId: "c1", step: "simulation", taskPageSize: 20, taskTableViews: {}, recentRuleFilters: [] });
+    expect(merged).toMatchObject({ clusterId: "k", entryId: "c1", step: "simulation", taskPageSize: 20, taskTableViews: {}, recentRuleFilters: [], analytics: DEFAULT_ANALYTICS_CHOICE });
     expect(merged.listView).toEqual(INITIAL_LIST_VIEW);
+  });
+
+  it("brings back what the analytics show, and changes one choice at a time", () => {
+    expect(mergeStoredHistoryView({ analytics: { view: "rules", groupBy: "encounter", subject: "nobody" } }, current).analytics).toEqual({ view: "rules", groupBy: "encounter", subject: "all", ruleStep: null });
+    useHistoryStore.getState().setAnalytics({ groupBy: "role" });
+    expect(useHistoryStore.getState().analytics).toEqual({ ...DEFAULT_ANALYTICS_CHOICE, groupBy: "role" });
+    useHistoryStore.getState().setAnalytics(DEFAULT_ANALYTICS_CHOICE);
   });
 
   it("brings back the rows per page, the tables and the rule filters used before, and drops what is not a filter", () => {

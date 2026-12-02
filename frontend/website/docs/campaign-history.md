@@ -47,17 +47,23 @@ Filter the list by kind, by state, by step and by a part of the name. The kind, 
 
 Clicking a row opens the entry:
 
-- **Header**: the name, the kind, the state, the steps, how long it ran and, when it took its input from other entries, links to them. **Export...** downloads the entry, see below; **Load the config** (campaigns only) starts a new campaign from its config, see below; **Delete** removes a finished entry. **Entry details** has who made it, what it was made from, its input, the base seed, the id and the times.
+- **Header**: the name, the kind, the state, the steps, how long it ran and, when it took its input from other entries, links to them. **Export...** downloads the entry, see below; **Load the config** (campaigns only) starts a new campaign from its config, see below; **Delete** removes a finished entry.
 - **Controls** (campaigns only): the controls that apply to the campaign now, each with what it does: Pause, Drain and Stop while it runs, Resume and Stop while it is paused or draining, Start before it started. A finished campaign has none, so the bar is not shown. A stop is confirmed and cannot be undone.
 - **Tiles**: for each step the complete tasks against the planned ones, with the tasks in flight, dropped or failed, cancelled and not reached. A task is **not reached** when its parent did not succeed, so it was never started. Beside them are the FECs by how they ended (complete, partial, abandoned, still open) and the monitor results (passed and failed).
+
+The rest of the page are sections that all look and work the same. A click on a section's row opens or closes it, the row says in a few words what is in it, and the browser remembers what is open for every entry. Only **Tasks per step** is open at first. A section reads its data when it is opened.
+
+- **Tasks per step**: a tab per executed step with the step's tasks, see below.
 - **Why tasks did not complete**: shown when tasks were dropped or failed. It groups them by the stage they stopped at and the reason they share, the most frequent first, so one line says what many rows of the tables say one by one: "12 failed in trajectory generation" with the error, "8 dropped in scene generation" because no valid scene was found. **Open a task** shows one task of the reason with its tries and their logs. It reads at most 200 dropped and 200 failed tasks.
-- **A tab per executed step** with the step's tasks, see below.
-- **Coverage per FEC** (campaigns only): each FEC with its state, its complete tasks against the planned ones, the lost ones, and per step the tasks complete of planned, lost and not reached, then the monitor results per run. A FEC is **complete** when every planned task completed, **partial** when every task ended and some were lost, and **abandoned** when the campaign was stopped before its tasks ended. A campaign that explores lists `exploration`, labeled as the design space exploration itself, and then the FECs it found as `explored/<index>`.
-- **Activity log** and **Config**: the entry's events and its config versions as YAML.
+- **Analytics** (campaigns only): figures per step and rule, see below.
+- **Coverage per FEC** (campaigns only): each FEC with its state, its complete tasks against the planned ones, and per step the tasks complete of planned, lost and not reached, then the monitor results per run. A FEC is **complete** when every planned task completed, **partial** when every task ended and some were lost, and **abandoned** when the campaign was stopped before its tasks ended. A campaign that explores lists the FECs it found as `explored/<index>`; its exploration tasks are in their tile and tab.
+- **Machine use**: the CPU, the memory, the disk and the slots of the worker nodes over the entry's run, with a play head.
+- **Activity log**: the entry's events.
+- **Config and entry details**: who made the entry, its input, the base seed, the id, the times and the runs, then its config versions as YAML.
 
 ### The tasks of a step
 
-The tab of a step starts with one line of findings: the tasks by state, how many were retried and how many tries they took in all, how long a try runs (the median, and the time nine of ten tries stay within), and what the monitor found (passed, failed, not monitored). Under it are the rules that failed most, and the encounter types the vessel pairs met in. A click on a failed rule adds "that vessel failed this rule" to the rule filter (any vessel for a rule of a pair); a second click takes it out again.
+The tab of a step starts with one line of findings: how many tasks were retried and how many tries they took in all, how long a try runs (the median, and the time nine of ten tries stay within), and what the monitor found (passed, failed, not monitored). Under it are the rules that failed most. A click on a failed rule adds "that vessel failed this rule" to the rule filter (any vessel for a rule of a pair); a second click takes it out again.
 
 The filter bar narrows the table by state and by monitor result (passed, failed, not monitored, none yet), keeps only the retried tasks, and sorts by task, runtime, tries, first failure or monitor result, ascending or descending. On a monitored step, **Rule filter** opens a dialog that narrows the table by which vessel failed or passed which rules. Its quick picks cover the usual questions: the own ship failed, a target ship failed, the own ship did not fail, only target ships failed, only the own ship failed, a pairwise rule failed, a maneuvering rule failed. Each pick fills in conditions you can change. A condition names a vessel (the own ship, any target ship, any vessel, or one vessel such as ts2), an outcome (failed, did not fail, passed) and the rules: any rule, a pairwise rule (an encounter of two vessels), a maneuvering rule (a vessel's own maneuver) or rules you pick. Picked rules are listed once over every vessel, grouped into pairwise, maneuvering and other rules, each with how many tasks failed it per vessel. With several conditions the table keeps the tasks that meet **every condition** or **one of the conditions**. A rule of the encounter as a whole, such as passing at a safe distance, counts for both of its vessels; passed means the monitor judged the rule and it never failed; only tasks whose monitor result passed or failed meet a condition. The line under the filter bar says the filter in words, and in each task's monitor result summary the failed rules it looks for come first and stand out. The control node applies filters and order, so they work over every page. **Show all** clears them. A control node from before the rule filter ignores it: the table then says so above the tasks.
 
@@ -76,15 +82,34 @@ The table shows 20 tasks a page:
 
 **Open in workbench** loads the output on its page: a scene on Scene Generation, a trajectory set on Trajectory Generation, a simulated run on Simulation. A run is shown at once as its state log recorded it; the monitor's judgment of it is a job on a worker node that takes a while, and the page says how far it is and adds the judgment when it is there. A task still working on the step shows **Watch live** instead, which opens the page following the running job.
 
+### Analytics
+
+The analytics draw the whole campaign in violin and line plots, aggregated over all its tasks, runs and monitor results rather than a page of them. A violin shows how a measure is spread: its width is the share of values there, the white dot is the median, the bar the middle half, and a group of few values shows every value as a dot. The tabs are the views:
+
+| View | Figures |
+|------|---------|
+| **Overview** | The complete tasks through the steps, the worker node time per task of each step, the complete tasks over time, and, when the control node kept the machine use, the running jobs and the CPU in use over time |
+| **Scene generation**, **Trajectory generation** | The share of tasks that completed and that completed on their first try, the worker node time per task, and the share that was complete after so many tries |
+| **Simulation** | The wall time and the real-time factor per run, the failed rules per run of the own ship and of the target ships, and the share of runs without a failed rule |
+| **Rules** | The share of the monitored outputs in which each rule failed, the time of each rule's first failure, the failed rules per output, the share with a failure by a time of the scenario, and each rule by group of FECs |
+
+**Group FECs by** chooses what the figures compare: the number of vessels of the FEC, the encounter types it contains (a FEC counts for every type it contains) or the role of the own ship in it. The encounter types come from the monitor results, or from the FEC's text where no output of it was monitored; the line under the choices spells out their abbreviations and says how many FECs could not be grouped. Where the campaign has several runs, the simulation and rule figures draw one series per run, so for example Gazebo stands beside the kinematic simulator. On **Rules**, **Step** chooses whose monitor results are drawn (the last monitored step at first) and **Rules of** keeps the rules of the own ship or of the target ships; a rule of an encounter as a whole counts for both of its vessels.
+
+The pointer over a figure shows the numbers under it, and **Table** shows them all. **SVG**, **PDF** and **PNG** on a figure save it in that format, and **Save all** saves every figure of the view in all three formats as a ZIP archive with a folder per format. A saved figure has a fixed width (half a page, or a full page for a wide figure), the colors of light mode on white and no title, so it goes into a paper or a slide as it is. The PDF embeds its font and its text can be selected; the PNG has four pixels per point of the figure.
+
 ### One task
 
 A click on a task's path opens its view. **Back to the entry** returns to the entry.
 
-- **Header**: the FEC, the step and the path, the state, and the task's parents from the first step on, each a link to its own view. A dropped or failed task says why. Below are the FEC's id, the seed, the task's id, the config version, the times and where its input came from.
+- **Header**: the FEC, the step and the path, the state, **Open in workbench**, and the task's parents from the first step on, each a link to its own view. A dropped or failed task says why.
+
+Below are sections like those of the entry:
+
 - **Tries**: one line for each try of each of the task's jobs (the step's own job, and the monitor's when the step is monitored): the stage, the try, when it started, how long it ran, how it ended with the reason, the worker node, the try's seed and its time limit. **Log** shows the last lines the control node kept for the job; it keeps 200 lines in memory, so a restart of the control node clears them.
 - **Monitor result**: whether the task passed, the monitor, the time of the first failure, and a table of every rule per vessel pair with when it first failed or passed, failed rules first.
-- **Outputs**: the task's scene or trajectory data, or for a simulation task each repeat's run record with its stack, seed, steps, worker node and durations and its artifacts (state log first). Every file has a **Download** button. **Open in workbench** loads the output on its page.
+- **Outputs**: the task's scene or trajectory data, or for a simulation task each repeat's run record with its stack, seed, steps, worker node and durations and its artifacts (state log first). Every file has a **Download** button.
 - **Children**: the tasks of the next step that this task started, by state, each a link.
+- **Task details**: the FEC's id, the seed, the task's id, the config version, the times and where its input came from.
 
 ### The exploration tab
 
@@ -111,7 +136,7 @@ Tick **With the outputs** to add every scene, trajectory set and run artifact un
 
 ### Loading a campaign's config into the wizard
 
-**Load the config** in a campaign's header puts the config the campaign runs with into the [campaign wizard](./campaign-wizard.md) as its draft and opens the Campaigns page, to run the campaign again or to adjust it first. The wizard asks before it replaces a draft that has entries, and says above its pages which campaign and config version the draft came from. To start from an earlier version, choose it under **Config** and use **Load version N into the wizard** there. Nothing changes in the entry itself: creating the draft makes a new campaign.
+**Load the config** in a campaign's header puts the config the campaign runs with into the [campaign wizard](./campaign-wizard.md) as its draft and opens the Campaigns page, to run the campaign again or to adjust it first. The wizard asks before it replaces a draft that has entries, and says above its pages which campaign and config version the draft came from. To start from an earlier version, choose it under **Config and entry details** and use **Load version N into the wizard** there. Nothing changes in the entry itself: creating the draft makes a new campaign.
 
 The draft holds what the config says, written the way the wizard writes it:
 
@@ -125,4 +150,4 @@ The button waits for the control node's stack catalog and domain configuration, 
 
 ## Entries of an older control node
 
-A control node of before tasks counts cases against a quota per FEC. Its entries show one tile with the complete cases of the quota, and the coverage has no columns per step. Its task tables cannot be read: update the control node to browse them.
+A control node of before tasks counts cases against a quota per FEC. Its entries show one tile with the complete cases of the quota, and the coverage has the lost cases and those in flight instead of columns per step. Its task tables cannot be read: update the control node to browse them.

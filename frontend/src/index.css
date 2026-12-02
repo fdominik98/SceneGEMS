@@ -29,11 +29,15 @@
   --font-size-xl: 22px;
   --line-height: 1.5;
 
-  /* Controls: buttons, inputs and selects are at least 40px tall; --hit-target is the minimum for any clickable thing. */
-  --control-height: 40px;
-  --control-pad-y: 8px;
-  --control-pad-x: 14px;
-  --hit-target: 40px;
+  /*
+   * Controls are dense: buttons, inputs and selects are 28px tall, --hit-target is the minimum for any clickable thing
+   * and --nav-height that of an entry of the left pane. On a touch screen they grow (the media query below).
+   */
+  --control-height: 28px;
+  --control-pad-y: 4px;
+  --control-pad-x: 10px;
+  --hit-target: 28px;
+  --nav-height: 34px;
 
   font-family: var(--font-sans);
   font-size: var(--font-size);
@@ -43,6 +47,17 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+  :root {
+    --control-height: 40px;
+    --control-pad-y: 8px;
+    --control-pad-x: 14px;
+    --hit-target: 40px;
+    --nav-height: 44px;
+  }
 }
 
 * {
@@ -274,7 +289,7 @@ body,
 
   .geofence-target-toggle {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--nav-height);
   }
 }
 
@@ -1483,13 +1498,13 @@ input:not([type="checkbox"]) {
   line-height: 1.25;
 }
 
-/* Form controls do not inherit typography by default; keep them on the page font */
+/* Form controls do not inherit typography by default; keep them on the page font, at the size of the dense controls */
 button,
 select,
 textarea,
 input {
   font-family: inherit;
-  font-size: inherit;
+  font-size: var(--font-size-sm);
 }
 
 button {
@@ -1636,7 +1651,7 @@ input[type="range"] {
   flex: 0 0 auto;
 }
 
-/* Every native details element: a 40px toggle row with the same chevron as the Disclosure component. */
+/* Every native details element: a toggle row with the same chevron as the Disclosure component. */
 details > summary {
   display: flex;
   align-items: center;
@@ -1949,7 +1964,7 @@ pre {
 
 .scene-gen-tab {
   flex: 1;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-3);
   min-height: var(--hit-target);
   background: transparent;
   border: none;
@@ -1957,7 +1972,7 @@ pre {
   border-radius: 0;
   color: var(--text-muted);
   font-weight: 600;
-  font-size: var(--font-size);
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 

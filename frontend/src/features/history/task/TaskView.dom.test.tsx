@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { taskDetailSchema, taskJobSchema, taskViewSchema, type TaskDetail } from "../../../domain/cluster/schemas";
 import { sampleJob, sampleLogLine, sampleTask, sampleTaskDetail, sampleTaskJob, sampleTaskRunRecord, sampleTaskVerdict } from "../../../test/fixtures/clusterViews";
+import { useDisclosureStore } from "../../../components/disclosureStore";
 import { useWorkbenchTargetStore } from "../../workbench/pages/workbenchTarget";
 import { childrenByState, tryLines } from "./taskModel";
 import { TaskView } from "./TaskView";
@@ -85,6 +86,7 @@ function renderTask(onOpenTask = vi.fn(), onBack = vi.fn()) {
 
 beforeEach(() => {
   useWorkbenchTargetStore.setState({ pending: {} });
+  useDisclosureStore.setState({ open: {} });
   mocks.task = { data: simulationTask(), isLoading: false, error: null, refetch: () => Promise.resolve() };
   mocks.client.getJob.mockReset();
 });
@@ -154,7 +156,7 @@ describe("the task view", () => {
 
   it("shows the monitor result with every rule's outcome, failed rules first", () => {
     renderTask();
-    const card = screen.getByRole("region", { name: "Monitor result of the task" });
+    const card = screen.getByRole("region", { name: "Monitor result" });
     const rows = within(within(card).getByRole("table", { name: "Rule outcomes" })).getAllByRole("row").slice(1);
     expect(rows.map((row) => within(row).getAllByRole("cell").slice(0, 3).map((cell) => cell.textContent))).toEqual([
       ["failed", "Rule 8: Passing at a Safe Distance", "os - ts1"],
@@ -166,9 +168,11 @@ describe("the task view", () => {
   it("lists the run's artifacts with downloads and opens the run on the simulation page", async () => {
     const user = userEvent.setup();
     renderTask();
-    const outputs = screen.getByRole("region", { name: "Outputs of the task" });
+    const outputs = screen.getByRole("region", { name: "Outputs" });
     expect(within(outputs).getByRole("button", { name: "Download state log" })).toBeInTheDocument();
-    await user.click(within(outputs).getByRole("button", { name: "Open in workbench" }));
+    // The run opens from the header, whatever sections are open
+    expect(within(outputs).queryByRole("button", { name: "Open in workbench" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open in workbench" }));
     expect(useWorkbenchTargetStore.getState().pending.simulation).toEqual({ page: "simulation", campaignId: "c1", taskId: 30, taskPath: "2/0/0.1", step: "simulation", runRecordId: 77 });
   });
 
@@ -186,14 +190,30 @@ describe("the task view", () => {
       ),
     };
     const { onOpenTask } = renderTask();
-    const children = screen.getByRole("region", { name: "Children of the task" });
+    const children = screen.getByRole("region", { name: "Children" });
     expect(within(children).getByText("1 dropped")).toBeInTheDocument();
     expect(within(children).getByText("1 complete")).toBeInTheDocument();
     await user.click(within(children).getByRole("button", { name: "trajectory generation 3 / 2" }));
     expect(onOpenTask).toHaveBeenCalledWith(22);
     // A scene task has its scene as its output and no monitor result here
     expect(screen.getByRole("button", { name: "Download scene" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Monitor result of the task" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Monitor result" })).not.toBeInTheDocument();
+  });
+
+  it("has sections that open and close, its facts closed at first", async () => {
+    const user = userEvent.setup();
+    renderTask();
+    const toggles = [...document.querySelectorAll(".history-section > .disclosure-heading > .disclosure-toggle")];
+    expect(toggles.map((toggle) => [toggle.querySelector(".disclosure-title")?.textContent, toggle.getAttribute("aria-expanded")])).toEqual([
+      ["Tries", "true"],
+      ["Monitor result", "true"],
+      ["Outputs", "true"],
+      ["Task details", "false"],
+    ]);
+    await user.click(toggles[0]!);
+    expect(screen.queryByRole("table", { name: "Tries of the task" })).not.toBeInTheDocument();
+    await user.click(toggles[3]!);
+    expect(screen.getByRole("region", { name: "Task details" })).toBeInTheDocument();
   });
 
   it("says why a task was dropped and that it has no output", () => {

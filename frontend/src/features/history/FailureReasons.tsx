@@ -27,8 +27,6 @@ function ReasonRow({ group, onOpenTask }: { group: FailureGroup; onOpenTask: (ta
 
 export interface FailureReasonsProps {
   campaignId: string;
-  /** Tasks the entry reports as dropped or failed; the panel is not shown without any. */
-  count: number;
   running: boolean;
   onOpenTask: (taskId: number) => void;
 }
@@ -36,26 +34,21 @@ export interface FailureReasonsProps {
 /**
  * Why tasks did not complete: the dropped and failed tasks of an entry by the stage they stopped at
  * and the reason they share, the most frequent first. One line then says what twenty rows of the
- * task table say one by one.
+ * task table say one by one. Shown in its section of the entry's page, and read only while that is open.
  */
-export function FailureReasons({ campaignId, count, running, onOpenTask }: FailureReasonsProps) {
-  const query = useTaskFailures(campaignId, count > 0, running);
-  if (count <= 0) {
-    return null;
-  }
+export function FailureReasons({ campaignId, running, onOpenTask }: FailureReasonsProps) {
+  const query = useTaskFailures(campaignId, true, running);
   const groups = failureGroups(query.data?.tasks ?? []);
   const read = query.data?.tasks.length ?? 0;
   const total = query.data?.total ?? 0;
   const hidden = groups.slice(REASONS_SHOWN);
   return (
-    <section className="panel history-failures" aria-label="Why tasks did not complete">
-      <div className="camp-section-head">
-        <h3>Why tasks did not complete</h3>
-        <span className="meta">
-          {query.data ? `${plural(total, "task")}, the most frequent reason first` : null}
-          {query.data && total > read ? ` (read from the first ${read}; at most ${FAILURE_TASKS_READ} dropped and ${FAILURE_TASKS_READ} failed)` : null}
-        </span>
-      </div>
+    <div className="history-failures">
+      {query.data && total > read && (
+        <p className="meta">
+          Read from the first {read} of {plural(total, "task")}: at most {FAILURE_TASKS_READ} dropped and {FAILURE_TASKS_READ} failed.
+        </p>
+      )}
       {query.isLoading ? (
         <p className="meta" role="status">Reading the reasons...</p>
       ) : query.error && !query.data ? (
@@ -74,6 +67,6 @@ export function FailureReasons({ campaignId, count, running, onOpenTask }: Failu
           )}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

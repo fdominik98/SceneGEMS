@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../app/uiStore";
+import { useDisclosureStore } from "../../components/disclosureStore";
 import { resetLiveChannels } from "../../domain/cluster/liveChannels";
 import { sampleCampaignDetail, sampleClass, sampleTask, sampleTaskDetail, sampleTaskJob } from "../../test/fixtures/clusterViews";
 import {
@@ -19,6 +20,7 @@ import { sampleCatalogStacks } from "../../test/fixtures/campaignCatalog";
 import { MockWebSocket } from "../../test/mockWebSocket";
 import { useWizardStore } from "../campaigns/wizard/wizardState";
 import { useWorkbenchTargetStore } from "../workbench/pages/workbenchTarget";
+import { DEFAULT_ANALYTICS_CHOICE } from "./analytics/analyticsChoice";
 import { HistorySection } from "./HistorySection";
 import { INITIAL_LIST_VIEW } from "./campaignModel";
 import { useHistoryStore } from "./historyStore";
@@ -135,6 +137,19 @@ function renderSection() {
   );
 }
 
+/** The toggle of a section of an entry's page. */
+function sectionToggle(title: string): Promise<HTMLElement> {
+  return screen.findByRole("button", { name: new RegExp(`^${title}`) });
+}
+
+/** Opens a section of an entry's page that is closed at first. */
+async function openSection(user: UserEvent, title: string): Promise<HTMLElement> {
+  const toggle = await sectionToggle(title);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  return screen.getByRole("region", { name: title });
+}
+
 /** Opens the fake socket and answers the `campaigns` subscription with its empty snapshot. */
 async function goLive(): Promise<MockWebSocket> {
   await waitFor(() => expect(MockWebSocket.instances.length).toBeGreaterThan(0));
@@ -159,7 +174,8 @@ beforeEach(() => {
   MockWebSocket.reset();
   resetLiveChannels({ createSocket: MockWebSocket.factory });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
-  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, taskId: null, listView: INITIAL_LIST_VIEW, taskPageSize: 20, taskTableViews: {}, recentRuleFilters: [] });
+  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, taskId: null, listView: INITIAL_LIST_VIEW, taskPageSize: 20, taskTableViews: {}, recentRuleFilters: [], analytics: DEFAULT_ANALYTICS_CHOICE });
+  useDisclosureStore.setState({ open: {} });
   useWorkbenchTargetStore.setState({ pending: {} });
   useUiStore.getState().setSection("history");
 });
@@ -250,9 +266,10 @@ describe("Campaign History in the DOM", () => {
     expect(screen.getByRole("button", { name: "Made from head-on sweep" })).toBeInTheDocument();
     // Who made the entry is a detail: it is there on request
     expect(screen.queryByText("the trajectory generation page")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Entry details/ }));
-    expect(screen.getByText("the trajectory generation page")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Hide entry details/ }));
+    const details = await openSection(user, "Config and entry details");
+    expect(within(details).getByText("the trajectory generation page")).toBeInTheDocument();
+    await user.click(await sectionToggle("Config and entry details"));
+    expect(screen.queryByText("the trajectory generation page")).not.toBeInTheDocument();
     // A workbench entry has no campaign controls
     expect(screen.queryByRole("region", { name: "Campaign controls" })).not.toBeInTheDocument();
 
@@ -495,7 +512,9 @@ describe("Campaign History in the DOM", () => {
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
     const line = await screen.findByLabelText("Findings of the step");
-    expect(line).toHaveTextContent("6 tasks (5 complete, 1 dropped); 2 tasks retried, 8 tries in all; a try runs 12 s (9 of 10 within 1 min 30 s); monitor: 3 passed, 2 failed");
+    // The task counts are in the tile of the step
+    expect(line).toHaveTextContent("2 tasks retried, 8 tries in all; a try runs 12 s (9 of 10 within 1 min 30 s); monitor: 3 passed, 2 failed");
+    expect(line).not.toHaveTextContent("6 tasks");
     const chip = within(line).getByRole("button", { name: "rule_15 (2)" });
     expect(chip).toHaveAttribute("aria-pressed", "false");
     const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
@@ -707,7 +726,10 @@ describe("Campaign History in the DOM", () => {
     droppedTasks = [sampleTask({ task_id: 23, state: "dropped", stage: "generate_scene", reason: "the scene generation found no valid scene" })];
     renderSection();
     await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
-    const panel = await screen.findByRole("region", { name: "Why tasks did not complete" });
+    // Read only once the section is opened
+    expect(await sectionToggle("Why tasks did not complete")).toHaveTextContent("1 task dropped or failed, by reason");
+    expect(calls.some((call) => call.path === "/cluster/campaigns/c1/tasks" && !call.query.has("step"))).toBe(false);
+    const panel = await openSection(user, "Why tasks did not complete");
     const reasons = await within(panel).findAllByRole("listitem");
     expect(reasons).toHaveLength(2);
     expect(reasons[0]).toHaveTextContent("2 failed");
@@ -745,10 +767,72 @@ describe("Campaign History in the DOM", () => {
     expect(screen.getByText("0 complete, 1 partial, 0 abandoned, 1 open")).toBeInTheDocument();
     expect(screen.getByText("3 passed, 1 failed")).toBeInTheDocument();
     // The coverage has a column per step
-    const coverageTable = screen.getByRole("region", { name: "Coverage per FEC" });
+    const coverageTable = await openSection(user, "Coverage per FEC");
     const row = within(coverageTable).getByText("a").closest("tr") as HTMLElement;
     expect(within(row).getByText("1 lost")).toBeInTheDocument();
     expect(within(coverageTable).getByRole("columnheader", { name: "Trajectory generation" })).toBeInTheDocument();
+  });
+
+  it("shows a campaign in sections of one kind, open and closed by their rows, and keeps what was opened", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderSection();
+    await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
+    await sectionToggle("Tasks per step");
+    const toggles = () => [...document.querySelectorAll(".history-section > .disclosure-heading > .disclosure-toggle")].map((toggle) => [toggle.querySelector(".disclosure-title")?.textContent, toggle.getAttribute("aria-expanded")]);
+    const sections = ["Tasks per step", "Why tasks did not complete", "Analytics", "Coverage per FEC", "Machine use", "Activity log", "Config and entry details"];
+    expect(toggles()).toEqual(sections.map((title, index) => [title, index === 0 ? "true" : "false"]));
+    await user.click(await sectionToggle("Tasks per step"));
+    await openSection(user, "Activity log");
+    unmount();
+    renderSection();
+    await sectionToggle("Tasks per step");
+    expect(toggles().filter(([, open]) => open === "true")).toEqual([["Activity log", "true"]]);
+  });
+
+  it("leaves the sections of a campaign out of a workbench run, and the reasons when every task completed", async () => {
+    const user = userEvent.setup();
+    detailOverride = { totals: { ...(sampleCampaignDetail().totals as Record<string, unknown>), dropped: 0 } };
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await sectionToggle("Tasks per step");
+    for (const title of ["Analytics", "Coverage per FEC", "Why tasks did not complete"]) {
+      expect(screen.queryByRole("button", { name: new RegExp(`^${title}`) })).not.toBeInTheDocument();
+    }
+  });
+
+  it("leaves the exploration's own entry out of the coverage per FEC", async () => {
+    const user = userEvent.setup();
+    const coverage = { planned: 1, complete: 1, lost: 0, in_flight: 0, cancelled: 0, not_reached: 0 };
+    detailOverride = {
+      steps: ["design_space_exploration", "scene_generation"],
+      fecs: [
+        sampleClass({ fec_id: "exploration", vessel_count: 0, steps: { design_space_exploration: coverage } }),
+        sampleClass({ fec_id: "explored/00000", steps: { scene_generation: coverage } }),
+      ],
+    };
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
+    expect(await sectionToggle("Coverage per FEC")).toHaveTextContent("1 FEC");
+    const table = await openSection(user, "Coverage per FEC");
+    expect(within(table).getByText("00000")).toBeInTheDocument();
+    expect(within(table).queryByText("exploration")).not.toBeInTheDocument();
+    expect(within(table).queryByRole("columnheader", { name: "Design space exploration" })).not.toBeInTheDocument();
+  });
+
+  it("reads the data of the analytics only once they are opened, and draws the view that is chosen", async () => {
+    const user = userEvent.setup();
+    outputs = [sampleTrajectoryTask({ fec_id: "class-a", verdict: null }), sampleTrajectoryTask({ task_id: 9, fec_id: "class-a", state: "dropped" })];
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
+    await screen.findAllByText("incomplete");
+    const allTasksRead = () => calls.filter((call) => call.path === "/cluster/campaigns/c1/tasks" && call.query.get("limit") === "100").map((call) => call.query.get("step"));
+    expect(allTasksRead()).toEqual([]);
+    const analytics = await openSection(user, "Analytics");
+    expect(await within(analytics).findByRole("article", { name: "Worker node time per task" })).toBeInTheDocument();
+    expect(allTasksRead().sort()).toEqual(["scene_generation", "trajectory_generation"]);
+    await user.click(within(analytics).getByRole("tab", { name: "Trajectory generation" }));
+    expect(within(analytics).getByRole("article", { name: "Success" })).toBeInTheDocument();
+    expect(useHistoryStore.getState().analytics.view).toBe("trajectory_generation");
   });
 
   it("counts cases against the quota for a control node before campaign tasks", async () => {
@@ -843,6 +927,7 @@ describe("loading a campaign's config into the wizard", () => {
     entryConfig = STORED_CAMPAIGN_CONFIG;
     renderSection();
     await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
+    await openSection(user, "Config and entry details");
     const inPanel = await screen.findByRole("button", { name: "Load version 1 into the wizard" });
     await waitFor(() => expect(inPanel).toBeEnabled());
     await user.click(inPanel);

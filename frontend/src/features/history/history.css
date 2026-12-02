@@ -96,9 +96,20 @@
   overflow-wrap: anywhere;
 }
 
+/* A FEC's name and a task's path are short: they stay in one piece */
+.history-outputs .history-cell-fec,
+.history-outputs .history-cell-task {
+  min-width: 6em;
+}
+
+.history-outputs .history-cell-task .camp-link,
+.history-outputs .history-cell-task .history-run {
+  white-space: nowrap;
+}
+
 /* A run's name and stack are words: they wrap between words, never inside one */
 .history-cell-run {
-  min-width: 9em;
+  min-width: 8em;
 }
 
 .history-outputs .history-cell-run .camp-class-name,
@@ -151,8 +162,18 @@
 /* The step tabs are the tabs of components.css. */
 
 .history-step-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+/* The sections of an entry's and a task's page: one toggle row for all of them, one inset for what they hold. */
+.history-section > .disclosure-heading > .disclosure-toggle {
+  min-height: var(--nav-height);
+  padding-inline: var(--space-4);
+}
+
+.history-section > .disclosure-panel {
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
 .history-outputs {
@@ -168,8 +189,8 @@
 .history-monitor {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  min-width: 300px;
+  gap: var(--space-1);
+  min-width: 280px;
 }
 
 .history-monitor-head,

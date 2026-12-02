@@ -39,13 +39,12 @@ export function ConfigPanel({ config, error, loading, onLoad, loadBlocker = null
   };
 
   return (
-    <details className="panel camp-config">
-      <summary>
-        <span className="camp-config-title">Config</span>
-        <span className="meta">
-          {config ? `version ${config.current_version} of ${config.versions.length}, read-only` : loading ? "loading" : "not loaded"}
-        </span>
-      </summary>
+    <div className="camp-config">
+      {loading && !config ? (
+        <p className="meta" role="status">
+          Loading the config...
+        </p>
+      ) : null}
       {error ? <p className="meta warning">The config did not load: {describeOperatorError(error)}</p> : null}
       {config && version && (
         <>
@@ -78,6 +77,6 @@ export function ConfigPanel({ config, error, loading, onLoad, loadBlocker = null
           </pre>
         </>
       )}
-    </details>
+    </div>
   );
 }

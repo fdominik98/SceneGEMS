@@ -17,7 +17,7 @@
   min-height: var(--hit-target);
   justify-content: flex-start;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-3);
   background: transparent;
   border: 1px solid transparent;
   color: var(--text);
@@ -103,7 +103,7 @@
 
 .disclosure--link .disclosure-toggle {
   width: auto;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   color: var(--accent);
   font-weight: 500;
   font-size: var(--font-size-sm);
@@ -318,13 +318,14 @@
 .history-tab {
   min-height: var(--hit-target);
   margin-bottom: -1px;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-3);
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   color: var(--text-muted);
   font: inherit;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   cursor: pointer;
 }

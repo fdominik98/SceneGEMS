@@ -19,9 +19,10 @@ src/
 ## UI conventions
 
 Sizes are tokens in `index.css` (`:root`): body 16px (`--font-size`), captions 13px at the smallest
-(`--font-size-xs`), controls and every clickable thing at least 40px (`--control-height`,
-`--hit-target`), spacing on a 4px scale (`--space-1` to `--space-6`). Screens use the tokens rather
-than their own sizes. One focus ring (`--focus-ring`) covers all keyboard focus. Scrollbars are overlays
+(`--font-size-xs`), controls and every clickable thing at least 28px (`--control-height`,
+`--hit-target`; 40px and more where the pointer is a finger, `@media (pointer: coarse)`), the rows of tabs
+and sections 34px (`--nav-height`), spacing on a 4px scale (`--space-1` to `--space-6`). Screens use the tokens
+rather than their own sizes, and a button takes its padding from `--control-pad-y` and `--control-pad-x`. One focus ring (`--focus-ring`) covers all keyboard focus. Scrollbars are overlays
 (`app/overlayScrollbars.ts`, installed in `main.tsx`): the native ones are hidden and take no room, and
 any element with `overflow: auto` gets a thin thumb while it scrolls or the pointer moves over it.
 
@@ -52,6 +53,9 @@ Things that mean the same look the same:
   resources, the workbench's notices).
 - An entry's kind and state are `ToneBadge` and `StateBadge` of `features/history/campaignParts.tsx`, in
   Campaign History.
+- The parts of an entry's page and of a task's view in Campaign History are `EntrySection`s: a `Disclosure` card
+  of one look with a title and a short hint, its open state remembered per browser under `history:<name>`. Nothing
+  else on those pages opens and closes, and a section that is closed is not mounted, so it reads nothing.
 - The parts of a page, one shown at a time, are underlined tabs (`cap-tab`, `history-tab`
   styled together in `components.css`; `scene-gen-tab` and `ce-tab` are the same look). Two views of the same
   content are a joined switch (`pg-switch`, `wiz-switch`, `cap-views`), a filter is a pill (`camp-chip`).
@@ -284,8 +288,10 @@ workbench runs) from `listHistory` (`domain/cluster/historyApi.ts`), kept live b
 topic (`campaignsReducer` in `liveTopics.ts`: pushed rows patch the page, a new, deleted or
 filtered-out entry has the page read again; polling while the topic is not live). An entry's page
 follows `campaign:<id>` (`useCampaignFeed.ts`). It shows a tile per step with its tasks complete of planned
-(`campaignModel.stepTotals` over the FECs' `steps`), why tasks did not complete (`FailureReasons.tsx`), a tab
-per executed step and the coverage per FEC with a column per step. A step's tab (`StepOutputs.tsx`) reads
+(`campaignModel.stepTotals` over the FECs' `steps`) and then sections (`EntrySection.tsx`): the tasks with a tab
+per executed step (the one open at first), why tasks did not complete (`FailureReasons.tsx`), for a campaign the
+analytics and the coverage per FEC with a column per step, the machine use, the activity log, and the config with
+the entry's details. A step's tab (`StepOutputs.tsx`) reads
 `listStepTasks` through `useStepTasks`: a findings line (`StepFindings.tsx`), a filter bar
 (`OutputFilters.tsx`; state, monitor result, retried, sort and order all go to the control node) and one table of
 tasks with seed, state and flags, tries, runtime and the monitor result summary. The exploration's tab
@@ -300,6 +306,23 @@ link to `GET <id>/export`, so the browser streams the ZIP archive to disk. Pure 
 (eslint's react-refresh rule). `historyStore.ts` keeps the open entry, step and task per browser; other
 sections open an entry with `showHistoryEntry(id)`. The Campaigns section is the wizard only. The former
 Results section, `resultsStore.ts`, `resultsApi.ts` and the case schemas are gone.
+
+`features/history/analytics/` draws a campaign in violin and line plots, without a chart library. It only reads
+the routes the other sections read: `useAnalyticsData.ts` pages through all tasks, run records and verdicts of the
+entry (and the problem texts of FECs no monitor result tells the encounters of), each view's own when it is shown.
+
+- `analyticsModel.ts` (pure): groups of FECs by vessels, encounter type or own ship role, and the facts of runs and
+  verdicts. `figures.ts` makes from them the figures of each view as data (`figureTypes.ts`: panels of kind violin or
+  line, series with a color slot, axes), and `analyticsChoice.ts` is what the page remembers (`historyStore.analytics`).
+- `figureLayout.ts` lays a figure out at a width into a scene of rectangles, paths, circles and texts plus the points
+  the pointer can hit, with `statistics.ts` (quantiles, kernel density), `figureScale.ts` (ticks, log axes) and
+  `textMetrics.ts` (advance widths of the font of the files, so a layout is the same everywhere).
+- One scene, four outputs: `FigureCard.tsx` renders it on the page, `figureSvg.ts` writes the SVG, `pdfWriter.ts` the
+  PDF (vector, the font `figure_font.ttf` embedded through `trueType.ts`, with a
+  Unicode map), and `exportFigure.ts` draws the SVG on a canvas for the PNG and packs the ZIP archive.
+- Colors: the page uses `--chart-1` to `--chart-8` and `--chart-grid` of `theme.css`; a file uses the light mode's
+  values, kept in `figureColors.ts` (a test compares both). A series keeps its slot whatever else is shown.
+- `figureTable.ts` is a figure's numbers as a table, the view for who cannot read the drawing.
 
 `features/cluster/instances/` is the instance browser of a worker node (pools and leased jobs, from
 `domain/cluster/observableInstances.ts`) with the viewers; a worker node card's "Instances" opens it.

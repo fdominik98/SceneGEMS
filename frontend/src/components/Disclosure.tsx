@@ -27,8 +27,8 @@ export interface DisclosureProps {
 
 /**
  * Progressive disclosure: a toggle that shows or hides secondary content. The toggle is a
- * button with `aria-expanded` and `aria-controls`, reachable and operable by keyboard, at least
- * 40px tall. Use it for everything that is detail rather than the main task of a screen.
+ * button with `aria-expanded` and `aria-controls`, reachable and operable by keyboard, as tall as
+ * every other control. Use it for everything that is detail rather than the main task of a screen.
  */
 export function Disclosure({
   id,
@@ -49,7 +49,7 @@ export function Disclosure({
   const chosenOpen = id === undefined ? localOpen : (storedOpen ?? defaultOpen);
   const open = forceOpen || chosenOpen;
   const baseId = useId();
-  const buttonId = `${baseId}-toggle`;
+  const titleId = `${baseId}-title`;
   const panelId = `${baseId}-panel`;
 
   const toggle = () => {
@@ -63,14 +63,13 @@ export function Disclosure({
   const button = (
     <button
       type="button"
-      id={buttonId}
       className="disclosure-toggle"
       aria-expanded={open}
       aria-controls={panelId}
       onClick={toggle}
     >
       <span className="disclosure-chevron" aria-hidden />
-      <span className="disclosure-title">{open && openTitle !== undefined ? openTitle : title}</span>
+      <span id={titleId} className="disclosure-title">{open && openTitle !== undefined ? openTitle : title}</span>
       {hint !== undefined && hint !== null && <span className="disclosure-hint">{hint}</span>}
     </button>
   );
@@ -86,7 +85,7 @@ export function Disclosure({
         id={panelId}
         className="disclosure-panel"
         role="region"
-        aria-labelledby={buttonId}
+        aria-labelledby={titleId}
         hidden={!open}
       >
         {open || keepMounted ? children : null}

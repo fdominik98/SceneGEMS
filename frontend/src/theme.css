@@ -44,6 +44,17 @@
   --border-dim: #64748b;
   --border-accent: #1e3a5f;
 
+  /* The series of a figure, in their fixed order: neighbors are told apart by color-blind readers too (checked per mode). */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --chart-7: #9887ef;
+  --chart-8: #eb6263;
+  --chart-grid: #24334c;
+
   /* Accent and the primary action. */
   --accent: #38bdf8;
   --accent-strong: #60a5fa;
@@ -214,6 +225,16 @@
   --border-mid: #a3b1c2;
   --border-dim: #8a99ad;
   --border-accent: #bfdbfe;
+
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
+  --chart-7: #6a4ce2;
+  --chart-8: #ec4647;
+  --chart-grid: #e2e8f0;
 
   --accent: #03649a;
   --accent-strong: #2563eb;

@@ -567,11 +567,9 @@ export const TASK_STATE_TONES: Record<TaskState, Tone> = {
   cancelled: "idle",
 };
 
-/** The findings of a step in words: its tasks, the tries they took, how long a try runs and what the monitor found. */
+/** The findings of a step in words: the tries its tasks took, how long a try runs and what the monitor found. */
 export function findingsParts(findings: Findings): string[] {
-  const states = findings.tasks ?? findings.cases ?? {};
-  const total = Object.values(states).reduce((sum, count) => sum + count, 0);
-  const parts = [`${plural(total, "task")}${total > 0 ? ` (${Object.entries(states).map(([state, count]) => `${count} ${state === "active" ? "in progress" : state}`).join(", ")})` : ""}`];
+  const parts: string[] = [];
   if (findings.tries && findings.tries.tasks_retried > 0) {
     parts.push(`${plural(findings.tries.tasks_retried, "task")} retried, ${plural(findings.tries.count, "try", "tries")} in all`);
   }

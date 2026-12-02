@@ -256,7 +256,7 @@
   justify-content: flex-start;
   gap: var(--space-3);
   width: 100%;
-  min-height: 44px;
+  min-height: var(--nav-height);
   padding: 3px var(--space-3);
   background: transparent;
   border: 1px solid transparent;
@@ -413,7 +413,7 @@
 .left-pane.collapsed .left-nav-item {
   justify-content: center;
   width: 52px;
-  min-height: 44px;
+  min-height: var(--nav-height);
   padding: var(--space-2);
   border-left-width: 1px;
 }

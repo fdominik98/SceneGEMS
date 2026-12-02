@@ -7,6 +7,7 @@ import { formatDateTime, plural } from "../../campaigns/campaignFormat";
 import { useOperatorClient } from "../../campaigns/useCampaignData";
 import { openInWorkbench } from "../../workbench/pages/workbenchTarget";
 import { EmptyState, ToneBadge } from "../campaignParts";
+import { EntrySection } from "../EntrySection";
 import { inputSourceLabel, outputTarget, STAGE_LABELS, STEP_LABELS, STEP_OUTPUT_NOUNS, TASK_STATE_LABELS, TASK_STATE_TONES, taskTitle } from "../historyModel";
 import { useTask } from "../useHistoryData";
 import { TaskTries } from "./TaskTries";
@@ -104,9 +105,9 @@ export interface TaskViewProps {
 }
 
 /**
- * One task of an entry: where it stands in its FEC's tree (its parents, root first), what it is
- * and how it ended, one line per try of its jobs, its monitor result with every rule's outcome,
- * its outputs with downloads and the way onto its workbench page, and its children by state.
+ * One task of an entry: where it stands in its FEC's tree (its parents, root first), how it ended and the way onto
+ * its workbench page, then in the sections an entry's page has too (`EntrySection`) one line per try of its jobs, its
+ * monitor result with every rule's outcome, its outputs with downloads, its children by state and its details.
  */
 export function TaskView({ campaignId, taskId, onBack, onOpenTask, onOpenEntry }: TaskViewProps) {
   const client = useOperatorClient();
@@ -160,6 +161,16 @@ export function TaskView({ campaignId, taskId, onBack, onOpenTask, onOpenEntry }
           </h3>
           <ToneBadge tone={TASK_STATE_TONES[detail.state]}>{TASK_STATE_LABELS[detail.state]}</ToneBadge>
           {detail.state === "active" && <span className="meta">in {STAGE_LABELS[detail.stage]}</span>}
+          <div className="camp-head-actions">
+            <button
+              type="button"
+              disabled={!hasOutput && detail.state !== "active"}
+              onClick={() => openInWorkbench(target)}
+              title={hasOutput ? `Load this ${nouns.one} on the ${STEP_LABELS[detail.step].toLowerCase()} page` : detail.state === "active" ? "Follow the running job on its workbench page" : "This task has no output"}
+            >
+              {hasOutput || detail.state !== "active" ? "Open in workbench" : "Watch live"}
+            </button>
+          </div>
         </div>
         {detail.parents.length > 0 && (
           <p className="history-entry-line history-task-chain" aria-label="Parents of the task">
@@ -177,6 +188,51 @@ export function TaskView({ campaignId, taskId, onBack, onOpenTask, onOpenEntry }
             <strong>Reason.</strong> {detail.reason}
           </p>
         )}
+      </div>
+      {query.error ? <p className="meta warning">The task may be stale: {describeOperatorError(query.error)}</p> : null}
+
+      <EntrySection name="task-tries" title="Tries" hint={`${plural(detail.jobs.length, "job")}, every stage and try`} defaultOpen>
+        <TaskTries jobs={detail.jobs} />
+      </EntrySection>
+
+      {detail.verdict && (
+        <EntrySection name="task-monitor" title="Monitor result" hint={detail.verdict.state} defaultOpen>
+          <VerdictCard verdict={detail.verdict} />
+        </EntrySection>
+      )}
+
+      <EntrySection name="task-outputs" title="Outputs" hint={hasOutput ? undefined : "none"} defaultOpen>
+        {!hasOutput ? (
+          <p className="meta">{detail.step === "design_space_exploration" ? "The FECs an exploration task found are among the entry's FECs." : `The task has no ${nouns.one}${detail.state === "active" ? " yet" : ""}.`}</p>
+        ) : (
+          <>
+            {detail.output_artifact !== null && (
+              <ArtifactList client={client} artifacts={[[OUTPUT_ROLES[detail.step], detail.output_artifact]]} />
+            )}
+            {detail.output_complete === false && <p className="meta warning">The output is incomplete.</p>}
+            {records.map((record) => (
+              <RunRecordOutputs key={record.run_record_id} client={client} record={record} repeats={records.length} />
+            ))}
+          </>
+        )}
+      </EntrySection>
+
+      {groups.length > 0 && (
+        <EntrySection name="task-children" title="Children" hint={`${plural(detail.children.length, "task")} of the next step`} defaultOpen>
+          {groups.map((group) => (
+            <div key={group.state} className="history-task-children">
+              <ToneBadge tone={TASK_STATE_TONES[group.state]}>
+                {group.tasks.length} {TASK_STATE_LABELS[group.state]}
+              </ToneBadge>
+              {group.tasks.map((child) => (
+                <TaskLink key={child.task_id} task={child} onOpenTask={onOpenTask} />
+              ))}
+            </div>
+          ))}
+        </EntrySection>
+      )}
+
+      <EntrySection name="task-details" title="Task details" hint="FEC, seed, id, times">
         <dl className="camp-facts">
           <div>
             <dt>FEC</dt>
@@ -217,71 +273,7 @@ export function TaskView({ campaignId, taskId, onBack, onOpenTask, onOpenEntry }
             </div>
           )}
         </dl>
-      </div>
-      {query.error ? <p className="meta warning">The task may be stale: {describeOperatorError(query.error)}</p> : null}
-
-      <section className="panel" aria-label="Tries of the task">
-        <div className="camp-section-head">
-          <h3>Tries</h3>
-          <span className="meta">{plural(detail.jobs.length, "job")}, every stage and try</span>
-        </div>
-        <TaskTries jobs={detail.jobs} />
-      </section>
-
-      {detail.verdict && (
-        <section className="panel" aria-label="Monitor result of the task">
-          <div className="camp-section-head">
-            <h3>Monitor result</h3>
-          </div>
-          <VerdictCard verdict={detail.verdict} />
-        </section>
-      )}
-
-      <section className="panel" aria-label="Outputs of the task">
-        <div className="camp-section-head">
-          <h3>Outputs</h3>
-          <button
-            type="button"
-            disabled={!hasOutput && detail.state !== "active"}
-            onClick={() => openInWorkbench(target)}
-            title={hasOutput ? `Load this ${nouns.one} on the ${STEP_LABELS[detail.step].toLowerCase()} page` : detail.state === "active" ? "Follow the running job on its workbench page" : "This task has no output"}
-          >
-            {hasOutput || detail.state !== "active" ? "Open in workbench" : "Watch live"}
-          </button>
-        </div>
-        {!hasOutput ? (
-          <p className="meta">{detail.step === "design_space_exploration" ? "The FECs an exploration task found are among the entry's FECs." : `The task has no ${nouns.one}${detail.state === "active" ? " yet" : ""}.`}</p>
-        ) : (
-          <>
-            {detail.output_artifact !== null && (
-              <ArtifactList client={client} artifacts={[[OUTPUT_ROLES[detail.step], detail.output_artifact]]} />
-            )}
-            {detail.output_complete === false && <p className="meta warning">The output is incomplete.</p>}
-            {records.map((record) => (
-              <RunRecordOutputs key={record.run_record_id} client={client} record={record} repeats={records.length} />
-            ))}
-          </>
-        )}
-      </section>
-
-      {groups.length > 0 && (
-        <section className="panel" aria-label="Children of the task">
-          <div className="camp-section-head">
-            <h3>Children</h3>
-            <span className="meta">{plural(detail.children.length, "task")} of the next step</span>
-          </div>
-          {groups.map((group) => (
-            <div key={group.state} className="history-task-children">
-              <ToneBadge tone={TASK_STATE_TONES[group.state]}>
-                {group.tasks.length} {TASK_STATE_LABELS[group.state]}
-              </ToneBadge>
-              {group.tasks.map((child) => (
-                <TaskLink key={child.task_id} task={child} onOpenTask={onOpenTask} />
-              ))}
-            </div>
-          ))}
-        </section>
-      )}
+      </EntrySection>
     </div>
   );
 }

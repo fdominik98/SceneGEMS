@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Disclosure } from "../../components/Disclosure";
 import type { CampaignControl } from "../../domain/cluster/operatorApi";
 import { OperatorApiError } from "../../domain/cluster/operatorApi";
 import type { CampaignSummary } from "../../domain/cluster/schemas";
@@ -49,7 +48,7 @@ export interface ControlsBarProps {
 }
 
 /**
- * The controls that apply to the campaign now, each with what it does: a running campaign offers
+ * The controls that apply to the campaign now, each with what it does in its tooltip: a running campaign offers
  * pause, drain and stop, a paused one resume and stop, a finished one none, and then the bar is not
  * shown. A control only the cluster's machines hold back (Start, Resume) stays, off, with the reason.
  * A stop is confirmed, a refusal is shown in full.
@@ -85,7 +84,7 @@ export function ControlsBar({ campaign, onChanged, startBlocker = null }: Contro
   }
 
   return (
-    <section className="panel camp-controls" aria-label="Campaign controls">
+    <section className="camp-controls" aria-label="Campaign controls">
       <div className="camp-controls-row">
         {specs.map((spec) => (
           <ControlButton
@@ -103,22 +102,6 @@ export function ControlsBar({ campaign, onChanged, startBlocker = null }: Contro
           <strong>Start and Resume are off.</strong> {startBlocker}
         </p>
       )}
-      <Disclosure
-        id="campaign:control-help"
-        variant="link"
-        headingLevel={null}
-        title="What do these buttons do?"
-        openTitle="Hide the explanations"
-      >
-        <dl className="camp-control-help">
-          {specs.map((spec) => (
-            <div key={spec.control}>
-              <dt>{spec.label}</dt>
-              <dd>{availability[spec.control].enabled ? spec.description : availability[spec.control].reason}</dd>
-            </div>
-          ))}
-        </dl>
-      </Disclosure>
       {pending && (
         <div className="camp-confirm" role="alertdialog" aria-label={`Confirm ${pending.label.toLowerCase()}`}>
           <p>
