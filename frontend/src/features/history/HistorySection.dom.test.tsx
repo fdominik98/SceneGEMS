@@ -22,6 +22,7 @@ import { useWorkbenchTargetStore } from "../workbench/pages/workbenchTarget";
 import { HistorySection } from "./HistorySection";
 import { INITIAL_LIST_VIEW } from "./campaignModel";
 import { useHistoryStore } from "./historyStore";
+import { DEFAULT_STEP_TASK_QUERY } from "./useHistoryData";
 
 // Campaign History against a fake operator API (fetch) and a fake live channel socket.
 
@@ -96,7 +97,9 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json(sampleTaskDetail({ task_id: Number(parts[4]), state: "failed", reason: "on try 2 of 2: pHelmIvP did not acknowledge the tick", jobs: [sampleTaskJob()] }));
   }
   if (parts[3] === "tasks" && url.searchParams.has("step")) {
-    return json(outputs, outputs.length);
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? outputs.length);
+    return json(outputs.slice(offset, offset + limit), outputs.length);
   }
   if (parts[3] === "tasks") {
     const listed = url.searchParams.get("state") === "failed" ? failedTasks : url.searchParams.get("state") === "dropped" ? droppedTasks : [];
@@ -156,7 +159,7 @@ beforeEach(() => {
   MockWebSocket.reset();
   resetLiveChannels({ createSocket: MockWebSocket.factory });
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
-  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, taskId: null, listView: INITIAL_LIST_VIEW });
+  useHistoryStore.setState({ clusterId: null, entryId: null, step: null, taskId: null, listView: INITIAL_LIST_VIEW, taskPageSize: 20, taskTableViews: {}, recentRuleFilters: [] });
   useWorkbenchTargetStore.setState({ pending: {} });
   useUiStore.getState().setSection("history");
 });
@@ -360,7 +363,9 @@ describe("Campaign History in the DOM", () => {
     renderSection();
     await user.click(await screen.findByRole("button", { name: "Simulation" }));
     const line = (await screen.findByRole("button", { name: "Open task run 1 of input item 0" })).closest("tr") as HTMLElement;
-    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["FEC", "Task", "Seed", "State", "Tries", "Runtime", "Monitor result summary", "Input from", "Actions"]);
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["FEC", "Task", "Run", "Seed", "State", "Tries", "Runtime", "Monitor result summary", "Input from", "Actions"]);
+    // Without the entry's config the run is named by its number
+    expect(within(line).getByText("Run 1")).toHaveAttribute("title", "Run 1 of the entry's config");
     expect(within(line).getByText("3 repeats")).toBeInTheDocument();
     expect(within(line).getByText("2 tries")).toBeInTheDocument();
     expect(within(line).getByText("1 min 32 s")).toBeInTheDocument();
@@ -368,6 +373,85 @@ describe("Campaign History in the DOM", () => {
     expect(screen.getByText(/1 to 1 of 1 task/)).toBeInTheDocument();
     await user.click(within(line).getByRole("button", { name: "Open in workbench" }));
     expect(useWorkbenchTargetStore.getState().pending.simulation).toMatchObject({ campaignId: "wb2", taskId: 7, runRecordId: 11 });
+  });
+
+  it("names the run of the entry's config a simulation task runs, and its stack", async () => {
+    const user = userEvent.setup();
+    entryConfig = {
+      execution: {
+        runs: [
+          { stack: { simulation_layer: "kinematic", mode: "replay" } },
+          { name: "MOOS-IvP V22", stack: { simulation_layer: "kinematic", mode: "moos_ivp" } },
+        ],
+      },
+    };
+    outputs = [sampleSimulationTask({ task_id: 7, path: "0.0", run_index: 0 }), sampleSimulationTask({ task_id: 8, path: "1.0", run_index: 1 })];
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Simulation" }));
+    const named = (await screen.findByRole("button", { name: "Open task run 2 of input item 0" })).closest("tr") as HTMLElement;
+    expect(within(named).getByText("MOOS-IvP V22")).toHaveAttribute("title", "Run 2 of the entry's config");
+    expect(within(named).getByText("kinematic, moos_ivp")).toBeInTheDocument();
+    const unnamed = screen.getByRole("button", { name: "Open task run 1 of input item 0" }).closest("tr") as HTMLElement;
+    expect(within(unnamed).getByText("Run 1")).toHaveAttribute("title", "Run 1 of the entry's config");
+    expect(within(unnamed).getByText("kinematic, replay")).toBeInTheDocument();
+  });
+
+  it("leaves the run out of the tables of other steps", async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByText("incomplete");
+    expect(screen.queryByRole("columnheader", { name: "Run" })).not.toBeInTheDocument();
+  });
+
+  it("pages through the tasks by number, rows per page and a typed page, and keeps the view when a task is opened and closed", async () => {
+    const user = userEvent.setup();
+    outputs = Array.from({ length: 45 }, (_, index) => sampleTrajectoryTask({ task_id: 100 + index, path: String(index) }));
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    const taskReads = () => calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step"));
+    const lastRead = () => {
+      const read = taskReads().at(-1) as Call;
+      return [read.query.get("limit"), read.query.get("offset")];
+    };
+    let pager = await screen.findByRole("navigation", { name: "Pages of the tasks" });
+    expect(within(pager).getByText("1 to 20 of 45 tasks")).toBeInTheDocument();
+
+    await user.click(within(pager).getByRole("button", { name: "Page 3" }));
+    expect(await within(pager).findByText("41 to 45 of 45 tasks")).toBeInTheDocument();
+    expect(lastRead()).toEqual(["20", "40"]);
+    // Fewer rows per page keep the first row of the page in view
+    await user.selectOptions(within(pager).getByRole("combobox", { name: "Rows per page" }), "10");
+    expect(await within(pager).findByText("41 to 45 of 45 tasks")).toBeInTheDocument();
+    expect(lastRead()).toEqual(["10", "40"]);
+    expect(useHistoryStore.getState().taskPageSize).toBe(10);
+
+    // A filter goes back to the first page; a typed page number goes to that page
+    await user.click(screen.getByRole("checkbox", { name: /Retried/ }));
+    expect(await within(pager).findByText("1 to 10 of 45 tasks")).toBeInTheDocument();
+    const field = within(pager).getByRole("spinbutton", { name: "Go to page" });
+    await user.clear(field);
+    await user.type(field, "2{Enter}");
+    expect(await within(pager).findByText("11 to 20 of 45 tasks")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open task 12 of input item 0" }));
+    await user.click(await screen.findByRole("button", { name: "Back to the entry" }));
+    pager = await screen.findByRole("navigation", { name: "Pages of the tasks" });
+    expect(await within(pager).findByText("11 to 20 of 45 tasks")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Retried/ })).toBeChecked();
+    expect(taskReads().at(-1)?.query.get("retried")).toBe("true");
+    expect(lastRead()).toEqual(["10", "10"]);
+  });
+
+  it("goes to the last page when a remembered page is past the end", async () => {
+    const user = userEvent.setup();
+    outputs = Array.from({ length: 25 }, (_, index) => sampleTrajectoryTask({ task_id: 100 + index, path: String(index) }));
+    useHistoryStore.setState({ taskTableViews: { "wb1:trajectory_generation": { query: DEFAULT_STEP_TASK_QUERY, page: 4 } } });
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    const pager = await screen.findByRole("navigation", { name: "Pages of the tasks" });
+    expect(await within(pager).findByText("21 to 25 of 25 tasks")).toBeInTheDocument();
+    expect(useHistoryStore.getState().taskTableViews["wb1:trajectory_generation"].page).toBe(1);
   });
 
   it("leaves the tries and the runtime out for a control node that sends neither", async () => {
@@ -517,6 +601,43 @@ describe("Campaign History in the DOM", () => {
     await waitFor(() => expect(lastFilter()).toBeNull());
     expect(screen.getByRole("button", { name: "Rule filter" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Rule filter")).not.toBeInTheDocument();
+  });
+
+  it("keeps an entry's rule filter, and offers a filter used before again in the dialog", async () => {
+    const user = userEvent.setup();
+    findings = sampleFindings();
+    entryConfig = { trajectories: { monitor: "post_hoc" } };
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    await screen.findByText("incomplete");
+    const lastFilter = () => JSON.parse(calls.filter((call) => call.path === "/cluster/campaigns/wb1/tasks" && call.query.has("step")).at(-1)?.query.get("rule_filter") ?? "null");
+
+    await user.click(screen.getByRole("button", { name: "Rule filter" }));
+    let dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    // Nothing applied yet: nothing to offer again
+    expect(within(dialog).queryByRole("region", { name: "Used before" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Add a condition" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Outcome of condition 1" }), "passed");
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    const ownShipPassed = { match: "all", conditions: [{ vessel: "own_ship", outcome: "passed", scope: "any", rules: [] }] };
+    await waitFor(() => expect(lastFilter()).toEqual(ownShipPassed));
+
+    // Back to the list and into the entry again: the filter is still on
+    await user.click(screen.getByRole("button", { name: "Back to the history" }));
+    await user.click(await screen.findByRole("button", { name: "Trajectory generation" }));
+    expect(await screen.findByRole("button", { name: "Rule filter (1)" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Rule filter")).toHaveTextContent("the tasks where the own ship passed its rules.");
+
+    await user.click(within(screen.getByLabelText("Rule filter")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(lastFilter()).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Rule filter" }));
+    dialog = screen.getByRole("dialog", { name: "Filter the tasks by rule outcome" });
+    const used = within(dialog).getByRole("region", { name: "Used before" });
+    await user.click(within(used).getByRole("button", { name: "the own ship passed its rules" }));
+    expect(within(used).getByRole("button", { name: "the own ship passed its rules" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastFilter()).toEqual(ownShipPassed));
+    expect(useHistoryStore.getState().recentRuleFilters).toHaveLength(1);
   });
 
   it("clears the rule filter with Show all, and says when the control node did not narrow by it", async () => {

@@ -21,8 +21,8 @@ import {
   listViewReducer,
   mergeEvents,
   newerSummary,
-  pageInfo,
   runIndexes,
+  runInfos,
   runNames,
   runVerdicts,
   stepMonitored,
@@ -211,8 +211,28 @@ describe("coverage rows", () => {
         { version: 2, config_hash: "b", created_at: "2026-10-26T09:10:00+00:00", config: { execution: { runs: [{ name: "usv" }, { name: null }, {}] } } },
       ],
     });
-    expect(runNames(config)).toEqual(["usv", "Run 1", "Run 2"]);
+    // Counted from 1, as the wizard numbers its runs
+    expect(runNames(config)).toEqual(["usv", "Run 2", "Run 3"]);
     expect(runNames(null)).toEqual([]);
+  });
+
+  it("describes each run's stack in words, and leaves out what the stack does not say", () => {
+    const config = campaignConfigSchema.parse({
+      current_version: 1,
+      versions: [
+        {
+          version: 1,
+          config_hash: "a",
+          created_at: "2026-10-26T09:00:00+00:00",
+          config: { execution: { runs: [{ name: " moos ", stack: { simulation_layer: "kinematic", mode: "moos_ivp" } }, { stack: { simulation_layer: "gazebo", control_layer: "custom", mode: "replay" } }, { stack: null }] } },
+        },
+      ],
+    });
+    expect(runInfos(config)).toEqual([
+      { name: "moos", label: "moos", stack: "kinematic, moos_ivp" },
+      { name: null, label: "Run 2", stack: "gazebo, custom, replay" },
+      { name: null, label: "Run 3", stack: null },
+    ]);
   });
 
   it("reads the base seed of the current config version", () => {
@@ -297,10 +317,4 @@ describe("list view", () => {
     expect(listViewReducer(paged, { type: "setQuery", q: "" })).toBe(paged);
   });
 
-  it("describes the page", () => {
-    expect(pageInfo({ page: 1, pageSize: 20 }, 20, 45)).toEqual({ from: 21, to: 40, total: 45, pages: 3, hasPrevious: true, hasNext: true });
-    expect(pageInfo({ page: 2, pageSize: 20 }, 5, 45)).toMatchObject({ from: 41, to: 45, hasNext: false });
-    expect(pageInfo({ page: 0, pageSize: 20 }, 0, 0)).toMatchObject({ from: 0, to: 0, pages: 1, hasNext: false, hasPrevious: false });
-    expect(pageInfo({ page: 0, pageSize: 10 }, 10, null)).toMatchObject({ hasNext: true });
-  });
 });

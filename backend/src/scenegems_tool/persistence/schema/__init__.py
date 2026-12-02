@@ -3,7 +3,7 @@
 The migrations create exactly these tables; a test compares them.
 
     base.py             declarative base with constraint names, enum and timestamp columns
-    worker_node_tables.py      worker node, worker_node_capability, worker_node_fingerprint and the worker node status
+    worker_node_tables.py      worker node, worker_node_capability, worker_node_fingerprint, worker_node_resource_sample and the worker node status
     job_tables.py       job, job_event and the job event kinds
     campaign_tables.py  campaign, campaign_config_version, campaign_class, campaign_task, pipeline_job,
                         pipeline_cursor, run_record, verdict, campaign_event, their states, kinds and steps
@@ -41,7 +41,14 @@ from scenegems_tool.persistence.schema.campaign_tables import (
 )
 from scenegems_tool.persistence.schema.job_tables import HELD_UNTIL, JobEventKind, JobEventRow, JobRow
 from scenegems_tool.persistence.schema.setting_tables import CLUSTER_DOMAIN_ROW_ID, CampaignPresetRow, ClusterDomainRow
-from scenegems_tool.persistence.schema.worker_node_tables import WorkerNodeCapabilityRow, WorkerNodeComponentRow, WorkerNodeFingerprintRow, WorkerNodeRow, WorkerNodeStatus
+from scenegems_tool.persistence.schema.worker_node_tables import (
+    WorkerNodeCapabilityRow,
+    WorkerNodeComponentRow,
+    WorkerNodeFingerprintRow,
+    WorkerNodeResourceSampleRow,
+    WorkerNodeRow,
+    WorkerNodeStatus,
+)
 
 __all__ = [
     "CLUSTER_DOMAIN_ROW_ID",
@@ -71,6 +78,7 @@ __all__ = [
     "WorkerNodeCapabilityRow",
     "WorkerNodeComponentRow",
     "WorkerNodeFingerprintRow",
+    "WorkerNodeResourceSampleRow",
     "WorkerNodeRow",
     "WorkerNodeStatus",
     "PipelineCursorRow",

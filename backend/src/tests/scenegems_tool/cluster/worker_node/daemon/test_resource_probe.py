@@ -50,3 +50,49 @@ def test_without_proc_psutil_reports_memory(tmp_path):
     resources = ResourceProbe(disk_path=tmp_path, proc_root=tmp_path / "no-proc").read()
     assert resources.cpus >= 1
     assert resources.memory_mb > 0 and 0 < resources.free_memory_mb <= resources.memory_mb
+
+
+def test_cpu_in_use_is_the_busy_share_since_the_previous_reading(tmp_path):
+    proc = fake_proc(tmp_path)
+    probe = ResourceProbe(disk_path=tmp_path, proc_root=proc)
+    assert probe.read().cpu_usage is None  # nothing to compare the first reading with
+    # 150 busy (user and system) of 300 counted; iowait counts as idle and guest time is in user already
+    (proc / "stat").write_text("cpu  200 0 100 1100 50 0 0 0 40 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n")
+    assert probe.read().cpu_usage == 0.5
+    (proc / "stat").write_text("cpu  500 0 100 1100 50 0 0 0 40 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n")
+    assert probe.read().cpu_usage == 1.0
+    # Counters that did not move say nothing
+    assert probe.read().cpu_usage is None
+
+
+def test_cpu_in_use_is_none_when_the_counters_cannot_be_read(tmp_path, monkeypatch):
+    import scenegems_tool.cluster.worker_node.daemon.resource_probe as probe_module
+
+    monkeypatch.setattr(probe_module, "_psutil", lambda: None)
+    probe = ResourceProbe(disk_path=tmp_path, proc_root=fake_proc(tmp_path, stat="cpu  garbage\n"))
+    assert probe.read().cpu_usage is None and probe.read().cpu_usage is None
+    probe = ResourceProbe(disk_path=tmp_path, proc_root=tmp_path / "no-proc")
+    assert probe.read().cpu_usage is None and probe.read().cpu_usage is None
+
+
+def test_without_proc_cpu_in_use_comes_from_the_psutil_counters(tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    import scenegems_tool.cluster.worker_node.daemon.resource_probe as probe_module
+
+    times = namedtuple("scputimes", "user system idle interrupt dpc")
+    readings = iter([times(100.0, 50.0, 800.0, 25.0, 25.0), times(130.0, 60.0, 860.0, 25.0, 25.0)])
+
+    class FakePsutil:
+        @staticmethod
+        def cpu_times():
+            return next(readings)
+
+        @staticmethod
+        def virtual_memory():
+            return namedtuple("svmem", "total available")(8 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024)
+
+    monkeypatch.setattr(probe_module, "_psutil", lambda: FakePsutil)
+    probe = ResourceProbe(disk_path=tmp_path, proc_root=tmp_path / "no-proc")
+    assert probe.read().cpu_usage is None
+    assert probe.read().cpu_usage == 0.4  # 40 busy of 100

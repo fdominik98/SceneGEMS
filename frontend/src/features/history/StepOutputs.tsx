@@ -1,34 +1,37 @@
-import { useState } from "react";
+import { useEffect, useMemo } from "react";
+import { Pagination } from "../../components/Pagination";
 import type { RuleFilter, TaskRow } from "../../domain/cluster/historyApi";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
 import type { CampaignStep } from "../../domain/cluster/schemas";
 import type { VesselRole } from "../workbench/monitor/encounterPairs";
 import { openInWorkbench } from "../workbench/pages/workbenchTarget";
 import { plural } from "../campaigns/campaignFormat";
-import type { Tone } from "./campaignModel";
+import type { RunInfo, Tone } from "./campaignModel";
 import { EmptyState, ToneBadge } from "./campaignParts";
 import {
   canOpenOutput,
   inputSourceLabel,
   isOutputRunning,
   monitorSummary,
-  OUTPUT_PAGE_SIZE,
   outputProblemFlags,
   outputTarget,
+  runCell,
   runtimeText,
   showsMonitorSummary,
   STEP_LABELS,
   STEP_OUTPUT_NOUNS,
+  TASK_PAGE_SIZES,
   TASK_STATE_LABELS,
   TASK_STATE_TONES,
   taskFlags,
   taskTitle,
   type MonitorEncounter,
 } from "./historyModel";
+import { readTaskTableView, taskTableKey, useHistoryStore, type TaskTableView } from "./historyStore";
 import { OutputFilters } from "./OutputFilters";
 import { failedRulePicked, NO_RULE_FILTER, ruleChoices, ruleFilterIgnored, toggleChipCondition, vesselChoices } from "./ruleFilter";
 import { StepFindings } from "./StepFindings";
-import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, useStepFindings, useStepTasks, type StepTaskQuery } from "./useHistoryData";
+import { isDefaultTaskQuery, useStepFindings, useStepTasks, type StepTaskQuery } from "./useHistoryData";
 
 /** How many failed rules a list shows; the rest are in the tooltip of its last line, and all of them in the task's view. */
 const FAILED_RULES_SHOWN = 3;
@@ -45,6 +48,8 @@ export interface StepOutputsProps {
   running: boolean;
   /** Whether the entry's config monitors the step; null while the config is not known. */
   monitored: boolean | null;
+  /** The runs of the entry's config, to name a simulation task's run (empty while the config is not known). */
+  runs?: readonly RunInfo[];
   onOpenEntry: (campaignId: string) => void;
   /** Shows a task with its parents, tries, monitor result and children. */
   onOpenTask: (taskId: number) => void;
@@ -131,6 +136,8 @@ export function MonitorSummaryCell({ row, ruleFilter = NO_RULE_FILTER }: { row: 
 function TaskRowView({
   campaignId,
   row,
+  runs,
+  showRun,
   showMonitor,
   showSource,
   showTries,
@@ -140,6 +147,8 @@ function TaskRowView({
 }: {
   campaignId: string;
   row: TaskRow;
+  runs: readonly RunInfo[];
+  showRun: boolean;
   showMonitor: boolean;
   ruleFilter: RuleFilter;
   showSource: boolean;
@@ -153,6 +162,7 @@ function TaskRowView({
   const running = isOutputRunning(row);
   const openable = canOpenOutput(row);
   const step = row.step;
+  const run = showRun ? runCell(row.run_index, runs) : null;
   return (
     <tr>
       <td>
@@ -167,6 +177,18 @@ function TaskRowView({
         </button>
         {row.repeats > 1 && <span className="meta history-run">{row.repeats} repeats</span>}
       </td>
+      {showRun && (
+        <td className="history-cell-run">
+          {run && (
+            <>
+              <span className="camp-class-name" title={run.title}>
+                {run.text}
+              </span>
+              {run.detail && <span className="camp-class-folder">{run.detail}</span>}
+            </>
+          )}
+        </td>
+      )}
       <td className="mono camp-num" title={row.try_seed !== undefined && row.try_seed !== null && row.try_seed !== row.seed ? `The task's seed; its newest try ran with ${row.try_seed}` : "The task's seed"}>
         {row.seed}
       </td>
@@ -230,26 +252,44 @@ function TaskRowView({
   );
 }
 
+const NO_RUNS: readonly RunInfo[] = [];
+
 /**
  * The tasks of one executed step, a page at a time: a line of findings, a filter bar and one table
- * with each task's FEC, path, seed, state and what is off about it, its tries and runtime, the
- * monitor result summary of a monitored step and the way onto its workbench page. A column with
+ * with each task's FEC, path, run (of a simulation task), seed, state and what is off about it, its tries and runtime,
+ * the monitor result summary of a monitored step and the way onto its workbench page. A column with
  * nothing to say is left out. The rules to pick in the rule filter are the rules the step's findings list.
+ * The filters, order and page are kept per entry and step in the history store, the rows per page for every table,
+ * so a task opened and closed, another tab or a reload come back to the same view.
  */
-export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry, onOpenTask }: StepOutputsProps) {
-  const [page, setPage] = useState(0);
-  const [taskQuery, setTaskQuery] = useState<StepTaskQuery>(DEFAULT_STEP_TASK_QUERY);
-  const query = useStepTasks(campaignId, step, page, taskQuery, running);
+export function StepOutputs({ campaignId, step, running, monitored, runs = NO_RUNS, onOpenEntry, onOpenTask }: StepOutputsProps) {
+  const key = taskTableKey(campaignId, step);
+  const stored = useHistoryStore((state) => state.taskTableViews[key]);
+  const pageSize = useHistoryStore((state) => state.taskPageSize);
+  const setTaskPageSize = useHistoryStore((state) => state.setTaskPageSize);
+  const setTaskTableView = useHistoryStore((state) => state.setTaskTableView);
+  const recentRuleFilters = useHistoryStore((state) => state.recentRuleFilters);
+  const rememberRuleFilter = useHistoryStore((state) => state.rememberRuleFilter);
+  const { query: taskQuery, page } = useMemo(() => readTaskTableView(stored), [stored]);
+  const setView = (view: TaskTableView) => setTaskTableView(key, view);
+  const setPage = (next: number) => setView({ query: taskQuery, page: Math.max(0, next) });
+  const query = useStepTasks(campaignId, step, page, pageSize, taskQuery, running);
   const findings = useStepFindings(campaignId, step, running).data;
   const failedRules = findings?.monitored ? findings.failed_rules : [];
   const picked = taskQuery.ruleFilter.conditions.flatMap((condition) => condition.rules);
   const total = query.data?.total ?? null;
   const rows = query.data?.items ?? [];
   const nouns = STEP_OUTPUT_NOUNS[step];
-  const narrow = (next: StepTaskQuery) => {
-    setTaskQuery(next);
-    setPage(0);
-  };
+  const narrow = (next: StepTaskQuery) => setView({ query: next, page: 0 });
+
+  // A remembered page past the end (the step has fewer tasks now, or the rows per page grew): go to the last page
+  const pastEnd = !query.isPlaceholderData && query.data !== undefined && rows.length === 0 && page > 0 && total !== null;
+  const lastPage = total === null ? 0 : Math.max(0, Math.ceil(total / pageSize) - 1);
+  useEffect(() => {
+    if (pastEnd && lastPage < page) {
+      setTaskTableView(key, { query: taskQuery, page: lastPage });
+    }
+  }, [pastEnd, lastPage, page, key, taskQuery, setTaskTableView]);
   const head = (
     <>
       <StepFindings
@@ -265,6 +305,8 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
         monitored={monitored !== false}
         ruleChoices={ruleChoices(failedRules, picked)}
         vessels={vesselChoices(failedRules, taskQuery.ruleFilter)}
+        recentRuleFilters={recentRuleFilters}
+        onRuleFilterApplied={rememberRuleFilter}
       />
     </>
   );
@@ -286,6 +328,9 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
     );
   }
   if (rows.length === 0 && page > 0) {
+    if (pastEnd && lastPage < page) {
+      return <p className="meta" role="status">Going to the last page...</p>;
+    }
     return (
       <EmptyState title="This page is past the end" action={<button type="button" onClick={() => setPage(0)}>Back to the first page</button>}>
         <p className="meta">The step has fewer {nouns.many} than when the page was chosen.</p>
@@ -308,8 +353,7 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
     );
   }
 
-  const known = total ?? page * OUTPUT_PAGE_SIZE + rows.length;
-  const pages = Math.max(1, Math.ceil(known / OUTPUT_PAGE_SIZE));
+  const showRun = step === "simulation" && rows.some((row) => row.run_index !== null);
   const showMonitor = showsMonitorSummary(monitored, rows);
   // An entry that starts from its own input has no source to name: the column would say "none" in every row
   const showSource = rows.some((row) => row.input_source !== null);
@@ -330,6 +374,7 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
             <tr>
               <th>FEC</th>
               <th>Task</th>
+              {showRun && <th title="The run of the entry's config the task runs">Run</th>}
               <th>Seed</th>
               <th>State</th>
               {showTries && <th>Tries</th>}
@@ -347,6 +392,8 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
                 key={row.task_id}
                 campaignId={campaignId}
                 row={row}
+                runs={runs}
+                showRun={showRun}
                 showMonitor={showMonitor}
                 showSource={showSource}
                 showTries={showTries}
@@ -358,22 +405,20 @@ export function StepOutputs({ campaignId, step, running, monitored, onOpenEntry,
           </tbody>
         </table>
       </div>
-      <div className="camp-paging">
-        <span className="meta">
-          {page * OUTPUT_PAGE_SIZE + 1} to {page * OUTPUT_PAGE_SIZE + rows.length} of {plural(known, "task")}
-        </span>
-        <span className="camp-paging-controls">
-          <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          <span className="meta">
-            Page {page + 1} of {pages}
-          </span>
-          <button type="button" disabled={(page + 1) * OUTPUT_PAGE_SIZE >= known} onClick={() => setPage(page + 1)}>
-            Next
-          </button>
-        </span>
-      </div>
+      <Pagination
+        label="Pages of the tasks"
+        page={page}
+        pageSize={pageSize}
+        pageSizes={TASK_PAGE_SIZES}
+        shown={rows.length}
+        total={total}
+        count={(count) => plural(count, "task")}
+        onPage={setPage}
+        onPageSize={(size, next) => {
+          setTaskPageSize(size);
+          setView({ query: taskQuery, page: next });
+        }}
+      />
     </div>
   );
 }

@@ -45,6 +45,8 @@ export interface RuleFilterDialogProps {
   choices: readonly RuleChoice[];
   /** Vessels to name one by one besides the own ship (`vesselChoices`). */
   vessels: readonly string[];
+  /** The filters applied last, newest first: offered again beside the quick picks, those that are not one of them. */
+  recent?: readonly RuleFilter[];
   onApply: (filter: RuleFilter) => void;
   onClose: () => void;
 }
@@ -100,7 +102,7 @@ function RulePicker({ condition, position, choices, onChange }: { condition: Dra
  * vessel (the own ship, any target ship, any vessel or one by name), an outcome (failed, did not fail, passed) and the
  * rules (any, a kind, or rules picked once over every vessel). Nothing changes until it is applied.
  */
-export function RuleFilterDialog({ filter, choices, vessels, onApply, onClose }: RuleFilterDialogProps) {
+export function RuleFilterDialog({ filter, choices, vessels, recent = [], onApply, onClose }: RuleFilterDialogProps) {
   const matchName = useId();
   const [match, setMatch] = useState<FailedRuleMatch>(filter.match);
   const [drafts, setDrafts] = useState<DraftCondition[]>(() => filter.conditions.map(draftOf));
@@ -111,6 +113,10 @@ export function RuleFilterDialog({ filter, choices, vessels, onApply, onClose }:
     setMatch(preset.match);
     setDrafts(preset.conditions.map(draftOf));
   };
+  const recentShown = recent.filter((other) => other.conditions.length > 0 && !RULE_FILTER_PRESETS.some((preset) => sameRuleFilter(preset.filter, other)));
+  // A vessel a recent filter names may not be among this step's: it stays a choice while a condition names it
+  const named = drafts.map((draft) => draft.vessel).filter((vessel) => vessel !== OWN_SHIP && vessel !== TARGET_SHIP && vessel !== ANY_VESSEL);
+  const vesselOptions = [...vessels, ...[...new Set(named)].filter((vessel) => !vessels.includes(vessel))];
 
   return (
     <DialogLayer title="Filter the tasks by rule outcome" onClose={onClose} className="history-rule-dialog">
@@ -128,6 +134,20 @@ export function RuleFilterDialog({ filter, choices, vessels, onApply, onClose }:
           );
         })}
       </section>
+      {recentShown.length > 0 && (
+        <section className="history-rule-presets history-rule-recent" aria-label="Used before">
+          <span className="meta">Used before</span>
+          {recentShown.map((other) => {
+            const on = sameRuleFilter(other, result);
+            const text = ruleFilterText(other);
+            return (
+              <button key={text} type="button" className={`history-chip history-rule-recent-chip${on ? " history-chip--on" : ""}`} aria-pressed={on} title={`The tasks where ${text}`} onClick={() => choosePreset(other)}>
+                {text}
+              </button>
+            );
+          })}
+        </section>
+      )}
 
       {drafts.length > 1 && (
         <fieldset className="history-rule-match">
@@ -155,9 +175,9 @@ export function RuleFilterDialog({ filter, choices, vessels, onApply, onClose }:
                     <option value={OWN_SHIP}>the own ship</option>
                     <option value={TARGET_SHIP}>any target ship</option>
                     <option value={ANY_VESSEL}>any vessel</option>
-                    {vessels.length > 0 && (
+                    {vesselOptions.length > 0 && (
                       <optgroup label="One vessel">
-                        {vessels.map((vessel) => (
+                        {vesselOptions.map((vessel) => (
                           <option key={vessel} value={vessel}>
                             {vessel}
                           </option>

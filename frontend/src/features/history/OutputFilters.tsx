@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { TASK_SORTS, type MonitorResultFilter, type TaskSort } from "../../domain/cluster/historyApi";
+import { TASK_SORTS, type MonitorResultFilter, type RuleFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import type { TaskState } from "../../domain/cluster/schemas";
 import { NO_RULE_FILTER, ruleFilterButtonLabel, ruleFilterText, type RuleChoice } from "./ruleFilter";
 import { RuleFilterDialog } from "./RuleFilterDialog";
@@ -20,13 +20,17 @@ export interface OutputFiltersProps {
   ruleChoices: readonly RuleChoice[];
   /** The vessels to name one by one in the rule filter. */
   vessels: readonly string[];
+  /** The rule filters applied last, newest first, offered again in the dialog. */
+  recentRuleFilters?: readonly RuleFilter[];
+  /** Hears a rule filter applied in the dialog, to offer it again. */
+  onRuleFilterApplied?: (filter: RuleFilter) => void;
 }
 
 /**
  * The filter bar of a step's task table: state, monitor result, the rule filter (a dialog, its conditions in words
  * below the bar), retried tasks only, and the order. A control node without tries and runtimes ignores what it does not know.
  */
-export function OutputFilters({ query, onChange, monitored, ruleChoices, vessels }: OutputFiltersProps) {
+export function OutputFilters({ query, onChange, monitored, ruleChoices, vessels, recentRuleFilters = [], onRuleFilterApplied }: OutputFiltersProps) {
   const [editing, setEditing] = useState(false);
   const set = (change: Partial<StepTaskQuery>) => onChange({ ...query, ...change });
   const rules = query.ruleFilter;
@@ -98,8 +102,10 @@ export function OutputFilters({ query, onChange, monitored, ruleChoices, vessels
           filter={rules}
           choices={ruleChoices}
           vessels={vessels}
+          recent={recentRuleFilters}
           onApply={(ruleFilter) => {
             set({ ruleFilter });
+            onRuleFilterApplied?.(ruleFilter);
             setEditing(false);
           }}
           onClose={() => setEditing(false)}

@@ -14,7 +14,7 @@ from scenegems_tool.cluster.protocol.messages import (
     Welcome,
 )
 from scenegems_tool.cluster.protocol.version import PROTOCOL_VERSION
-from scenegems_tool.cluster.protocol.worker_node_description import SlotOffer
+from scenegems_tool.cluster.protocol.worker_node_description import SlotOffer, WorkerNodeResources
 
 
 def test_frames_carry_the_protocol_version():
@@ -40,6 +40,14 @@ def test_unknown_fields_are_rejected():
 def test_a_slot_offer_needs_a_slot():
     with pytest.raises(ValidationError):
         SlotOffer(job_type=JobType.SCENE_GENERATION, slots=0)
+
+
+def test_cpu_in_use_is_an_optional_share(resources):
+    assert resources.cpu_usage is None
+    assert WorkerNodeResources(cpus=4.0, memory_mb=1, free_memory_mb=1, free_disk_mb=1, cpu_usage=0.25).cpu_usage == 0.25
+    for out_of_range in (-0.1, 1.5):
+        with pytest.raises(ValidationError):
+            WorkerNodeResources(cpus=4.0, memory_mb=1, free_memory_mb=1, free_disk_mb=1, cpu_usage=out_of_range)
 
 
 def test_hello_lists_slots_and_components(resources):

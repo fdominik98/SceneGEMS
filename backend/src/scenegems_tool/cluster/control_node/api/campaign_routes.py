@@ -68,6 +68,16 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
     GET  <id>/events?after=&limit=&newest=         the audit trail after an event id, oldest first; newest=N (1 to 1000) answers the N newest events
                                            after that id instead (limit does not apply), still oldest first
     GET  <id>/config                       the current config and every config version
+    GET  <id>/resources?points=            the machine use over the entry's run (its first start to its finish, or to now while it
+                                           runs; live says which) in about points buckets (300 by default, 10 to 2000) of whole seconds,
+                                           at least 5: {"start", "end", "live", "bucket_s", "worker_nodes": [{worker_node_id, name,
+                                           machine, cpus, memory_mb, slots (per job type, the most over the run), campaign_executions
+                                           (the executions of the entry's jobs on it), "samples": [{t (seconds from the start),
+                                           cpu_usage and load (means), memory_used_mb (peak), memory_mb, free_disk_mb (lowest), slots
+                                           and slots_in_use (per job type, the most; slots_in_use null for a bucket of only a Hello),
+                                           campaign_jobs (per job type, the mean number of the entry's jobs running on it)}]}]}.
+                                           A worker node that ran the entry's jobs without leaving samples has none. An entry that
+                                           never started answers start null and no worker nodes
     POST <id>/start | resume               desired state running
     POST <id>/pause                        desired state paused: queued jobs held, no new tasks
     POST <id>/drain                        desired state draining: started root tasks finish with their subtrees, no new ones
@@ -108,6 +118,7 @@ from scenegems_tool.cluster.control_node.api.campaign_views import (
     config_version_view,
     event_view,
     findings_view,
+    resource_usage_view,
     run_record_view,
     source_campaigns,
     task_job_view,
@@ -136,6 +147,7 @@ from scenegems_tool.persistence.stores.result_store import VerdictSort
 from scenegems_tool.persistence.stores.task_output_query import NO_VERDICT, RuleMatch, TaskOutputFilter, TaskSort, parse_rule_filter
 
 MAX_LISTED = 1000
+RESOURCE_POINTS, RESOURCE_POINTS_MIN, RESOURCE_POINTS_MAX = 300, 10, 2000  # buckets of the machine use over a run
 NEWEST_EVENTS_MAX = 1000
 TOTAL_COUNT_HEADER = "X-Total-Count"
 CSV_PAGE = 1000
@@ -313,6 +325,7 @@ def campaign_router(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
     router = APIRouter()
     router.include_router(_create_routes(stores, plane))
     router.include_router(_campaign_routes(stores))
+    router.include_router(_resource_routes(stores))
     router.include_router(_task_routes(stores, plane))
     router.include_router(_output_routes(stores))
     router.include_router(_result_routes(stores))
@@ -424,6 +437,17 @@ def _campaign_routes(stores: AssuranceStores) -> APIRouter:
         campaign = await _campaign_or_404(stores, campaign_id)
         versions = await _run(stores.campaigns.config_versions, campaign_id)
         return {"current_version": campaign.config_version, "versions": [config_version_view(version) for version in versions]}
+
+    return router
+
+
+def _resource_routes(stores: AssuranceStores) -> APIRouter:
+    router = APIRouter()
+
+    @router.get(CAMPAIGNS_PATH + "/{campaign_id}/resources")
+    async def get_resources(campaign_id: str, points: int = Query(RESOURCE_POINTS, ge=RESOURCE_POINTS_MIN, le=RESOURCE_POINTS_MAX)) -> dict:
+        campaign = await _campaign_or_404(stores, campaign_id)
+        return resource_usage_view(await _run(stores.resources.run_use, campaign, points))
 
     return router
 

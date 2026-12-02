@@ -391,3 +391,62 @@
   justify-content: flex-end;
   gap: var(--space-3);
 }
+
+/* Pagination: the pager under a paged table */
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+}
+
+.pager .meta {
+  margin: 0;
+}
+
+.pager-controls,
+.pager-size,
+.pager-pages,
+.pager-jump {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pager-controls {
+  gap: var(--space-3) var(--space-5);
+}
+
+.pager-size,
+.pager-jump {
+  font-size: var(--font-size-sm);
+}
+
+.pager-step,
+.pager-page {
+  min-width: var(--control-height);
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-page--current {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  font-weight: 700;
+  cursor: default;
+}
+
+.pager-gap {
+  min-width: 1.5em;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.pager-jump input {
+  width: 5.5em;
+  font-variant-numeric: tabular-nums;
+}

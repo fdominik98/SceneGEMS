@@ -31,12 +31,15 @@ from scenegems_tool.persistence.stores import (
     ClassRecord,
     ConfigVersionRecord,
     JobRecord,
+    MachineUse,
     PipelineJobRecord,
+    ResourceBucket,
     RunRecord,
     StepFindings,
     TaskOutputRecord,
     TaskRecord,
     VerdictRecord,
+    WorkerNodeUse,
 )
 from scenegems_tool.persistence.stores.job_executions import JobExecution
 
@@ -529,3 +532,53 @@ def validated_campaign_view(validated: Any) -> Dict[str, Any]:
 
 def config_version_view(version: ConfigVersionRecord) -> Dict[str, Any]:
     return {"version": version.version, "config_hash": version.config_hash, "created_at": iso(version.created_at), "config": version.config}
+
+
+def resource_usage_view(use: Optional[MachineUse]) -> Dict[str, Any]:
+    """The machine use over an entry's run: per worker node, its samples per bucket with t in seconds from the start. An entry that never started has none."""
+    if use is None:
+        return {"start": None, "end": None, "live": False, "bucket_s": None, "worker_nodes": []}
+    return {
+        "start": iso(use.start),
+        "end": iso(use.end),
+        "live": use.live,
+        "bucket_s": use.bucket_s,
+        "worker_nodes": [_worker_node_use_view(worker_node, use.start) for worker_node in use.worker_nodes],
+    }
+
+
+def _per_job_type(counts: Mapping[Any, Any]) -> Dict[str, Any]:
+    return {job_type.value: count for job_type, count in sorted(counts.items(), key=lambda item: item[0].value)}
+
+
+def _worker_node_use_view(worker_node: WorkerNodeUse, start: datetime) -> Dict[str, Any]:
+    """A worker node's samples, with its most CPUs, memory and slots per job type over the run (what a chart scales to)."""
+    buckets = worker_node.buckets
+    slots: Dict[Any, int] = {}
+    for bucket in buckets:
+        for job_type, count in bucket.slots.items():
+            slots[job_type] = max(count, slots.get(job_type, 0))
+    return {
+        "worker_node_id": worker_node.worker_node_id,
+        "name": worker_node.name,
+        "machine": worker_node.machine,
+        "cpus": max((bucket.cpus for bucket in buckets), default=None),
+        "memory_mb": max((bucket.memory_mb for bucket in buckets), default=None),
+        "slots": _per_job_type(slots),
+        "campaign_executions": worker_node.campaign_executions,
+        "samples": [_bucket_view(bucket, start) for bucket in buckets],
+    }
+
+
+def _bucket_view(bucket: ResourceBucket, start: datetime) -> Dict[str, Any]:
+    return {
+        "t": round((bucket.start - start).total_seconds(), 3),
+        "cpu_usage": bucket.cpu_usage,
+        "load": bucket.load_average,
+        "memory_used_mb": bucket.memory_used_mb,
+        "memory_mb": bucket.memory_mb,
+        "free_disk_mb": bucket.free_disk_mb,
+        "slots": _per_job_type(bucket.slots),
+        "slots_in_use": None if bucket.slots_in_use is None else _per_job_type(bucket.slots_in_use),
+        "campaign_jobs": _per_job_type(bucket.campaign_jobs),
+    }

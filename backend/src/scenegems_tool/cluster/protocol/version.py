@@ -40,9 +40,11 @@ the ports the stack published for a ground control station).
 
 Version 12: MOOS-IvP is an ASV system (the component asv_system/moos_ivp), and the simulation job's kinematic,
 ardupilot and gazebo_custom runners have the mode moos_ivp, with a moos_ivp block of helm parameters in their payloads.
+
+Version 13: a worker node's resources carry cpu_usage, the busy share of the machine's CPU time since its previous report.
 """
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 
 
 class ProtocolVersionMismatch(ValueError):

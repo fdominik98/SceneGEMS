@@ -224,7 +224,10 @@ export function WorkerNodeCard({ workerNode, operatorUrl, nowMs, instancesOpen, 
         <div>
           <dt>CPUs</dt>
           <dd>
-            {resources.cpus} <span className="worker-node-fact-sub">load {resources.load_average.toFixed(2)}</span>
+            {resources.cpus}{" "}
+            <span className="worker-node-fact-sub">
+              {typeof resources.cpu_usage === "number" ? `${Math.round(resources.cpu_usage * 100)}% in use, ` : ""}load {resources.load_average.toFixed(2)}
+            </span>
           </dd>
         </div>
         <div>

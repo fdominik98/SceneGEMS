@@ -411,12 +411,37 @@ function currentVersion(config: CampaignConfig) {
 }
 
 /** The names of a campaign's runs from its current config version (an unnamed run gets "Run <index>"). */
-export function runNames(config: CampaignConfig | null | undefined): string[] {
+/** A run of the config: its name (null without one), its label (the name, else "Run 1" from 1 as the wizard counts) and its stack in words. */
+export interface RunInfo {
+  name: string | null;
+  label: string;
+  stack: string | null;
+}
+
+/** The stack of a run in words: "kinematic, usv_navigation", "gazebo, custom, replay". */
+function stackText(stack: unknown): string | null {
+  if (stack === null || typeof stack !== "object") {
+    return null;
+  }
+  const values = stack as Record<string, unknown>;
+  const parts = [values.simulation_layer, values.control_layer, values.mode].filter((value): value is string => typeof value === "string" && value !== "");
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** The runs of the current config version, in the order the run indexes count them. */
+export function runInfos(config: CampaignConfig | null | undefined): RunInfo[] {
   if (!config) {
     return [];
   }
-  const execution = currentVersion(config)?.config.execution as { runs?: { name?: string | null }[] } | undefined;
-  return (execution?.runs ?? []).map((run, index) => (run.name ? run.name : `Run ${index}`));
+  const execution = currentVersion(config)?.config.execution as { runs?: { name?: string | null; stack?: unknown }[] } | undefined;
+  return (execution?.runs ?? []).map((run, index) => {
+    const name = typeof run.name === "string" && run.name.trim() !== "" ? run.name.trim() : null;
+    return { name, label: name ?? `Run ${index + 1}`, stack: stackText(run.stack) };
+  });
+}
+
+export function runNames(config: CampaignConfig | null | undefined): string[] {
+  return runInfos(config).map((run) => run.label);
 }
 
 /** The base seed of the current config version: case k of every FEC runs with it + k. */
@@ -457,7 +482,7 @@ export function stepMonitored(config: CampaignConfig | null | undefined, step: C
 
 // The list view
 
-export const LIST_PAGE_SIZES = [10, 20, 50] as const;
+export const LIST_PAGE_SIZES = [10, 20, 50, 100] as const;
 
 export interface ListViewState {
   /** Actual states to show; empty shows every campaign. */
@@ -522,27 +547,5 @@ export function listQuery(state: ListViewState): { state?: CampaignActualState[]
     ...(q !== "" ? { q } : {}),
     limit: state.pageSize,
     offset: state.page * state.pageSize,
-  };
-}
-
-export interface PageInfo {
-  from: number;
-  to: number;
-  total: number;
-  pages: number;
-  hasPrevious: boolean;
-  hasNext: boolean;
-}
-
-export function pageInfo(state: Pick<ListViewState, "page" | "pageSize">, shown: number, total: number | null): PageInfo {
-  const known = total ?? state.page * state.pageSize + shown;
-  const pages = Math.max(1, Math.ceil(known / state.pageSize));
-  return {
-    from: shown === 0 ? 0 : state.page * state.pageSize + 1,
-    to: state.page * state.pageSize + shown,
-    total: known,
-    pages,
-    hasPrevious: state.page > 0,
-    hasNext: total === null ? shown === state.pageSize : (state.page + 1) * state.pageSize < total,
   };
 }

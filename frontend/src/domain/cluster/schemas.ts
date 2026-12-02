@@ -80,6 +80,8 @@ export const workerNodeResourcesSchema = z.object({
   free_memory_mb: z.number(),
   free_disk_mb: z.number(),
   load_average: z.number().default(0),
+  /** The busy share of the CPU time since the worker node's previous report, 0 to 1; null at its first report, missing from an older release. */
+  cpu_usage: z.number().nullable().optional(),
 });
 
 export const slotUsageSchema = z.object({

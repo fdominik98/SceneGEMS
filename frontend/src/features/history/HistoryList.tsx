@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { Pagination } from "../../components/Pagination";
 import { describeOperatorError, OperatorApiError } from "../../domain/cluster/operatorApi";
 import { CAMPAIGN_STEPS, type CampaignKind, type CampaignRow, type CampaignStep } from "../../domain/cluster/schemas";
 import { SSH_TUNNEL_COMMAND } from "../cluster/ClusterListPanel";
 import { formatDateTime, plural } from "../campaigns/campaignFormat";
-import { ACTUAL_STATES, ACTUAL_STATE_LABELS, LIST_PAGE_SIZES, pageInfo } from "./campaignModel";
+import { ACTUAL_STATES, ACTUAL_STATE_LABELS, LIST_PAGE_SIZES } from "./campaignModel";
 import { EmptyState, StateBadge, ToneBadge } from "./campaignParts";
 import { DeleteEntry } from "./DeleteEntry";
 import { entryKind, entrySteps, KIND_LABELS, leadingVerdicts, madeByLabel, rowOriginNote, rowTotalsSummary, STEP_LABELS, stepsLabel, stepsRangeLabel } from "./historyModel";
@@ -120,7 +121,6 @@ export function HistoryList({ onOpen, clusterName, operatorUrl }: HistoryListPro
   }
 
   const fetched = result.data?.items.length ?? 0;
-  const page = pageInfo(view, fetched, total);
   const filtered = view.states.length > 0 || Boolean(view.kind) || Boolean(view.step) || (view.q ?? "") !== "";
   const names = new Map(rows.map((row) => [row.campaign_id, row.name]));
 
@@ -211,33 +211,21 @@ export function HistoryList({ onOpen, clusterName, operatorUrl }: HistoryListPro
           </table>
         </div>
       )}
-      <div className="camp-paging">
-        <span className="meta">
-          {page.total === 0 ? "No entries" : `${page.from} to ${page.to} of ${plural(page.total, "entry", "entries")}`}
-          {view.step && rows.length < fetched ? `, ${rows.length} on this page run ${STEP_LABELS[view.step].toLowerCase()}` : ""}
-        </span>
-        <span className="camp-paging-controls">
-          <label className="camp-inline-field">
-            Per page
-            <select value={view.pageSize} onChange={(event) => dispatch({ type: "setPageSize", pageSize: Number(event.target.value) })}>
-              {LIST_PAGE_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" disabled={!page.hasPrevious} onClick={() => dispatch({ type: "setPage", page: view.page - 1 })}>
-            Previous
-          </button>
-          <span className="meta">
-            Page {view.page + 1} of {page.pages}
-          </span>
-          <button type="button" disabled={!page.hasNext} onClick={() => dispatch({ type: "setPage", page: view.page + 1 })}>
-            Next
-          </button>
-        </span>
-      </div>
+      <Pagination
+        label="Pages of the entries"
+        page={view.page}
+        pageSize={view.pageSize}
+        pageSizes={LIST_PAGE_SIZES}
+        shown={fetched}
+        total={total}
+        count={(count) => (count === 0 ? "No entries" : plural(count, "entry", "entries"))}
+        note={view.step && rows.length < fetched ? `, ${rows.length} on this page run ${STEP_LABELS[view.step].toLowerCase()}` : undefined}
+        onPage={(page) => dispatch({ type: "setPage", page })}
+        onPageSize={(pageSize, page) => {
+          dispatch({ type: "setPageSize", pageSize });
+          dispatch({ type: "setPage", page });
+        }}
+      />
     </div>
   );
 }

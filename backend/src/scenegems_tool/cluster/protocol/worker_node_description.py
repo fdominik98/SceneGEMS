@@ -1,6 +1,6 @@
 """What a worker node tells the control node about itself: slots per job type, components, labels, resources."""
 
-from typing import Dict
+from typing import Dict, Optional
 
 from pydantic import Field
 
@@ -21,6 +21,8 @@ class WorkerNodeResources(ProtocolModel):
     free_memory_mb: int = Field(ge=0)
     free_disk_mb: int = Field(ge=0)
     load_average: float = Field(default=0.0, ge=0.0)  # one-minute load per CPU, 0 where the host does not report it
+    # Share of the machine's CPU time spent busy since the previous report, 0 to 1; None for the first report and where the host does not say
+    cpu_usage: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 SlotUsage = Dict[JobType, int]  # job type to the number of slots in use

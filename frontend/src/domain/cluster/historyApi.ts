@@ -247,6 +247,60 @@ export async function getFindings(client: OperatorClient, campaignId: string, st
   return (await client.request("GET", `${campaignPath(campaignId)}/findings`, findingsSchema, { query: { step }, signal })).data;
 }
 
+// Machine use over an entry's run
+
+/** A count per job type, keyed by the job type's wire name (simulation, scene_generation, ...). */
+const perJobTypeSchema = z.record(z.string(), z.number());
+
+/** One bucket of a worker node's samples; t is seconds from the entry's start. */
+export const resourceSampleSchema = z.object({
+  t: z.number(),
+  /** The mean CPU in use, 0 to 1; null when no sample of the bucket reports it. */
+  cpu_usage: z.number().nullable(),
+  /** The mean one-minute load per CPU. */
+  load: z.number(),
+  memory_used_mb: z.number(),
+  memory_mb: z.number(),
+  free_disk_mb: z.number(),
+  slots: perJobTypeSchema,
+  /** Null for a bucket of only a Hello, which reports no slots in use. */
+  slots_in_use: perJobTypeSchema.nullable(),
+  /** The mean number of the entry's own jobs running on the worker node, per job type. */
+  campaign_jobs: perJobTypeSchema,
+});
+
+export const workerNodeUseSchema = z.object({
+  worker_node_id: z.string(),
+  name: z.string(),
+  machine: z.string().nullable(),
+  /** The most over the run, null without samples. */
+  cpus: z.number().nullable(),
+  memory_mb: z.number().nullable(),
+  slots: perJobTypeSchema,
+  /** The executions of the entry's jobs on the worker node. */
+  campaign_executions: z.number().int(),
+  samples: z.array(resourceSampleSchema),
+});
+
+export const machineUseSchema = z.object({
+  /** The entry's first start, null when it never started. */
+  start: z.string().nullable(),
+  /** Its finish, or now while it runs. */
+  end: z.string().nullable(),
+  live: z.boolean(),
+  bucket_s: z.number().nullable(),
+  worker_nodes: z.array(workerNodeUseSchema),
+});
+
+export type ResourceSample = z.infer<typeof resourceSampleSchema>;
+export type WorkerNodeUse = z.infer<typeof workerNodeUseSchema>;
+export type MachineUse = z.infer<typeof machineUseSchema>;
+
+/** The machine use over the entry's run in about `points` buckets. A control node of an older release answers 404. */
+export async function getMachineUse(client: Pick<OperatorClient, "request">, campaignId: string, points: number, signal?: AbortSignal): Promise<MachineUse> {
+  return (await client.request("GET", `${campaignPath(campaignId)}/resources`, machineUseSchema, { query: { points }, signal })).data;
+}
+
 // Uploads
 
 /** What an uploaded file may be: the kinds the operator route accepts. */

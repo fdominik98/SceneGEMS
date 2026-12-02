@@ -18,6 +18,9 @@ same loop; it submits and cancels through this control plane like the operator d
 loaded only then, for the same reason. wake_pipeline runs its next tick at once: a new campaign
 does, and every lease that ends (a result, a release, an expiry), so the next step of a case is
 submitted when its job ends and not at the engine's next tick, while a slot stands free.
+
+With prune_resource_samples another timer deletes the worker nodes' resource samples that fall
+outside every entry's run (persistence/stores/resource_sample_store.py).
 """
 
 import asyncio
@@ -62,7 +65,7 @@ from scenegems_tool.cluster.protocol.messages import (
     WorkerNodeMessage,
 )
 from scenegems_tool.persistence.clock import Clock, utc_now
-from scenegems_tool.persistence.stores import CancelOutcome, JobRecord, JobStore, SubmitOutcome, UnknownJob, WorkerNodeRecord, WorkerNodeStore
+from scenegems_tool.persistence.stores import CancelOutcome, JobRecord, JobStore, ResourceSampleStore, SubmitOutcome, UnknownJob, WorkerNodeRecord, WorkerNodeStore
 
 if TYPE_CHECKING:
     from scenegems_tool.assurance.pipeline.pipeline_engine import PipelineEngine, WorkerNodeAvailability
@@ -132,6 +135,7 @@ class ControlPlane:
         self._clock = clock
         self._tasks: List[asyncio.Task] = []
         self.pipeline: Optional["PipelineEngine"] = None
+        self.resource_samples: Optional[ResourceSampleStore] = None  # pruned by a timer once set
 
     # Lifetime
 
@@ -145,6 +149,8 @@ class ControlPlane:
             self._tasks.append(asyncio.create_task(self._every(self.timing.offline_sweep_interval_s, self.registry.sweep_silent)))
             if self.pipeline is not None:
                 self._tasks.append(asyncio.create_task(self.pipeline.run(self.timing.pipeline_tick_interval_s)))
+            if self.resource_samples is not None:
+                self._tasks.append(asyncio.create_task(self._every(self.timing.resource_prune_interval_s, self.prune_samples)))
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -302,6 +308,19 @@ class ControlPlane:
             settings=EngineSettings(stall_after_s=self.timing.campaign_stall_after_s),
         )
         return self.pipeline
+
+    def prune_resource_samples(self, store: ResourceSampleStore) -> None:
+        """Prunes the store's resource samples to the entries' runs as a timer of this control plane (from start on)."""
+        self.resource_samples = store
+
+    async def prune_samples(self) -> int:
+        """One prune of the resource samples, in a worker thread; returns how many were deleted (0 without a store)."""
+        if self.resource_samples is None:
+            return 0
+        deleted = await anyio.to_thread.run_sync(self.resource_samples.prune)
+        if deleted:
+            logger.info("Pruned %d resource samples outside every entry's run", deleted)
+        return deleted
 
     def wake_pipeline(self) -> None:
         """Runs a pipeline engine tick at once, so a campaign or workbench entry just created starts without waiting; nothing without an engine."""

@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { deleteCampaign, getFindings, listHistory, listStepTasks, ruleFilterParam, type MonitorResultFilter, type RuleFilter, type TaskSort } from "../../domain/cluster/historyApi";
+import { deleteCampaign, getFindings, getMachineUse, listHistory, listStepTasks, ruleFilterParam, type MonitorResultFilter, type RuleFilter, type TaskSort } from "../../domain/cluster/historyApi";
 import { CAMPAIGNS_TOPIC } from "../../domain/cluster/liveProtocol";
 import { campaignsReducer, type CampaignsUpdate } from "../../domain/cluster/liveTopics";
 import type { ListPage, OperatorClient } from "../../domain/cluster/operatorApi";
@@ -9,6 +9,7 @@ import { useLiveTopic } from "../../domain/cluster/useLiveTopic";
 import { retryUnlessUnreachable, useOperatorClient } from "../campaigns/useCampaignData";
 import { listQuery, type ListViewState } from "./campaignModel";
 import { liveNeedsRefetch, mergeLiveRows, OUTPUT_PAGE_SIZE } from "./historyModel";
+import { isMissingRoute } from "./resourceModel";
 import { NO_RULE_FILTER } from "./ruleFilter";
 
 /** Queries of Campaign History: the entry list kept live, the tasks of a step, one task, a step's findings, the export's size and deleting an entry. */
@@ -104,8 +105,8 @@ export function isDefaultTaskQuery(query: StepTaskQuery): boolean {
   return query.state === "any" && query.monitorResult === "any" && query.ruleFilter.conditions.length === 0 && !query.retried && query.sort === "path" && !query.descending;
 }
 
-/** The control node's filters of a step's tasks for a table's query and page. */
-export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: number) {
+/** The control node's filters of a step's tasks for a table's query, page and rows per page. */
+export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: number, pageSize: number = OUTPUT_PAGE_SIZE) {
   return {
     step,
     ...(query.state === "any" ? {} : { state: query.state }),
@@ -113,15 +114,15 @@ export function stepTaskFilters(step: CampaignStep, query: StepTaskQuery, page: 
     ...(query.ruleFilter.conditions.length === 0 ? {} : { rule_filter: ruleFilterParam(query.ruleFilter) }),
     ...(query.retried ? { retried: true } : {}),
     ...(query.sort === "path" && !query.descending ? {} : { sort: query.sort, order: query.descending ? ("desc" as const) : ("asc" as const) }),
-    limit: OUTPUT_PAGE_SIZE,
-    offset: page * OUTPUT_PAGE_SIZE,
+    limit: pageSize,
+    offset: page * pageSize,
   };
 }
 
 /** One page of a step's tasks, narrowed and sorted, polled while the entry is not final. */
-export function useStepTasks(campaignId: string, step: CampaignStep, page: number, query: StepTaskQuery, running: boolean) {
+export function useStepTasks(campaignId: string, step: CampaignStep, page: number, pageSize: number, query: StepTaskQuery, running: boolean) {
   const client = useOperatorClient();
-  const filters = stepTaskFilters(step, query, page);
+  const filters = stepTaskFilters(step, query, page, pageSize);
   return useQuery({
     queryKey: ["history", client?.baseUrl, "tasks", campaignId, filters],
     queryFn: ({ signal }) => listStepTasks(client as OperatorClient, campaignId, filters, signal),
@@ -154,6 +155,23 @@ export function useStepFindings(campaignId: string, step: CampaignStep, running:
     queryFn: ({ signal }) => getFindings(client as OperatorClient, campaignId, step, signal),
     enabled: client !== null && step !== "design_space_exploration",
     refetchInterval: running ? FINDINGS_POLL_MS : false,
+    placeholderData: keepPreviousData,
+    retry: retryUnlessUnreachable,
+  });
+}
+
+export const MACHINE_USE_POLL_MS = 15_000;
+/** Buckets asked for: enough for a smooth chart, few enough for a slow link. */
+export const MACHINE_USE_POINTS = 300;
+
+/** The machine use over the entry's run, read again while the entry runs; a control node without the route answers 404, which is not retried. */
+export function useMachineUse(campaignId: string, running: boolean) {
+  const client = useOperatorClient();
+  return useQuery({
+    queryKey: ["history", client?.baseUrl, "machine-use", campaignId],
+    queryFn: ({ signal }) => getMachineUse(client as OperatorClient, campaignId, MACHINE_USE_POINTS, signal),
+    enabled: client !== null,
+    refetchInterval: (query) => (running && !isMissingRoute(query.state.error) ? MACHINE_USE_POLL_MS : false),
     placeholderData: keepPreviousData,
     retry: retryUnlessUnreachable,
   });

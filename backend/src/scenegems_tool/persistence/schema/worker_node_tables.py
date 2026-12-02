@@ -2,13 +2,15 @@
 
 A worker node row is written from the worker node's Hello and updated by its heartbeats. Slots (per job type,
 the worker_node_capability table), components and fingerprints are replaced as a whole on every Hello.
+Every Hello and heartbeat also adds a resource sample (worker_node_resource_sample), the machine use
+that Campaign History replays over an entry's run.
 """
 
 from datetime import datetime
 from enum import Enum
 from typing import Dict, List, Optional
 
-from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, CheckConstraint, Float, ForeignKey, Identity, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -37,6 +39,7 @@ class WorkerNodeRow(Base):
     free_memory_mb: Mapped[int] = mapped_column(Integer)
     free_disk_mb: Mapped[int] = mapped_column(Integer)
     load_average: Mapped[float] = mapped_column(Float)
+    cpu_usage: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # busy share of the CPU time since the previous report; None when it did not say
     registered_at: Mapped[datetime] = mapped_column(utc_timestamp())
     last_seen_at: Mapped[datetime] = mapped_column(utc_timestamp(), index=True)
     # The worker node's number in the cluster, given at its first Hello (the lowest free one) and kept: it names the worker node's pooled services on MQTT
@@ -83,3 +86,28 @@ class WorkerNodeFingerprintRow(Base):
     fingerprint: Mapped[str] = mapped_column(String(256))
 
     worker_node: Mapped[WorkerNodeRow] = relationship(back_populates="fingerprints")
+
+
+class WorkerNodeResourceSampleRow(Base):
+    """The resources and slot use one worker node reported in one Hello or heartbeat.
+
+    No foreign key to the worker node: the samples of a removed worker node stay for the entries it
+    ran in, and it is named by the name and machine it had then. The control node deletes the samples
+    that fall outside the run of every entry (ResourceSampleStore.prune).
+    """
+
+    __tablename__ = "worker_node_resource_sample"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    worker_node_id: Mapped[str] = mapped_column(String(128))
+    worker_node_name: Mapped[str] = mapped_column(String(256))
+    machine: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    sampled_at: Mapped[datetime] = mapped_column(utc_timestamp(), index=True)
+    cpus: Mapped[float] = mapped_column(Float)
+    memory_mb: Mapped[int] = mapped_column(Integer)
+    free_memory_mb: Mapped[int] = mapped_column(Integer)
+    free_disk_mb: Mapped[int] = mapped_column(Integer)
+    load_average: Mapped[float] = mapped_column(Float)
+    cpu_usage: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    slots: Mapped[Dict[str, int]] = mapped_column(JSONB)  # job type to the slots the worker node offers
+    slots_in_use: Mapped[Optional[Dict[str, int]]] = mapped_column(JSONB(none_as_null=True), nullable=True)  # job type to the slots in use; NULL for a Hello, which reports none

@@ -36,9 +36,9 @@ from scenegems_tool.persistence.schema import (
     WorkerNodeStatus,
 )
 from scenegems_tool.persistence.schema.campaign_tables import KIND_OF_ORIGIN_CHECK
-from tests.scenegems_tool.persistence.schema.test_tables import CAMPAIGN_TABLES, CLUSTER_TABLES, SETTING_TABLES
+from tests.scenegems_tool.persistence.schema.test_tables import CAMPAIGN_TABLES, CLUSTER_TABLES, SAMPLE_TABLES, SETTING_TABLES
 
-ALL_TABLES = CLUSTER_TABLES | CAMPAIGN_TABLES | SETTING_TABLES
+ALL_TABLES = CLUSTER_TABLES | CAMPAIGN_TABLES | SETTING_TABLES | SAMPLE_TABLES
 # The names the cluster tables had before revision 0013 renamed the node tables to worker node tables
 NAME_BEFORE_0013 = {"worker_node": "node", "worker_node_capability": "node_capability", "worker_node_component": "node_component", "worker_node_fingerprint": "node_fingerprint"}
 CLUSTER_TABLES_BEFORE_0013 = {NAME_BEFORE_0013.get(table, table) for table in CLUSTER_TABLES}
@@ -63,9 +63,10 @@ def test_migrations_live_in_the_package():
 
 def test_revisions_form_one_line():
     scripts = _scripts()
-    assert scripts.get_heads() == ["0019"]
+    assert scripts.get_heads() == ["0020"]
     revisions = list(scripts.walk_revisions())
     assert [revision.revision for revision in revisions] == [
+        "0020",
         "0019",
         "0018",
         "0017",
@@ -87,6 +88,7 @@ def test_revisions_form_one_line():
         "0001",
     ]
     assert [revision.down_revision for revision in revisions] == [
+        "0019",
         "0018",
         "0017",
         "0016",
@@ -193,7 +195,7 @@ def test_upgrade_on_an_empty_database(empty_database_url):
     try:
         assert set(inspect(engine).get_table_names()) == ALL_TABLES | {"alembic_version"}
         with engine.connect() as connection:
-            assert MigrationContext.configure(connection).get_current_revision() == "0019"
+            assert MigrationContext.configure(connection).get_current_revision() == "0020"
     finally:
         engine.dispose()
 
@@ -1098,3 +1100,37 @@ def _insert_a_campaign_of_revision_0017_without_budget(connection, campaign_id: 
         {"key": f"campaign:{campaign_id}:case:{case_id}:generate_scene", "id": campaign_id, "case": case_id, "at": at},
     )
     return case_id
+
+
+@pytest.mark.postgres
+def test_revision_0020_adds_the_resource_samples_and_leaves_the_stored_worker_nodes_without_cpu_in_use(empty_database_url):
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "0019")
+    engine = create_engine(empty_database_url)
+    at = datetime(2026, 12, 2, 9, 30, tzinfo=timezone.utc)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO worker_node (id, name, status, labels, software_revision, cpus, memory_mb, free_memory_mb, free_disk_mb, load_average, registered_at, last_seen_at, instance_number)"
+                    " VALUES ('worker-1', 'worker-1', 'online', '{}', 'abc', 4, 1000, 500, 5000, 0.1, :at, :at, 1)"
+                ),
+                {"at": at},
+            )
+        command.upgrade(config, "0020")
+        with engine.begin() as connection:
+            assert connection.execute(text("SELECT cpu_usage FROM worker_node")).scalar_one() is None
+            connection.execute(
+                text(
+                    "INSERT INTO worker_node_resource_sample (worker_node_id, worker_node_name, sampled_at, cpus, memory_mb, free_memory_mb, free_disk_mb, load_average, slots)"
+                    " VALUES ('gone', 'gone', :at, 4, 1000, 500, 5000, 0.1, '{\"simulation\": 2}')"
+                ),
+                {"at": at},
+            )  # no worker node of that id: a sample outlives its worker node
+        command.downgrade(config, "0019")
+        inspector = inspect(engine)
+        assert "worker_node_resource_sample" not in inspector.get_table_names()
+        assert "cpu_usage" not in {column["name"] for column in inspector.get_columns("worker_node")}
+        command.upgrade(config, "head")
+    finally:
+        engine.dispose()

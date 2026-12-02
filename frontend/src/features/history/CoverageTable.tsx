@@ -128,7 +128,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                 <th title="Tasks that are being worked on">In flight</th>
                 {runs.map((run) => (
                   <th key={run} title="Monitor result summaries of this run by state">
-                    {runNames[run] ?? `Run ${run}`}
+                    {runNames[run] ?? `Run ${run + 1}`}
                   </th>
                 ))}
               </tr>

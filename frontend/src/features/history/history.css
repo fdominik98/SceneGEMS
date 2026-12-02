@@ -96,6 +96,16 @@
   overflow-wrap: anywhere;
 }
 
+/* A run's name and stack are words: they wrap between words, never inside one */
+.history-cell-run {
+  min-width: 9em;
+}
+
+.history-outputs .history-cell-run .camp-class-name,
+.history-outputs .history-cell-run .camp-class-folder {
+  overflow-wrap: normal;
+}
+
 .history-cell-totals {
   min-width: 150px;
 }
@@ -360,6 +370,19 @@
   margin-right: 0;
 }
 
+.history-rule-recent {
+  align-items: center;
+}
+
+/* A filter used before reads as its conditions in words: long ones are cut, the whole text is in the tooltip */
+.history-rule-recent-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+
 .history-rule-match {
   display: flex;
   flex-wrap: wrap;
@@ -553,4 +576,94 @@
 
 .history-run-record {
   margin-top: var(--space-3);
+}
+
+/* Machine use over an entry's run: the replay controls, the table at the play head, a chart per worker node */
+
+.machine-use {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.machine-use-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.machine-use-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.machine-use-scrubber {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.machine-use-clock {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.machine-use-table caption {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  caption-side: top;
+}
+
+/* The worker node names its row: a row header, not styled like the column headers */
+.machine-use-table th[scope="row"] {
+  position: static;
+  background: none;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.machine-use-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.machine-use-table th[scope="row"] > span {
+  display: block;
+}
+
+.machine-use-table td {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.machine-use-row--idle,
+.machine-use-node--idle {
+  opacity: 0.6;
+}
+
+.machine-use-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
+}
+
+.machine-use-node {
+  min-width: 0;
+}
+
+.machine-use-note {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-xs);
+}
+
+.machine-use-node-name {
+  font-weight: 600;
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }

@@ -12,6 +12,7 @@ on a slow network must not lose its leases by accident.
     scheduling at least every 1 s, and at once after anything that may free or add work
     pipeline tick every 2 s      the campaign engine (assurance/pipeline); at once again while it catches up
     stalled after 60 s           a campaign whose needed job type no worker node runs (with its pinned fingerprints)
+    sample prune every 10 min    the resource samples outside every entry's run are deleted
 
 So a worker node that dies right after renewing has its jobs back in the queue after at most
 32 s, and offered to another worker node about a second later. A lease is dead at its expiry
@@ -34,6 +35,7 @@ class ControlTiming:
     hello_timeout_s: float = 10.0  # the worker node must send Hello this soon after the socket opens
     pipeline_tick_interval_s: float = 2.0  # the pipeline engine's tick while it has nothing to catch up on
     campaign_stall_after_s: float = 60.0  # a campaign is stalled after this long without a worker node for a job type it needs
+    resource_prune_interval_s: float = 600.0  # how often the worker nodes' resource samples are pruned to the entries' runs
 
     def __post_init__(self) -> None:
         for name, value in vars(self).items():

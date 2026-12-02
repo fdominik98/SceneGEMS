@@ -7,7 +7,7 @@ import { artifactText } from "../workbench/pages/inputSpecification";
 import { sendToScenePage } from "../workbench/pages/sceneSpecificationHandoff";
 import { openInWorkbench } from "../workbench/pages/workbenchTarget";
 import { EmptyState, ToneBadge } from "./campaignParts";
-import { exploredFecTarget, fecsFoundByTask, finderLabel, mergedFecs, outputTarget, runtimeText, TASK_STATE_LABELS, TASK_STATE_TONES } from "./historyModel";
+import { exploredFecTarget, fecsFoundByTask, finderLabel, mergedFecs, OUTPUT_PAGE_SIZE, outputTarget, runtimeText, TASK_STATE_LABELS, TASK_STATE_TONES } from "./historyModel";
 import { DEFAULT_STEP_TASK_QUERY, useStepTasks } from "./useHistoryData";
 
 const STEP = "design_space_exploration";
@@ -78,7 +78,7 @@ export interface ExploredFecOutputsProps {
  */
 export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: ExploredFecOutputsProps) {
   const client = useOperatorClient();
-  const query = useStepTasks(campaignId, STEP, 0, DEFAULT_STEP_TASK_QUERY, running);
+  const query = useStepTasks(campaignId, STEP, 0, OUTPUT_PAGE_SIZE, DEFAULT_STEP_TASK_QUERY, running);
   const rows = query.data?.items ?? [];
   const merged = mergedFecs(fecs);
   const found = fecsFoundByTask(fecs);

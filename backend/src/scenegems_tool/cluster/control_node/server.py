@@ -75,6 +75,7 @@ def build_control_node(settings: ControlNodeSettings, with_gateway: bool = True)
     plane = ControlPlane(settings.control_node_id, WorkerNodeStore(sessions), JobStore(sessions), ExpectedFingerprints.of_release(settings.release_manifest))
     assurance = build_assurance_stores(sessions)
     plane.attach_pipeline(assurance)  # the pipeline engine, a timer of the control plane, on the control node's one AssuranceStores
+    plane.prune_resource_samples(assurance.resources)  # the worker nodes' resource samples, kept for the entries' runs
     artifacts = build_artifacts(settings, sessions)
     live = build_live_channel(settings, plane, assurance)
     gateway = None

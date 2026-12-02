@@ -567,6 +567,21 @@ def test_an_attached_pipeline_engine_submits_through_the_control_plane(plane):
     assert engine._submit == plane.submit and engine._cancel == plane.cancel
 
 
+def test_resource_samples_are_pruned_once_the_control_plane_has_their_store(plane):
+    class _Samples:
+        calls = 0
+
+        def prune(self) -> int:
+            self.calls += 1
+            return 3
+
+    assert asyncio.run(plane.prune_samples()) == 0  # nothing to prune without a store
+    samples = _Samples()
+    plane.prune_resource_samples(samples)
+    assert plane.resource_samples is samples
+    assert asyncio.run(plane.prune_samples()) == 3 and samples.calls == 1
+
+
 class _WokenEngine:
     """Stands in for the pipeline engine: counts the ticks it is asked to run at once."""
 

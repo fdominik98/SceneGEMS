@@ -7,6 +7,7 @@ import { DEFAULT_STEP_TASK_QUERY, isDefaultTaskQuery, stepTaskFilters } from "./
 describe("the query of a step's task table", () => {
   it("sends only what narrows or sorts, and the page", () => {
     expect(stepTaskFilters("simulation", DEFAULT_STEP_TASK_QUERY, 2)).toEqual({ step: "simulation", limit: OUTPUT_PAGE_SIZE, offset: 2 * OUTPUT_PAGE_SIZE });
+    expect(stepTaskFilters("simulation", DEFAULT_STEP_TASK_QUERY, 3, 50)).toEqual({ step: "simulation", limit: 50, offset: 150 });
   });
 
   it("sends the rule filter as one JSON parameter, only with conditions", () => {

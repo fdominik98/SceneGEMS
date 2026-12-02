@@ -24,10 +24,20 @@ CAMPAIGN_TABLES = {
     "calibration_result",
 }
 SETTING_TABLES = {"cluster_domain", "campaign_preset"}
+SAMPLE_TABLES = {"worker_node_resource_sample"}  # since revision 0020
 
 
 def test_tables():
-    assert set(Base.metadata.tables) == CLUSTER_TABLES | CAMPAIGN_TABLES | SETTING_TABLES
+    assert set(Base.metadata.tables) == CLUSTER_TABLES | CAMPAIGN_TABLES | SETTING_TABLES | SAMPLE_TABLES
+
+
+def test_resource_samples_have_no_foreign_key_and_are_found_by_time():
+    from scenegems_tool.persistence.schema import WorkerNodeResourceSampleRow
+
+    table = WorkerNodeResourceSampleRow.__table__
+    assert not table.foreign_keys
+    assert {index.name for index in table.indexes} == {"ix_worker_node_resource_sample_sampled_at"}
+    assert table.c.cpu_usage.nullable and table.c.slots_in_use.nullable and not table.c.slots.nullable
 
 
 def test_the_cluster_domain_has_one_row_at_most():

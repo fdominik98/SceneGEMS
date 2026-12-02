@@ -1,5 +1,7 @@
 """Worker nodes from their Hello and heartbeats, and their status, as the control node's registry calls them.
 
+Every Hello and heartbeat also adds a resource sample (resource_sample_store.py) in the same transaction.
+
 Status rules: a Hello or a heartbeat makes a worker node online, except that a draining worker node
 stays draining until the operator ends the drain. A worker node that has been silent too long
 becomes offline (mark_silent_worker_nodes_offline), draining or not; when it comes back it is
@@ -19,6 +21,7 @@ from scenegems_tool.persistence.clock import Clock, utc_now
 from scenegems_tool.persistence.database import transaction
 from scenegems_tool.persistence.schema import JobRow, WorkerNodeCapabilityRow, WorkerNodeComponentRow, WorkerNodeFingerprintRow, WorkerNodeRow, WorkerNodeStatus
 from scenegems_tool.persistence.stores.job_lifecycle import ACTIVE_STATES
+from scenegems_tool.persistence.stores.resource_sample_store import resource_sample
 from scenegems_tool.persistence.stores.worker_node_records import WorkerNodeRecord
 
 INSTANCE_NUMBER_LOCK = 7_365_001  # advisory lock of the transaction that gives a new worker node its instance number
@@ -47,6 +50,7 @@ class WorkerNodeStore:
             free_memory_mb=resources.free_memory_mb,
             free_disk_mb=resources.free_disk_mb,
             load_average=resources.load_average,
+            cpu_usage=resources.cpu_usage,
             last_seen_at=now,
         )
         worker_node_table = WorkerNodeRow.__table__
@@ -66,6 +70,7 @@ class WorkerNodeStore:
             session.add_all(WorkerNodeCapabilityRow(worker_node_id=hello.worker_node_id, job_type=offer.job_type, slots=offer.slots, slots_in_use=0) for offer in hello.slots)
             session.add_all(WorkerNodeComponentRow(worker_node_id=hello.worker_node_id, component=component) for component in sorted(set(hello.components)))
             session.add_all(WorkerNodeFingerprintRow(worker_node_id=hello.worker_node_id, image=image, fingerprint=fingerprint) for image, fingerprint in hello.fingerprints.items())
+            session.add(resource_sample(hello.worker_node_id, hello.worker_node_name, hello.machine, now, resources, {offer.job_type: offer.slots for offer in hello.slots}, None))
             session.flush()
             return WorkerNodeRecord.from_row(self._load(session, hello.worker_node_id))
 
@@ -80,7 +85,7 @@ class WorkerNodeStore:
         return next(number for number in count(1) if number not in taken)
 
     def heartbeat(self, worker_node_id: str, heartbeat: Heartbeat) -> Optional[WorkerNodeRecord]:
-        """Records the worker node as seen now with its resources and slot usage; None for an unknown worker node."""
+        """Records the worker node as seen now with its resources and slot usage, and their sample; None for an unknown worker node."""
         now = self._clock()
         with transaction(self._sessions) as session:
             row = self._load(session, worker_node_id, lock=True)
@@ -92,11 +97,15 @@ class WorkerNodeStore:
             row.free_memory_mb = resources.free_memory_mb
             row.free_disk_mb = resources.free_disk_mb
             row.load_average = resources.load_average
+            row.cpu_usage = resources.cpu_usage
             row.last_seen_at = now
             if row.status == WorkerNodeStatus.OFFLINE:
                 row.status = WorkerNodeStatus.ONLINE
             for capability in row.capabilities:
                 capability.slots_in_use = heartbeat.slots_in_use.get(capability.job_type, 0)
+            slots = {capability.job_type: capability.slots for capability in row.capabilities}
+            in_use = {capability.job_type: capability.slots_in_use for capability in row.capabilities}
+            session.add(resource_sample(worker_node_id, row.name, row.machine, now, resources, slots, in_use))
             session.flush()
             return WorkerNodeRecord.from_row(row)
 

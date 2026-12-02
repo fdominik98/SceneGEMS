@@ -16,6 +16,7 @@ from scenegems_tool.persistence.stores.artifact_records import ArtifactRecordSto
 from scenegems_tool.persistence.stores.calibration_store import CalibrationStore
 from scenegems_tool.persistence.stores.campaign_store import CampaignStore
 from scenegems_tool.persistence.stores.pipeline_store import PipelineStore
+from scenegems_tool.persistence.stores.resource_sample_store import ResourceSampleStore
 from scenegems_tool.persistence.stores.result_store import ResultStore
 from scenegems_tool.persistence.stores.setting_stores import CampaignPresetStore, DomainStore
 from scenegems_tool.persistence.stores.task_store import TaskStore
@@ -32,6 +33,7 @@ class AssuranceStores:
     calibrations: CalibrationStore
     domain: DomainStore
     presets: CampaignPresetStore
+    resources: ResourceSampleStore  # the worker nodes' resource samples, over an entry's run
 
     @classmethod
     def create(cls, session_factory: sessionmaker[Session], clock: Clock = utc_now) -> "AssuranceStores":
@@ -45,6 +47,7 @@ class AssuranceStores:
             calibrations=CalibrationStore(session_factory, clock),
             domain=DomainStore(session_factory, clock),
             presets=CampaignPresetStore(session_factory, clock),
+            resources=ResourceSampleStore(session_factory, clock),
         )
 
     @contextmanager

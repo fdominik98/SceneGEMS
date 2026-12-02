@@ -55,3 +55,16 @@ describe("WorkerNodeCard components and slots", () => {
     expect(screen.getByText("8/8")).toBeInTheDocument();
   });
 });
+
+describe("WorkerNodeCard CPUs", () => {
+  it("shows the CPU in use beside the load once the worker node reports it", () => {
+    const base = sampleWorkerNode({}) as { resources: Record<string, unknown> };
+    renderCard({ resources: { ...base.resources, cpu_usage: 0.374 } });
+    expect(screen.getByText("37% in use, load 0.42")).toBeInTheDocument();
+  });
+
+  it("shows the load alone for a worker node of an older release", () => {
+    renderCard({});
+    expect(screen.getByText("load 0.42")).toBeInTheDocument();
+  });
+});

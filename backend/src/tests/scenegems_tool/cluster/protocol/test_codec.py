@@ -45,6 +45,7 @@ def worker_node_frames(resources, instant):
             running_lease_ids=["l0"],
         ),
         Heartbeat(resources=resources, slots_in_use={JobType.SIMULATION: 2}, running_lease_ids=["l1", "l2"]),
+        Heartbeat(resources=resources.model_copy(update={"cpu_usage": 0.375}), slots_in_use={}, running_lease_ids=[]),
         LeaseAccept(lease_id="l1"),
         LeaseReject(lease_id="l1", reason="no free slot"),
         LeaseRenew(lease_id="l1"),

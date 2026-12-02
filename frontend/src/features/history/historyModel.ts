@@ -23,7 +23,7 @@ import { encounterTypeLabel } from "../../domain/simulation/encounterTypes";
 import { formatDuration, plural } from "../campaigns/campaignFormat";
 import { isEncounter, type VesselRole } from "../workbench/monitor/encounterPairs";
 import { WORKBENCH_PAGE_OF_STEP, type WorkbenchTarget } from "../workbench/pages/workbenchTarget";
-import { isFinalState, newerSummary, type ListViewState, type Tone } from "./campaignModel";
+import { isFinalState, newerSummary, type ListViewState, type RunInfo, type Tone } from "./campaignModel";
 import { isExploredFec } from "../../domain/designSpace/explorationResult";
 import { splitFailedRule } from "./ruleOutcomes";
 import { formatBytes } from "./task/taskFormat";
@@ -265,7 +265,19 @@ export function deleteRefusal(error: unknown): string {
 
 // The tasks of a step and their outputs
 
+/** The rows per page of a step's task table until the operator picks another (`TASK_PAGE_SIZES`). */
 export const OUTPUT_PAGE_SIZE = 20;
+export const TASK_PAGE_SIZES = [10, 20, 50, 100] as const;
+
+/** A simulation task's run as its table shows it: the run's name (else its number from 1, as the wizard counts), and its stack below. */
+export function runCell(runIndex: number | null, runs: readonly RunInfo[]): { text: string; detail: string | null; title: string } | null {
+  if (runIndex === null) {
+    return null;
+  }
+  const run = runs[runIndex];
+  const number = `Run ${runIndex + 1}`;
+  return { text: run?.name ?? number, detail: run?.stack ?? null, title: `${number} of the entry's config` };
+}
 
 /** The task has its output, so it can be loaded on its workbench page. */
 export function canOpenOutput(row: Pick<TaskRow, "artifact">): boolean {

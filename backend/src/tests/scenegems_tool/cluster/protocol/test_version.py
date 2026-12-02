@@ -22,7 +22,7 @@ def test_mismatch_message_names_both_versions_and_the_fix():
     assert "same SceneGEMS revision" in message
 
 
-def test_the_moos_ivp_mode_is_version_12():
+def test_cpu_in_use_is_version_13():
     # Version 6: slots and components in the Hello, components in the requirements, one simulation job type.
     # Version 7: the design_space_exploration job type, and list result fields stored as one artifact per item; an older worker node is refused by its version
     # Version 8: control node and worker node in the field names, the control socket path and the artifact header
@@ -30,4 +30,5 @@ def test_the_moos_ivp_mode_is_version_12():
     # Version 10: the worker node's instance number in the Welcome, which names its pooled services on the broker
     # Version 11: StartJob for an attended simulation, and a detail on JobStatus (its phase, the ports of its ground control stations)
     # Version 12: the component asv_system/moos_ivp, and the mode moos_ivp with its parameters in the simulation job's payloads
-    assert PROTOCOL_VERSION == 12
+    # Version 13: cpu_usage in a worker node's resources
+    assert PROTOCOL_VERSION == 13

@@ -3,9 +3,10 @@ import { Disclosure } from "../../components/Disclosure";
 import { describeOperatorError } from "../../domain/cluster/operatorApi";
 import type { CampaignDetail as CampaignDetailView, CampaignStep } from "../../domain/cluster/schemas";
 import { formatDateTime, plural, runDuration } from "../campaigns/campaignFormat";
-import { baseSeed, campaignProgress, isFinalState, runNames, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
+import { baseSeed, campaignProgress, isFinalState, runInfos, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
 import { EmptyState, ProgressBar, StateBadge, Tile, ToneBadge } from "./campaignParts";
 import { ConfigPanel, type ConfigVersion } from "./ConfigPanel";
+import { ResourceUsage } from "./ResourceUsage";
 import { ControlsBar } from "./ControlsBar";
 import { CoverageTable } from "./CoverageTable";
 import { DeleteEntry } from "./DeleteEntry";
@@ -181,7 +182,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
   const kind = entryKind(detail);
   const steps = entrySteps(detail);
   const step = initialStep(steps, rememberedStep);
-  const names = runNames(config.data);
+  const runs = runInfos(config.data);
+  const names = runs.map((run) => run.label);
   const seed = baseSeed(config.data);
   const isCampaign = kind === "campaign";
   const final = isFinalState(detail.actual_state);
@@ -312,11 +314,14 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
           {step === "design_space_exploration" ? (
             <ExploredFecOutputs key={step} campaignId={campaignId} fecs={detail.fecs} running={!final} onOpenTask={onOpenTask} />
           ) : (
-            <StepOutputs key={step} campaignId={campaignId} step={step} running={!final} monitored={stepMonitored(config.data, step)} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
+            <StepOutputs key={step} campaignId={campaignId} step={step} running={!final} monitored={stepMonitored(config.data, step)} runs={runs} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
           )}
         </div>
       </section>
       {isCampaign && <CoverageTable classes={detail.fecs} runNames={names} steps={steps} />}
+      <Disclosure id="campaign:machine-use" title="Machine use" hint="CPU, memory, disk and slots of the worker nodes over the run" headingLevel={3}>
+        <ResourceUsage campaignId={campaignId} running={!final} />
+      </Disclosure>
       <Disclosure id="campaign:events" title="Activity log" hint={`${events.length} ${events.length === 1 ? "event" : "events"}${feed.source === "live" ? ", live" : ""}`} headingLevel={3}>
         <EventsFeed events={events} live={feed.source === "live"} />
       </Disclosure>

@@ -23,6 +23,7 @@ stores take an optional session, so several calls commit together (store_session
     artifact_records.py   artifact records and references, expiring uploads, unreferenced artifacts for the sweep
     calibration_store.py  calibration results by stack, fingerprints and environment
     setting_stores.py     the cluster's domain configuration and its saved campaign presets
+    resource_sample_store.py  the worker nodes' resource samples per time bucket with an entry's jobs on each, and their pruning
     assurance_stores.py   all campaign and setting stores on one session factory, with a shared transaction
 """
 
@@ -57,6 +58,7 @@ from scenegems_tool.persistence.stores.campaign_store import CampaignStateConfli
 from scenegems_tool.persistence.stores.job_records import CancelOutcome, ExpiredLease, JobEventRecord, JobRecord, Lease, ResultReport, ResultStatus, SubmitOutcome
 from scenegems_tool.persistence.stores.job_store import IdempotencyKeyMismatch, JobStore, UnknownJob, UnknownWorkerNode
 from scenegems_tool.persistence.stores.pipeline_store import ENGINE_CURSOR, TERMINAL_EVENT_KINDS, CursorConflict, PipelineJobConflict, PipelineStore, UnknownPipelineJob
+from scenegems_tool.persistence.stores.resource_sample_store import MachineUse, ResourceBucket, ResourceSampleStore, WorkerNodeUse
 from scenegems_tool.persistence.stores.result_records import ClassCoverage, ClassFindings, NewRunRecord, NewVerdict, RuleFindings, RunRecord, StepFindings, VerdictRecord
 from scenegems_tool.persistence.stores.result_store import ResultStore
 from scenegems_tool.persistence.stores.setting_stores import CampaignPresetStore, ClusterDomain, DomainStore, PresetNameTaken, SavedPreset, UnknownPreset
@@ -108,12 +110,14 @@ __all__ = [
     "JobRecord",
     "JobStore",
     "Lease",
+    "MachineUse",
     "NewCalibrationResult",
     "NewTask",
     "NewRunRecord",
     "NewVerdict",
     "WorkerNodeRecord",
     "WorkerNodeStore",
+    "WorkerNodeUse",
     "OutputArtifact",
     "PipelineJobConflict",
     "PipelineJobEvent",
@@ -123,6 +127,8 @@ __all__ = [
     "ResultReport",
     "ResultStatus",
     "ResultStore",
+    "ResourceBucket",
+    "ResourceSampleStore",
     "RuleFindings",
     "RunRecord",
     "SavedPreset",
