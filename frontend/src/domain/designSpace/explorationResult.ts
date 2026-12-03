@@ -3,9 +3,10 @@ import { artifactRefSchema, type ArtifactRef } from "../cluster/schemas";
 
 /**
  * The design space exploration as the control node reports it: the result of its job (the stage
- * `explore_design_space` of the exploration case), the explored FECs and their ids. The campaign
- * gets one class with id `exploration` for the exploration itself; when it succeeds, the control node
- * adds one class per generated model, `explored/<five digit index>`.
+ * `explore_design_space` of an exploration task), the explored FECs and their ids. The campaign
+ * gets one class with id `exploration` for the exploration itself; as each of its tasks completes, the
+ * control node adds one class per generated model, `explored/<scope>.<replica>/<five digit index>`.
+ * Entries explored before 2026-12 have `explored/<five digit index>`, merged over their tasks.
  */
 
 /** The class of the exploration itself (no scenario class: it has no vessels and no verdicts). */
@@ -20,9 +21,36 @@ export function isExploredFec(fecId: string): boolean {
   return fecId.startsWith(EXPLORED_FEC_PREFIX);
 }
 
-/** The id of the FEC of a generated model: `explored/00003` for index 3. */
-export function exploredFecId(index: number): string {
-  return `${EXPLORED_FEC_PREFIX}${String(index).padStart(5, "0")}`;
+/** The id of the FEC of a generated model: `explored/0.1/00003` for index 3 of the exploration task at path `0.1`. */
+export function exploredFecId(taskPath: string, index: number): string {
+  return `${EXPLORED_FEC_PREFIX}${taskPath}/${String(index).padStart(5, "0")}`;
+}
+
+/** An exploration task as people read it: its scope and replica counted from 1. */
+export function explorationLabel(scopeIndex: number, replicaIndex: number): string {
+  return `scope ${scopeIndex + 1}, replica ${replicaIndex + 1}`;
+}
+
+/**
+ * An explored FEC's id in parts: its number and the exploration task that found it, null for the number alone an
+ * entry explored before 2026-12 has. Null for any other id.
+ */
+export function exploredFecParts(fecId: string): { number: number; exploration: string | null } | null {
+  const parts = /^explored\/(?:(\d+)\.(\d+)\/)?(\d+)$/.exec(fecId);
+  if (parts === null) {
+    return null;
+  }
+  const [, scope, replica, number] = parts;
+  return { number: Number(number), exploration: scope === undefined ? null : explorationLabel(Number(scope), Number(replica)) };
+}
+
+/** An explored FEC's id as people read it: `explored/0.1/00012` is FEC 12 of scope 1, replica 2. Any other id stays. */
+export function exploredFecLabel(fecId: string): string {
+  const parts = exploredFecParts(fecId);
+  if (parts === null) {
+    return fecId;
+  }
+  return parts.exploration === null ? `FEC ${parts.number}` : `FEC ${parts.number} of ${parts.exploration}`;
 }
 
 /**
@@ -59,13 +87,13 @@ export interface ExploredFec {
   artifact: ArtifactRef | null;
 }
 
-/** The FECs a result names with the artifacts of its `functional_scenarios`, for when the outputs are not readable. */
-export function exploredFecsOfResult(result: ExplorationResult): ExploredFec[] {
+/** The FECs the result of the exploration task at a path names, with the artifacts of its `functional_scenarios`. */
+export function exploredFecsOfResult(result: ExplorationResult, taskPath: string): ExploredFec[] {
   const artifacts = result.functional_scenarios ?? [];
   return (result.fecs ?? []).map((fec, position) => {
     const artifact = artifactRefSchema.safeParse(artifacts[position]);
     return {
-      fecId: exploredFecId(fec.index),
+      fecId: exploredFecId(taskPath, fec.index),
       index: fec.index,
       vesselCount: fec.vessel_count,
       obstacleCount: fec.obstacle_count,

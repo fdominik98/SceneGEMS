@@ -220,13 +220,13 @@ describe("the tasks of a step", () => {
   });
 
   it("targets the exploration task that found an explored FEC, with the FEC selected", () => {
-    expect(exploredFecTarget("c1", "explored/00003", { task_id: 4, path: "0.1" })).toEqual({
+    expect(exploredFecTarget("c1", { task_id: 4, path: "0.1", index: 3 })).toEqual({
       page: "designSpaceExploration",
       campaignId: "c1",
       taskId: 4,
       taskPath: "0.1",
       step: "design_space_exploration",
-      fecId: "explored/00003",
+      fecId: "explored/0.1/00003",
     });
   });
 
@@ -249,6 +249,7 @@ describe("the tasks of a step", () => {
     expect(taskTitle({ fec_id: "colregs/head_on", path: "2/1/0.3", step: "simulation" })).toEqual({ title: "3 / 2 / run 1, replica 4", fec: "head_on", detail: "colregs" });
     expect(taskTitle({ fec_id: "colregs/two/crossing", path: "1/0", step: "trajectory_generation" })).toEqual({ title: "2 / 1", fec: "crossing", detail: "colregs/two" });
     expect(taskTitle({ fec_id: "explored/00003", path: "0", step: "scene_generation" })).toEqual({ title: "1", fec: "FEC 3", detail: "explored" });
+    expect(taskTitle({ fec_id: "explored/0.1/00003", path: "0", step: "scene_generation" })).toEqual({ title: "1", fec: "FEC 3", detail: "scope 1, replica 2" });
     expect(taskTitle({ fec_id: "class-a", path: "3", step: "scene_generation" })).toEqual({ title: "4", fec: "class-a", detail: null });
   });
 

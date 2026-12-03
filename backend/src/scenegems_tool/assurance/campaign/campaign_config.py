@@ -400,8 +400,8 @@ class DesignSpaceExplorationConfig(ConfigModel):
 
     The specification is Refinery source; a scope lists `<class> = <count>` or
     `<class> = <lower>..<upper>` entries (subsystems/design_space_exploration/design_space.py).
-    Before format 4 there is one scope (scope), and every FEC found becomes a class
-    explored/<index> with the quota (1 when left out; CampaignConfig fills it in). From format 4
+    Every FEC found becomes a class explored/<scope>.<replica>/<index>. Before format 4 there is one
+    scope (scope) and every FEC has the quota (1 when left out; CampaignConfig fills it in). From format 4
     on there are 1 to MAX_EXPLORATION_SCOPES independent scopes (scopes), no two the same, each
     explored replicas times with seeds of their own, and no quota. Before format 4 the failure
     budget is each explored FEC's; from format 4 on it is the exploration's own (new tries of an
@@ -889,7 +889,7 @@ class QueueDepthCaps(ConfigModel):
         if stage in (PipelineStage.MONITOR_SCENE, PipelineStage.MONITOR_TRAJECTORIES):
             return self.monitor
         if stage == PipelineStage.EXPLORE_DESIGN_SPACE:
-            return 1  # a campaign explores once
+            return 1  # the least; the engine raises it to the cluster's slots like every cap
         return getattr(self, stage.value)
 
 

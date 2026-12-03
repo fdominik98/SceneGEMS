@@ -10,7 +10,7 @@ import { useBatchGenerationStore } from "../../../domain/sceneGeneration/batchGe
  */
 
 export interface SceneSpecificationLoad {
-  /** What the scene page calls the specification (`explored/00003`). */
+  /** What the scene page calls the specification (`explored/0.1/00003`). */
   label: string;
   /** The text, fetched when the scene page takes it. */
   text: () => Promise<string>;

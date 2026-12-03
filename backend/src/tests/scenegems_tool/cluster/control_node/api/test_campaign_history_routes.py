@@ -785,7 +785,7 @@ def seed_explored(stores, campaign_id, texts=("OS(os).\nTS(ts1).\n", "OS(os).\nT
         sha = hashlib.sha256(data).hexdigest()
         stores.artifacts.insert_if_absent(sha, "functional_scenario", len(data), "text/plain; charset=utf-8")
         found_by = [{"task_id": exploration.task_id, "path": exploration.path, "scope_index": 0, "replica_index": 0, "index": index}]
-        specs.append(explored_class_spec(index, sha, *count_instances(text), 1, found_by))
+        specs.append(explored_class_spec(0, 0, index, sha, *count_instances(text), 1, found_by))
     stores.tasks.add_classes(campaign_id, specs)
     exploration = _move(stores, exploration, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
     return exploration, specs
@@ -843,8 +843,8 @@ def test_the_exploration_tasks_are_the_rows_of_their_step_and_the_fecs_they_foun
     (row,) = response.json()
     assert (row["task_id"], row["fec_id"], row["path"], row["scope_index"], row["state"], row["valid"], row["verdict"]) == (exploration.task_id, "exploration", "0.0", 0, "complete", True, None)
     fecs = {entry["fec_id"]: entry for entry in client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json()}
-    assert sorted(fecs) == ["exploration", "explored/00000", "explored/00001"]
-    first, second = fecs["explored/00000"], fecs["explored/00001"]
+    assert sorted(fecs) == ["exploration", "explored/0.0/00000", "explored/0.0/00001"]
+    first, second = fecs["explored/0.0/00000"], fecs["explored/0.0/00001"]
     assert first["found_by"] == [{"task_id": exploration.task_id, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": 0}]
     assert (first["content_hash"], first["vessel_count"], second["vessel_count"], second["found_by"][0]["index"]) == (specs[0].content_hash, 2, 3, 1)
     assert fecs["exploration"]["found_by"] is None
@@ -863,9 +863,9 @@ def test_a_task_of_an_explored_fec_names_the_exploration_task_as_its_source(clie
     campaign_id = create_exploring(client)["campaign_id"]
     exploration, specs = seed_explored(stores, campaign_id)
     source = {"campaign_id": campaign_id, "task_id": exploration.task_id, "step": "design_space_exploration"}
-    task = _create_task(stores, campaign_id, "explored/00000", TaskStep.SCENE_GENERATION, 0, 7, input_artifact=specs[0].content_hash, input_source=source)
+    task = _create_task(stores, campaign_id, "explored/0.0/00000", TaskStep.SCENE_GENERATION, 0, 7, input_artifact=specs[0].content_hash, input_source=source)
     detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{task.task_id}").json()
-    assert (detail["fec_id"], detail["input_artifact"], detail["input_source"]) == ("explored/00000", specs[0].content_hash, source)
+    assert (detail["fec_id"], detail["input_artifact"], detail["input_source"]) == ("explored/0.0/00000", specs[0].content_hash, source)
     (row,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "scene_generation"}).json()
     assert row["input_source"] == source and "vessel_count" not in row
 

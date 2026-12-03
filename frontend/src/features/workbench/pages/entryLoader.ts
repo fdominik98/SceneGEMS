@@ -1,7 +1,7 @@
 import { readResultField } from "../../../domain/cluster/clusterJobs";
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { createFramesApi, parseFrames, runFramesFlow, type FramesPhase } from "../../../domain/cluster/framesApi";
-import { exploredFecsOfResult, parseExplorationResult, type ExplorationResult, type ExploredFec } from "../../../domain/designSpace/explorationResult";
+import { exploredFecId, exploredFecsOfResult, parseExplorationResult, type ExplorationResult, type ExploredFec } from "../../../domain/designSpace/explorationResult";
 import { OperatorApiError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import { classViewSchema, type ClassView, type PipelineStage, type TaskDetail, type TaskRunRecord } from "../../../domain/cluster/schemas";
 import { buildFramesFromTrajectoryData, parseScenarioFile } from "../../../domain/sceneGeneration/parseEvaluationDataFile";
@@ -355,14 +355,14 @@ export async function campaignFecs(client: Pick<OperatorClient, "request">, camp
 
 /**
  * The FECs an exploration task found, from the campaign's FECs (each names its finders): in the order the task found
- * them, without their artifacts (the FEC list names only their hashes). For a task whose job result is gone.
+ * them, without their artifacts (the FEC list names only their hashes) and under the ids the task's result gives them. For a task whose job result is gone.
  */
 export function exploredFecsOfTask(fecs: readonly ClassView[], taskId: number): ExploredFec[] {
   const found: ExploredFec[] = [];
   for (const fec of fecs) {
     const finder = (fec.found_by ?? []).find((entry) => entry.task_id === taskId);
     if (finder) {
-      found.push({ fecId: fec.fec_id, index: finder.index, vesselCount: fec.vessel_count, obstacleCount: fec.obstacle_count, artifact: null });
+      found.push({ fecId: exploredFecId(finder.path, finder.index), index: finder.index, vesselCount: fec.vessel_count, obstacleCount: fec.obstacle_count, artifact: null });
     }
   }
   return found.sort((a, b) => a.index - b.index);
@@ -384,7 +384,7 @@ async function loadExploration(client: LoaderClient, target: WorkbenchTarget, de
     throw new EntryEndedError("The exploration has not ended yet.", false);
   }
   // The task's result names what it found, with each FEC's artifact; without it (the job is gone) the campaign's FECs name their finders
-  const fecs = result !== null ? exploredFecsOfResult(result) : exploredFecsOfTask(await gone(() => campaignFecs(client, target.campaignId, options.signal), "The entry"), detail.task_id);
+  const fecs = result !== null ? exploredFecsOfResult(result, detail.path) : exploredFecsOfTask(await gone(() => campaignFecs(client, target.campaignId, options.signal), "The entry"), detail.task_id);
   return { step: "design_space_exploration", result, fecs, taskPath: detail.path };
 }
 

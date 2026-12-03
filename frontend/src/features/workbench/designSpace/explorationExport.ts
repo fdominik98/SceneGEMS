@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { saveBlob } from "../../../components/saveBlob";
 import type { ExploredFec } from "../../../domain/designSpace/explorationResult";
 
-/** A FEC's file name in the export: `explored/00003` is `explored_00003.problem`. */
+/** A FEC's file name in the export: `explored/0.1/00003` is `explored_0.1_00003.problem`. */
 export function fecFileName(fecId: string): string {
   return `${fecId.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "fec"}.problem`;
 }

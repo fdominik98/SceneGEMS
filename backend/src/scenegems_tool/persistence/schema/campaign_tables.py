@@ -226,9 +226,9 @@ class CampaignClassRow(Base):
     """One class (FEC) of a campaign, its content pinned by hash, with the replicas of its first step and its counts.
 
     A campaign that explores the design space has the class exploration (the exploration itself: one
-    task per scope and replica, no vessels) from its creation and gets a class explored/<index> per FEC
-    its tasks found, merged by content hash once they all ended; found_by names the exploration tasks
-    that found it.
+    task per scope and replica, no vessels) from its creation and gets a class
+    explored/<scope>.<replica>/<index> per FEC a task found as that task completes; found_by names the
+    exploration task that found it.
 
     replicas is the number of root tasks the class starts (per scope, for the exploration class). The
     counts follow the states of the class's tasks of every step (the task store updates them with every
@@ -258,7 +258,7 @@ class CampaignClassRow(Base):
     in_flight_count: Mapped[int] = mapped_column(Integer)
     state: Mapped[CampaignClassState] = mapped_column(enum_column(CampaignClassState, "state"))
     state_reason: Mapped[Optional[str]] = mapped_column(Text)
-    # An explored FEC: the exploration tasks that found it, in scope, replica and index order ({task_id, path, scope_index, replica_index, index})
+    # An explored FEC: the exploration task that found it, in a list of one ({task_id, path, scope_index, replica_index, index}); campaigns explored before 2026-12 list every task that found it
     found_by: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(utc_timestamp())
     updated_at: Mapped[datetime] = mapped_column(utc_timestamp())

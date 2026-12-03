@@ -21,7 +21,7 @@ export interface WorkbenchTarget {
   step: "design_space_exploration" | "scene_generation" | "trajectory_generation" | "simulation";
   /** Simulation outputs. */
   runRecordId?: number;
-  /** The explored FEC to select on the design space exploration page (`explored/00003`); the task is the exploration's. */
+  /** The explored FEC to select on the design space exploration page (`explored/0.1/00003`); the task is the exploration's. */
   fecId?: string;
   /** The task's path in its FEC (`2/1/0.3`), for labels; `taskId` is the control node's database id. */
   taskPath?: string;

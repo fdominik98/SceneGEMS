@@ -35,8 +35,10 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
                                            state, verdicts per run and state) and totals (fecs, fecs_open, fecs_complete, fecs_partial,
                                            fecs_abandoned, ...). The class of a design space exploration (exploration) is listed in fecs and
                                            left out of the totals
-    GET  <id>/fecs                         the FECs alone; an explored FEC (explored/<index>) names the exploration tasks that found it
-                                           (found_by: task_id, path, scope_index, replica_index, index in that task's result)
+    GET  <id>/fecs                         the FECs alone; an explored FEC (explored/<scope>.<replica>/<index>) names the exploration task
+                                           that found it (found_by, a list of one: task_id, path, scope_index, replica_index, index in that
+                                           task's result). Campaigns explored before 2026-12 have explored/<index>, each FEC with every task
+                                           that found it
     GET  <id>/tasks?step=&fec_id=&state=&parent_id=&limit=&offset=      tasks by FEC and path (with step, also in path order within
                                            it). Without step a row is the task: FEC, step, parent, path, replica, scope or run index, seed,
                                            stage, state, reason, output_artifact, input. With step (design_space_exploration,

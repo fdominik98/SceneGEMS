@@ -196,7 +196,8 @@ def verdict_counts(coverage: ClassCoverage) -> Dict[str, Dict[str, int]]:
 
 def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None, config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """A FEC with its replicas, task counts (in all; per step and state in tasks; per step planned, complete, lost, in flight and not reached
-    in steps, given the stored config), simulation verdicts per run and, for an explored FEC, the exploration tasks that found it."""
+    in steps, given the stored config), simulation verdicts per run and, for an explored FEC, the exploration task that found it
+    (every task, for a campaign explored before 2026-12)."""
     tasks = {} if coverage is None else {step.value: {state.value: count for state, count in states.items()} for step, states in coverage.tasks.items()}
     return {
         "fec_id": record.class_id,

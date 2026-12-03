@@ -109,7 +109,7 @@ How many FECs there are is known only once the exploration ran. The review there
 
 ### How a campaign that explores runs
 
-The campaign starts with one entry in its FEC list called `exploration`. It holds one design space exploration task per scope and replica, and these tasks may run on different machines. When all of them have ended, the FECs they found are merged: a FEC found by several scopes or replicas is kept once, and Campaign History says which found it. One FEC `explored/<index>` appears per FEC kept, and each runs through the later steps with the replicas of those steps. A campaign that only explores ends when the exploration does. An exploration that finds nothing ends the campaign and says why.
+The campaign starts with one entry in its FEC list called `exploration`. It holds one design space exploration task per scope and replica, and these tasks may run on different machines. As soon as one of them completes, each FEC it found appears as `explored/<scope>.<replica>/<index>` (counted from 0) and runs through the later steps with the replicas of those steps, while the other explorations still run. A FEC that several scopes or replicas find is a FEC of each, and its scenes are generated again with the same seeds, so let the scopes not overlap. A campaign that only explores ends when its last exploration does. An exploration that finds nothing says why, and the campaign ends when none of them finds anything.
 
 ## Input
 
@@ -161,7 +161,7 @@ A task is one step applied to one input: the scene generation of one FEC, the tr
 
 | Step | A replica is | Note |
 |------|--------------|------|
-| Design space exploration | The exploration of a scope again | A FEC found twice is kept once |
+| Design space exploration | The exploration of a scope again | A FEC found twice is a FEC of each replica |
 | Scene generation | Another scene of the FEC | Each scene gets its own trajectory generation tasks |
 | Trajectory generation | Another trajectory set of the scene | The straight generator draws no random numbers, so its replicas come out the same |
 | Simulation | Another simulation of a run on a trajectory set | Where the seed does not change a stack's result, every replica gives the same one |

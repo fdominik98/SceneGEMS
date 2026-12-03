@@ -24,7 +24,7 @@ import { formatDuration, plural } from "../campaigns/campaignFormat";
 import { isEncounter, type VesselRole } from "../workbench/monitor/encounterPairs";
 import { WORKBENCH_PAGE_OF_STEP, type WorkbenchTarget } from "../workbench/pages/workbenchTarget";
 import { isFinalState, newerSummary, type ListViewState, type RunInfo, type Tone } from "./campaignModel";
-import { isExploredFec } from "../../domain/designSpace/explorationResult";
+import { exploredFecId, exploredFecParts, explorationLabel, isExploredFec } from "../../domain/designSpace/explorationResult";
 import { splitFailedRule } from "./ruleOutcomes";
 import { formatBytes } from "./task/taskFormat";
 
@@ -302,9 +302,9 @@ export function outputTarget(campaignId: string, row: Pick<TaskRow, "task_id" | 
   };
 }
 
-/** The workbench target of an explored FEC: the exploration task that found it first, with the FEC selected. */
-export function exploredFecTarget(campaignId: string, fecId: string, finder: { task_id: number; path: string }): WorkbenchTarget {
-  return { page: "designSpaceExploration", campaignId, taskId: finder.task_id, taskPath: finder.path, step: "design_space_exploration", fecId };
+/** The workbench target of an explored FEC: an exploration task that found it, with the FEC selected under the id it has there. */
+export function exploredFecTarget(campaignId: string, finder: Pick<FecFinder, "task_id" | "path" | "index">): WorkbenchTarget {
+  return { page: "designSpaceExploration", campaignId, taskId: finder.task_id, taskPath: finder.path, step: "design_space_exploration", fecId: exploredFecId(finder.path, finder.index) };
 }
 
 export interface OutputFlag {
@@ -350,8 +350,9 @@ export function taskTitle(row: Pick<TaskRow, "fec_id" | "path" | "step">): { tit
   if (folder === "scenario") {
     return { title, fec: name, detail: "scenario given as content" };
   }
-  if (folder === "explored") {
-    return { title, fec: `FEC ${Number(name)}`, detail: "explored" };
+  const explored = exploredFecParts(row.fec_id);
+  if (explored !== null) {
+    return { title, fec: `FEC ${explored.number}`, detail: explored.exploration ?? "explored" };
   }
   const last = name.lastIndexOf("/");
   return last === -1 ? { title, fec: name, detail: folder || null } : { title, fec: name.slice(last + 1), detail: `${folder}/${name.slice(0, last)}` };
@@ -585,12 +586,12 @@ export function findingsParts(findings: Findings): string[] {
   return parts;
 }
 
-/** The explored FECs among an entry's FECs, in the order of their numbers. */
-export function mergedFecs(fecs: readonly ClassView[]): ClassView[] {
+/** The explored FECs among an entry's FECs, by exploration task and number. */
+export function exploredFecs(fecs: readonly ClassView[]): ClassView[] {
   return fecs.filter((fec) => isExploredFec(fec.fec_id)).sort((a, b) => a.fec_id.localeCompare(b.fec_id, undefined, { numeric: true }));
 }
 
-/** How many FECs each exploration task found, by task id: a FEC several tasks found counts for each of them. */
+/** How many FECs each exploration task found, by task id (an entry explored before 2026-12 counts a FEC for every task that found it). */
 export function fecsFoundByTask(fecs: readonly ClassView[]): Map<number, number> {
   const found = new Map<number, number>();
   for (const fec of fecs) {
@@ -603,7 +604,7 @@ export function fecsFoundByTask(fecs: readonly ClassView[]): Map<number, number>
 
 /** An exploration task that found a FEC, as people read it: its scope and replica counted from 1. */
 export function finderLabel(finder: Pick<FecFinder, "scope_index" | "replica_index">): string {
-  return `scope ${finder.scope_index + 1}, replica ${finder.replica_index + 1}`;
+  return explorationLabel(finder.scope_index, finder.replica_index);
 }
 
 /** What the outputs checkbox says beside it: how many outputs the export would carry and how large they are as stored. */

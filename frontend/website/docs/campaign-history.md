@@ -113,9 +113,9 @@ Below are sections like those of the entry:
 
 ### The exploration tab
 
-The tab of the design space exploration has two tables. The first lists the **exploration tasks**, one per scope and replica, with the seed, the state and why the task stopped (its scope was exhausted, or it reached its limit of FECs or its time limit), its tries, its runtime and how many FECs it found. The second lists the **FECs found**, merged over all exploration tasks: a FEC that several tasks found is one FEC, and **Found by** names every task that found it.
+The tab of the design space exploration has two tables. The first lists the **exploration tasks**, one per scope and replica, with the seed, the state and why the task stopped (its scope was exhausted, or it reached its limit of FECs or its time limit), its tries, its runtime and how many FECs it found. The second lists the **FECs found** as the tasks complete; **Found by** names the task. A FEC that several tasks found is a FEC of each. Entries explored before December 2026 merged them: there it is one FEC, and **Found by** names every task that found it.
 
-**Open in workbench** on a task shows that exploration on the Design Space Exploration page; on a FEC it shows the exploration of the first task that found it, with the FEC selected. **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `explored/00003`. The step has no monitor, so there are no findings.
+**Open in workbench** on a task shows that exploration on the Design Space Exploration page; on a FEC it shows the exploration of the task that found it, with the FEC selected. **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `explored/0.0/00003`. The step has no monitor, so there are no findings.
 
 ### Exporting an entry
 

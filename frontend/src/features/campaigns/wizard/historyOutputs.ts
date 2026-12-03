@@ -11,7 +11,7 @@ import type { CampaignStep, ClassView, TaskState } from "../../../domain/cluster
 export interface PickableOutput {
   fec_id: string;
   step: CampaignStep;
-  /** The task that made the output; null for an explored FEC (the tasks that found it are its `found_by`). */
+  /** The task that made the output; null for an explored FEC (the task that found it is its `found_by`). */
   task_id: number | null;
   /** The task's path in its FEC (`2/1/0.3`); null for an explored FEC. */
   path: string | null;
@@ -70,7 +70,7 @@ export function pickableOfFec(fec: ClassView): PickableOutput {
   };
 }
 
-/** The explored FECs among an entry's FECs, in index order. */
+/** The explored FECs among an entry's FECs, by exploration task and index. */
 export function exploredFecs(fecs: readonly ClassView[]): ClassView[] {
   return fecs.filter((fec) => fec.fec_id.startsWith(EXPLORED_PREFIX)).sort((a, b) => a.fec_id.localeCompare(b.fec_id, undefined, { numeric: true }));
 }

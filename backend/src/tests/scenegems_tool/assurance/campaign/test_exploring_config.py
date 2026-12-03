@@ -141,13 +141,13 @@ def test_the_runs_of_an_exploring_campaign_that_simulates_are_resolved_at_creati
     assert len(validate_campaign_config(campaign_config_from_dict(config)).runs) == 1
 
 
-def test_explored_classes_are_numbered_and_take_the_sections_quota_alone_before_format_4():
+def test_explored_classes_name_their_exploration_and_take_the_sections_quota_alone_before_format_4():
     config = campaign_config_from_dict(exploring(section={**SECTION, "quota": 4, "failure_budget": "unlimited"}))
     assert explored_replicas(config) == 4
-    spec = explored_class_spec(12, "b" * 64, 3, 1, explored_replicas(config))
-    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.replicas) == ("explored/00012", "b" * 64, 3, 1, 4), "no FEC has a failure budget"
-    assert explored_class_id(0) == "explored/00000" and explored_class_id(123456) == "explored/123456"
-    assert is_explored_class("explored/00000") and not is_explored_class(EXPLORATION_CLASS_ID) and not is_explored_class("2vessel_0obstacle_scenarios/fec0")
+    spec = explored_class_spec(1, 2, 12, "b" * 64, 3, 1, explored_replicas(config))
+    assert (spec.class_id, spec.content_hash, spec.vessel_count, spec.obstacle_count, spec.replicas) == ("explored/1.2/00012", "b" * 64, 3, 1, 4), "no FEC has a failure budget"
+    assert explored_class_id(0, 0, 0) == "explored/0.0/00000" and explored_class_id(19, 99, 123456) == "explored/19.99/123456"
+    assert is_explored_class("explored/0.0/00000") and is_explored_class("explored/00000") and not is_explored_class(EXPLORATION_CLASS_ID) and not is_explored_class("2vessel_0obstacle_scenarios/fec0")
 
 
 def test_from_format_4_on_the_failure_budget_is_the_explorations_own_tries():
@@ -180,7 +180,7 @@ def test_a_format_4_exploration_is_pinned_by_every_scope_and_its_fecs_take_its_r
     assert (spec.class_id, spec.replicas) == (EXPLORATION_CLASS_ID, 3), "the exploration starts its replicas per scope"
     assert validated.tasks_planned == {CampaignStep.DESIGN_SPACE_EXPLORATION: 6}
     assert spec.content_hash == explorations_hash(SPECIFICATION, ["A = 1, B = 0..2", "A = 2"]) != exploration_hash(SPECIFICATION, "A = 1, B = 0..2")
-    explored = explored_class_spec(0, "c" * 64, 2, 0, explored_replicas(validated.config))
+    explored = explored_class_spec(0, 0, 0, "c" * 64, 2, 0, explored_replicas(validated.config))
     assert explored.replicas == 1, "an explored FEC starts the replicas of the step after the exploration, not the exploration's"
     with_scenes = campaign_config_from_dict(exploring(format=4, section=section, scene_generation={"replicas": 5}))
     assert explored_replicas(with_scenes) == 5

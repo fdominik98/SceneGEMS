@@ -50,10 +50,12 @@ Desired and actual states:
     complete every class complete, partial or abandoned: actual completed
 
 A campaign that explores the design space starts with the class exploration alone: one task per
-scope and replica, under the exploration's cap, which follows the cluster's slots. Once every
-exploration task has ended the class closes and the task machine merges the FECs they found by
-content hash into one class each (explored/<n>, found_by); from the next tick on their root tasks
-start like any other class's. While the exploration class is open nothing else starts.
+scope and replica, under the exploration's cap, which follows the cluster's slots. When one of
+them completes, its FECs join the campaign in the same tick, a class each
+(explored/<scope>.<replica>/<index>, found_by), and their root tasks start like any other class's
+while the other explorations still run. Exploration tasks start before any other root task, and
+max_tasks keeps room for those that have not started. The class exploration closes once every
+exploration task has ended.
 
 Stop conditions of the config (max tasks of the first step, max failed verdicts, max duration) set
 the desired state to draining, with a note event giving the reason. max_tasks counts the root
@@ -78,7 +80,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Awaitable, Callable, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set
+from typing import Any, Awaitable, Callable, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
 import anyio
 from sqlalchemy.orm import Session
@@ -89,7 +91,7 @@ from scenegems_tool.assurance.pipeline.coverage_controller import Backpressure, 
 from scenegems_tool.assurance.pipeline.engine_leadership import EngineLeadership, LeadershipLost
 from scenegems_tool.assurance.pipeline.payload_builder import required_fingerprints
 from scenegems_tool.assurance.pipeline.pipeline_queries import UNFINISHED_JOB_STATES, delete_intent, job_id_by_key, pin_fingerprints, task_states, unfinished_jobs_of_final_tasks
-from scenegems_tool.assurance.pipeline.stage_graph import JOB_STAGES, JobNeed
+from scenegems_tool.assurance.pipeline.stage_graph import JOB_STAGES, JobNeed, TaskSpec
 from scenegems_tool.assurance.pipeline.task_machine import StepOutbox, TaskMachine
 from scenegems_tool.cluster.fingerprints.comparison import find_mismatches
 from scenegems_tool.cluster.protocol.jobs import JobSubmission, JobType
@@ -516,15 +518,15 @@ class PipelineEngine:
         by_id = {task.task_id: task for task in ready}
         if not all(self._complete(machine, session, by_id[task_id]) for task_id in decision.complete):
             return False
+        explores = class_id == EXPLORATION_CLASS_ID and context.graph.explores
+        if explores:
+            machine.add_explored(context)
         if decision.close is not None:
-            merged = None
-            if class_id == EXPLORATION_CLASS_ID and context.graph.explores:
-                merged = machine.merge_explored(context)
             self.stores.tasks.set_class_state(campaign_id, class_id, decision.close, decision.reason, session=session)
             kind = CLASS_EVENT_KINDS[decision.close]
             detail: Dict[str, Any] = {"reason": decision.reason}
-            if merged is not None:
-                detail["fecs"] = merged
+            if explores:
+                detail["fecs"] = self.stores.tasks.count_explored(campaign_id, session=session)
             self._event(session, campaign_id, kind, detail, class_id)
         return True
 
@@ -620,25 +622,30 @@ class PipelineEngine:
         return slots
 
     def _start_tasks(self, machine: TaskMachine, session: Session, context: CampaignContext, queued, worker_nodes: Sequence[WorkerNodeAvailability] = ()) -> None:
-        """Starts the next root tasks of the open classes under backpressure, max_tasks and the per-tick limit."""
+        """Starts the next root tasks of the open classes under backpressure, max_tasks and the per-tick limit: the exploration's first, then those of the FECs."""
+        graph = context.graph
         classes = self.stores.tasks.list_classes(context.campaign_id, [CampaignClassState.OPEN], session=session)
-        exploring = [record for record in classes if record.class_id == EXPLORATION_CLASS_ID] if context.graph.explores else []
-        if exploring:
-            classes = exploring  # the campaign's other classes come from the exploration
-        first_stage = context.graph.first_stage(EXPLORATION_CLASS_ID if exploring else None)
-        if first_stage is None:
-            return  # the campaign only explores, and the exploration has run
+        exploring = [record for record in classes if record.class_id == EXPLORATION_CLASS_ID] if graph.explores else []
+        fecs = [record for record in classes if record not in exploring]
         # The caps follow the cluster as it is now: a config's numbers are from when it was written, and worker nodes join and leave
         caps = ClusterCaps(context.config.resources.queue_depth, self._stage_slots(context, worker_nodes))
-        backpressure = Backpressure(caps, dict(queued), first_stage)
-        room = min(backpressure.room_for_new_tasks(), self.settings.max_new_tasks_per_tick)
         started = self.stores.tasks.started_roots(context.campaign_id, session=session)
+        limit = self.settings.max_new_tasks_per_tick
         max_tasks = context.config.max_tasks  # root tasks; max_cases before format 4, where each was a case
-        if max_tasks is not None:
-            room = min(room, max_tasks - sum(started.values()))
-        if room <= 0:
-            return
-        planned = plan_root_tasks(classes, lambda record: context.graph.roots(record.class_id, record.replicas), started, room)
+        left = None if max_tasks is None else max_tasks - sum(started.values())
+        planned: List[Tuple[str, TaskSpec]] = []
+        for group, stage in ((exploring, graph.first_stage(EXPLORATION_CLASS_ID)), (fecs, graph.first_stage())):
+            if not group or stage is None:
+                continue
+            room = min(Backpressure(caps, dict(queued), stage).room_for_new_tasks(), limit - len(planned))
+            if left is not None:
+                room = min(room, left - len(planned))
+            if room > 0:
+                planned += plan_root_tasks(group, lambda record: graph.roots(record.class_id, record.replicas), started, room)
+            if left is not None and group is exploring:
+                # max_tasks keeps room for the explorations that wait for a slot: the FECs found so far do not take it
+                waiting = sum(len(graph.roots(record.class_id, record.replicas)) - started.get(record.class_id, 0) for record in exploring)
+                left -= max(0, waiting - len(planned))
         machine.start_roots(context, planned)
 
     # Submissions

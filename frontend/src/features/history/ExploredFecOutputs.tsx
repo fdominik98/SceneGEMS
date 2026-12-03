@@ -7,7 +7,7 @@ import { artifactText } from "../workbench/pages/inputSpecification";
 import { sendToScenePage } from "../workbench/pages/sceneSpecificationHandoff";
 import { openInWorkbench } from "../workbench/pages/workbenchTarget";
 import { EmptyState, ToneBadge } from "./campaignParts";
-import { exploredFecTarget, fecsFoundByTask, finderLabel, mergedFecs, OUTPUT_PAGE_SIZE, outputTarget, runtimeText, TASK_STATE_LABELS, TASK_STATE_TONES } from "./historyModel";
+import { exploredFecs, exploredFecTarget, fecsFoundByTask, finderLabel, OUTPUT_PAGE_SIZE, outputTarget, runtimeText, TASK_STATE_LABELS, TASK_STATE_TONES } from "./historyModel";
 import { DEFAULT_STEP_TASK_QUERY, useStepTasks } from "./useHistoryData";
 
 const STEP = "design_space_exploration";
@@ -72,15 +72,16 @@ export interface ExploredFecOutputsProps {
 
 /**
  * The design space exploration of an entry: its exploration tasks (one per scope and replica, with
- * seed, tries, the FECs each found and why it stopped) and the FECs they found merged into one
- * list, each with the tasks that found it and the way onto the exploration page (the FEC selected)
- * and the scene page (its text in the specification editor). The step has no monitor.
+ * seed, tries, the FECs each found and why it stopped) and the FECs they found in one list, each
+ * with the task that found it (every one, for an entry explored before 2026-12, whose FECs were
+ * merged) and the way onto the exploration page (the FEC selected) and the scene page (its text in
+ * the specification editor). The step has no monitor.
  */
 export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: ExploredFecOutputsProps) {
   const client = useOperatorClient();
   const query = useStepTasks(campaignId, STEP, 0, OUTPUT_PAGE_SIZE, DEFAULT_STEP_TASK_QUERY, running);
   const rows = query.data?.items ?? [];
-  const merged = mergedFecs(fecs);
+  const explored = exploredFecs(fecs);
   const found = fecsFoundByTask(fecs);
 
   if (query.isLoading) {
@@ -122,8 +123,8 @@ export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: Ex
           {total > rows.length && <p className="meta">The first {rows.length} of {plural(total, "exploration task")}.</p>}
         </>
       )}
-      <h4 className="history-step-title">FECs found: {merged.length}</h4>
-      {merged.length === 0 ? (
+      <h4 className="history-step-title">FECs found: {explored.length}</h4>
+      {explored.length === 0 ? (
         <EmptyState title="No FECs yet">
           <p className="meta">{running ? "They appear here as exploration tasks end." : "The exploration found no FEC."}</p>
         </EmptyState>
@@ -135,14 +136,14 @@ export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: Ex
                 <th>FEC</th>
                 <th>Vessels</th>
                 <th>Obstacles</th>
-                <th title="The exploration tasks that found the FEC; the first one names it">Found by</th>
+                <th title="The exploration task that found the FEC; one found by several tasks is a FEC of each">Found by</th>
                 <th>
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {merged.map((fec) => {
+              {explored.map((fec) => {
                 const finders = fec.found_by ?? [];
                 return (
                   <tr key={fec.fec_id}>
@@ -168,7 +169,7 @@ export function ExploredFecOutputs({ campaignId, fecs, running, onOpenTask }: Ex
                       <button
                         type="button"
                         disabled={finders.length === 0}
-                        onClick={() => finders[0] && openInWorkbench(exploredFecTarget(campaignId, fec.fec_id, finders[0]))}
+                        onClick={() => finders[0] && openInWorkbench(exploredFecTarget(campaignId, finders[0]))}
                         title="Show the exploration on the Design Space Exploration page with this FEC selected"
                       >
                         Open in workbench

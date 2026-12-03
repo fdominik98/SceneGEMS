@@ -7,7 +7,6 @@ import { pickableOfFec, pickableOfTask } from "./historyOutputs";
 import {
   baseName,
   configRefOf,
-  exploredFecLabel,
   itemFromOutput,
   itemFromUpload,
   itemsFromOutputs,
@@ -178,10 +177,9 @@ describe("functional scenarios from the FECs an exploration found", () => {
   const fec = (overrides: Record<string, unknown> = {}) => pickableOfFec(classViewSchema.parse(sampleClass({ fec_id: "explored/00012", content_hash: "a".repeat(64), state: "complete", ...overrides })));
   const FEC = fec();
 
-  it("reads an explored FEC's id as a number", () => {
-    expect(exploredFecLabel("explored/00012")).toBe("FEC 12");
-    expect(exploredFecLabel("explored/00000")).toBe("FEC 0");
-    expect(exploredFecLabel("2vessel/head_on")).toBe("2vessel/head_on");
+  it("names a scenario by the exploration that found its FEC, so two explorations' FECs stay apart", () => {
+    const scenario = scenarioFromOutput("Two vessels", "x1", fec({ fec_id: "explored/0.1/00012" }), []);
+    expect(scenario).toMatchObject({ name: "Two vessels FEC 12 of scope 1, replica 2", source: { fec_id: "explored/0.1/00012" } });
   });
 
   it("makes a scenario with the entry's name and its source", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeExploration, exploredFecId, exploredFecsOfResult, isExplorationFec, isExploredFec, parseExplorationResult } from "./explorationResult";
+import { describeExploration, exploredFecId, exploredFecLabel, exploredFecParts, exploredFecsOfResult, isExplorationFec, isExploredFec, parseExplorationResult } from "./explorationResult";
 
 const RESULT = {
   stop_reason: "cap_reached",
@@ -18,7 +18,8 @@ const RESULT = {
 
 describe("the exploration's result", () => {
   it("names the classes of the exploration and of its models", () => {
-    expect(exploredFecId(3)).toBe("explored/00003");
+    expect(exploredFecId("0.1", 3)).toBe("explored/0.1/00003");
+    expect(isExploredFec("explored/0.1/00003")).toBe(true);
     expect(isExploredFec("explored/00003")).toBe(true);
     expect(isExploredFec("exploration")).toBe(false);
     expect(isExplorationFec("exploration")).toBe(true);
@@ -30,11 +31,20 @@ describe("the exploration's result", () => {
     expect(parseExplorationResult(null)).toBeNull();
   });
 
+  it("reads an explored FEC's id as its number and the exploration that found it", () => {
+    expect(exploredFecParts("explored/0.1/00012")).toEqual({ number: 12, exploration: "scope 1, replica 2" });
+    expect(exploredFecParts("explored/00012")).toEqual({ number: 12, exploration: null });
+    expect(exploredFecParts("exploration")).toBeNull();
+    expect(exploredFecLabel("explored/10.0/00012")).toBe("FEC 12 of scope 11, replica 1");
+    expect(exploredFecLabel("explored/00000")).toBe("FEC 0");
+    expect(exploredFecLabel("2vessel/head_on")).toBe("2vessel/head_on");
+  });
+
   it("lists the FECs a result names with their artifacts", () => {
-    const fecs = exploredFecsOfResult(parseExplorationResult(RESULT)!);
+    const fecs = exploredFecsOfResult(parseExplorationResult(RESULT)!, "0.1");
     expect(fecs.map((fec) => [fec.fecId, fec.vesselCount, fec.obstacleCount, fec.artifact?.sha256 ?? null])).toEqual([
-      ["explored/00000", 2, 0, "a".repeat(64)],
-      ["explored/00001", 3, 1, null],
+      ["explored/0.1/00000", 2, 0, "a".repeat(64)],
+      ["explored/0.1/00001", 3, 1, null],
     ]);
   });
 

@@ -22,7 +22,7 @@ export type LimitedStep = "exploration" | "scenes" | "trajectories" | "runs";
 /** What the replicas of a step do. */
 export const REPLICA_TIPS: Record<LimitedStep, string> = {
   exploration:
-    "The replicas of the design space exploration task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is kept once. Replicas may run on different machines.",
+    "The replicas of the design space exploration task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is a FEC of each, and its later tasks run twice. The later steps start for the FECs of a replica as soon as it ends. Replicas may run on different machines.",
   scenes:
     "The replicas of the scene generation task of each FEC: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, and none waits for another. Replicas may run on different machines.",
   trajectories:

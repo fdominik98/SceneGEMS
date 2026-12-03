@@ -133,8 +133,8 @@ describe("the design space exploration on the workbench", () => {
     expect(shown.running).toBeNull();
     expect(shown.result?.stop_reason).toBe("exhausted");
     expect(shown.fecs.map((fec) => [fec.fecId, fec.vesselCount, fec.obstacleCount, fec.artifact?.sha256])).toEqual([
-      ["explored/00000", 2, 0, FEC_SHA],
-      ["explored/00001", 2, 1, FEC_SHA],
+      ["explored/0.0/00000", 2, 0, FEC_SHA],
+      ["explored/0.0/00001", 2, 1, FEC_SHA],
     ]);
     expect(useExplorationPageStore.getState().loaded).toMatchObject({ page: "designSpaceExploration", campaignId: "wb1", taskId: 1, step: "design_space_exploration", taskPath: "0.0" });
     expect(useExplorationPageStore.getState().status).toBe("shown");
@@ -162,8 +162,8 @@ describe("the design space exploration on the workbench", () => {
   it("opens an entry of Campaign History with the FEC it names selected", async () => {
     const controlNode = fakeControlNode();
     const driver = new WorkbenchJobDriver(() => access(controlNode.client));
-    await driver.openTarget({ page: "designSpaceExploration", campaignId: "wb1", taskId: 1, step: "design_space_exploration", taskPath: "0.0", fecId: "explored/00001" });
-    expect(useExplorationStore.getState().selectedFecId).toBe("explored/00001");
+    await driver.openTarget({ page: "designSpaceExploration", campaignId: "wb1", taskId: 1, step: "design_space_exploration", taskPath: "0.0", fecId: "explored/0.0/00001" });
+    expect(useExplorationStore.getState().selectedFecId).toBe("explored/0.0/00001");
     expect(useExplorationPageStore.getState().loaded?.fecId).toBeUndefined();
   });
 

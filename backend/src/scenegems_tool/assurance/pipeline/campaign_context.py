@@ -22,7 +22,7 @@ class CampaignContext:
     builder: PayloadBuilder
     content_hashes: Dict[str, str] = field(default_factory=dict)  # class id to the content hash the campaign pinned
     explored: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # explored class id to the reference of its functional scenario artifact
-    found_by: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # explored class id to the exploration tasks that found it
+    found_by: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # explored class id to the exploration task that found it (every one, before 2026-12)
 
     @property
     def campaign_id(self) -> str:
@@ -44,7 +44,7 @@ class CampaignContext:
     def task_input(self, class_id: str) -> Tuple[Optional[str], Optional[Dict]]:
         """What a new root task of the class records as its input: (input_artifact, input_source); (None, None) for a catalog class and for an exploration task.
 
-        An explored FEC's source is the first exploration task that found it.
+        An explored FEC's source is the exploration task that found it (the first, for a campaign explored before 2026-12).
         """
         if is_explored_class(class_id):
             source = None

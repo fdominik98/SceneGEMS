@@ -1,8 +1,8 @@
-"""The merge of the FECs a campaign's exploration tasks found: by content hash, numbered in scope, replica and index order, each with every task that found it."""
+"""The FECs an exploration task found: one each in index order, named by the task's scope and replica, with the task as its finder."""
 
-from scenegems_tool.assurance.pipeline.explored_fecs import ExplorationResult, ExploredFec, FoundFec, merge_explored
+from scenegems_tool.assurance.pipeline.explored_fecs import ExplorationResult, ExploredFec, FoundFec, explored_fecs_of
 
-A, B, C = "a" * 64, "b" * 64, "c" * 64
+A, B = "a" * 64, "b" * 64
 
 
 def fec(sha256: str, index: int, vessels: int = 2, obstacles: int = 0) -> FoundFec:
@@ -23,30 +23,17 @@ def test_a_found_fec_reads_back_equal_from_its_json():
     assert found.to_json() == {"sha256": A, "vessel_count": 4, "obstacle_count": 1, "index": 3}
 
 
-def test_one_task_keeps_its_fecs_in_the_order_it_found_them():
-    merged = merge_explored([result(5, 0, 0, fec(B, 1), fec(A, 0))])
-    assert [(item.number, item.sha256) for item in merged] == [(0, A), (1, B)]
-    assert merged[0].found_by == (finder(5, 0, 0, 0),)
+def test_a_task_keeps_its_fecs_in_the_order_it_found_them():
+    explored = explored_fecs_of(result(5, 2, 1, fec(B, 1, 3, 1), fec(A, 0)))
+    assert explored == [
+        ExploredFec(scope_index=2, replica_index=1, index=0, sha256=A, vessel_count=2, obstacle_count=0, found_by=(finder(5, 2, 1, 0),)),
+        ExploredFec(scope_index=2, replica_index=1, index=1, sha256=B, vessel_count=3, obstacle_count=1, found_by=(finder(5, 2, 1, 1),)),
+    ]
 
 
-def test_a_fec_two_tasks_found_is_one_class_with_both_finders():
-    merged = merge_explored([result(7, 1, 0, fec(A, 0), fec(C, 1)), result(6, 0, 0, fec(B, 0), fec(A, 1))])
-    assert [item.sha256 for item in merged] == [B, A, C], "scope 0 first, whatever order the tasks come in"
-    shared = merged[1]
-    assert shared == ExploredFec(number=1, sha256=A, vessel_count=2, obstacle_count=0, found_by=(finder(6, 0, 0, 1), finder(7, 1, 0, 0)))
+def test_a_fec_found_twice_stays_two_fecs():
+    assert [(found.index, found.sha256) for found in explored_fecs_of(result(1, 0, 0, fec(A, 0), fec(A, 1)))] == [(0, A), (1, A)]
 
 
-def test_replicas_of_a_scope_are_numbered_before_the_next_scope():
-    merged = merge_explored([result(3, 1, 0, fec(C, 0)), result(2, 0, 1, fec(B, 0)), result(1, 0, 0, fec(A, 0))])
-    assert [item.sha256 for item in merged] == [A, B, C]
-    assert [item.number for item in merged] == [0, 1, 2]
-
-
-def test_a_fec_keeps_the_counts_of_its_first_finder():
-    merged = merge_explored([result(1, 0, 0, fec(A, 0, 3, 1)), result(2, 1, 0, fec(A, 0, 9, 9))])
-    assert [(item.vessel_count, item.obstacle_count) for item in merged] == [(3, 1)]
-
-
-def test_no_result_or_only_empty_results_merge_to_nothing():
-    assert merge_explored([]) == []
-    assert merge_explored([result(1, 0, 0), result(2, 1, 0)]) == []
+def test_a_task_that_found_nothing_has_no_fec():
+    assert explored_fecs_of(result(1, 0, 0)) == []

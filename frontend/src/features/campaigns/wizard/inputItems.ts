@@ -1,6 +1,7 @@
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { pathLabel } from "../../../domain/cluster/historyApi";
 import type { ArtifactRef, CampaignStep } from "../../../domain/cluster/schemas";
+import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
 import type { PickableOutput } from "./historyOutputs";
 import { newEntryId, UPLOAD_LIFETIME_MS, type InputItemDraft, type ScenarioFileDraft } from "./wizardState";
 
@@ -89,12 +90,6 @@ export function itemFromOutput(entryName: string, campaignId: string, step: Camp
     source: { campaign_id: campaignId, task_id: output.task_id, step },
     uploadedAt: null,
   };
-}
-
-/** An explored FEC's id as people read it: `explored/00012` is FEC 12. */
-export function exploredFecLabel(fecId: string): string {
-  const digits = /^explored\/0*(\d+)$/.exec(fecId);
-  return digits ? `FEC ${digits[1]}` : fecId;
 }
 
 /**

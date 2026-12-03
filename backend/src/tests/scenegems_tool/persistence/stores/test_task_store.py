@@ -348,18 +348,18 @@ def test_the_explored_fecs_are_listed_in_index_order_with_their_artifact_and_fin
     for index, text in enumerate(texts):
         sha = sha256_of(text.decode("utf-8"))
         stores.artifacts.insert_if_absent(sha, "functional_scenario", len(text), "text/plain; charset=utf-8")
-        spec = make_class_spec(f"explored/{index:05d}", replicas=1, vessels=2 + index)
+        spec = make_class_spec(f"explored/0.0/{index:05d}", replicas=1, vessels=2 + index)
         specs.append(type(spec)(**{**spec.__dict__, "content_hash": sha, "found_by": [{"task_id": 9, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": index}]}))
     assert stores.tasks.list_explored(campaign.campaign_id) == [] and stores.tasks.count_explored(campaign.campaign_id) == 0
     stores.tasks.add_classes(campaign.campaign_id, specs)
     explored = stores.tasks.list_explored(campaign.campaign_id)
     assert [(entry.record.class_id, entry.record.vessel_count, entry.artifact.kind, entry.artifact.size_bytes) for entry in explored] == [
-        ("explored/00000", 2, "functional_scenario", len(texts[0])),
-        ("explored/00001", 3, "functional_scenario", len(texts[1])),
+        ("explored/0.0/00000", 2, "functional_scenario", len(texts[0])),
+        ("explored/0.0/00001", 3, "functional_scenario", len(texts[1])),
     ]
     assert [entry.found_by[0]["index"] for entry in explored] == [0, 1]
     assert stores.tasks.count_explored(campaign.campaign_id) == 2
-    assert [entry.record.class_id for entry in stores.tasks.list_explored(campaign.campaign_id, limit=1, offset=1)] == ["explored/00001"]
+    assert [entry.record.class_id for entry in stores.tasks.list_explored(campaign.campaign_id, limit=1, offset=1)] == ["explored/0.0/00001"]
 
 
 def test_the_exploration_tasks_are_the_outputs_of_their_own_step_alone(stores, campaign):

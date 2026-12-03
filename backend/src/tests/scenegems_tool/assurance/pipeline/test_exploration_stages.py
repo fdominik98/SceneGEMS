@@ -45,7 +45,7 @@ def test_the_exploration_tasks_start_at_the_exploration_and_the_other_tasks_at_t
     assert graph.explores and graph.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION
     assert graph.task_steps == (CampaignStep.SCENE_GENERATION, CampaignStep.TRAJECTORY_GENERATION) and graph.first_task_step == CampaignStep.SCENE_GENERATION
     assert graph.first_stage(EXPLORATION_CLASS_ID) == EXPLORE
-    assert graph.first_stage("explored/00000") == graph.first_stage() == PipelineStage.GENERATE_SCENE
+    assert graph.first_stage("explored/0.0/00000") == graph.first_stage() == PipelineStage.GENERATE_SCENE
     assert graph.stage_needs(EXPLORE) == [(JobType.DESIGN_SPACE_EXPLORATION, ("design_space_exploration",))]
     assert graph.runs == ()  # no simulation step
 
@@ -53,7 +53,7 @@ def test_the_exploration_tasks_start_at_the_exploration_and_the_other_tasks_at_t
 def test_a_campaign_that_only_explores_starts_no_other_task():
     graph = StageGraph(exploring())
     assert graph.task_steps == () and graph.first_task_step is None
-    assert graph.first_stage(EXPLORATION_CLASS_ID) == EXPLORE and graph.first_stage("explored/00000") is None
+    assert graph.first_stage(EXPLORATION_CLASS_ID) == EXPLORE and graph.first_stage("explored/0.0/00000") is None
 
 
 def test_a_campaign_that_does_not_explore_is_unchanged():
@@ -63,11 +63,11 @@ def test_a_campaign_that_does_not_explore_is_unchanged():
     assert graph.first_stage(EXPLORATION_CLASS_ID) == PipelineStage.GENERATE_SCENE  # a class of that name means nothing here
 
 
-def test_one_exploration_fits_and_nothing_starts_while_it_is_queued():
+def test_one_exploration_fits_and_the_fecs_found_so_far_do_not_wait_for_it():
     caps = exploring("scene_generation").resources.queue_depth
     assert Backpressure(caps, {}, EXPLORE).room_for_new_tasks() == 1
     assert Backpressure(caps, {EXPLORE: 1}, EXPLORE).room_for_new_tasks() == 0
-    assert Backpressure(caps, {EXPLORE: 1}, PipelineStage.GENERATE_SCENE).room_for_new_tasks() == 0
+    assert Backpressure(caps, {EXPLORE: 1}, PipelineStage.GENERATE_SCENE).room_for_new_tasks() == caps.generate_scene
 
 
 def test_the_exploration_cap_follows_the_clusters_slots_so_scopes_and_replicas_run_on_several_machines():
@@ -98,7 +98,7 @@ def test_a_campaign_without_the_section_has_no_exploration_payload():
 
 def test_the_scene_of_an_explored_fec_takes_its_functional_scenario_artifact():
     builder = PayloadBuilder(exploring("scene_generation"))
-    payload = builder.scene_generation("explored/00003", FEC["sha256"], 9, FEC)
+    payload = builder.scene_generation("explored/0.0/00003", FEC["sha256"], 9, FEC)
     assert payload["functional_scenario_content"] == FEC and payload["seed"] == 9
     assert payload_components(JobType.SCENE_GENERATION, payload) == ("scene_generation",)
     assert payload["functional_scenario_content"] is not FEC  # the payload has its own copy
@@ -107,5 +107,5 @@ def test_the_scene_of_an_explored_fec_takes_its_functional_scenario_artifact():
 @pytest.mark.parametrize("explored", [None, {**FEC, "sha256": "d" * 64}])
 def test_an_explored_fec_without_its_pinned_artifact_has_no_scene_payload(explored):
     builder = PayloadBuilder(exploring("scene_generation"))
-    with pytest.raises(PayloadError, match="explored/00003 has no functional scenario artifact"):
-        builder.scene_generation("explored/00003", FEC["sha256"], 9, explored)
+    with pytest.raises(PayloadError, match="explored/0.0/00003 has no functional scenario artifact"):
+        builder.scene_generation("explored/0.0/00003", FEC["sha256"], 9, explored)

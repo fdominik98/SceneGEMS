@@ -16,11 +16,13 @@ The content comes from the artifact store; these functions take it as bytes.
 A campaign that explores the design space starts with one class, exploration: the
 exploration itself, one task per scope and replica (its replicas are the section's, per scope),
 pinned by the hash of its specification and of every scope it explores (explorations_hash; the
-one scope before format 4). Once its tasks have ended, each distinct FEC they found becomes a
-class explored/<index> (five digits, in scope, replica and index order; explored_fecs), its
-content hash the sha256 of its functional scenario artifact, with the replicas of the step after
-the exploration from format 4 on and the quota of the config's design_space_exploration section
-before (explored_replicas), and the exploration tasks that found it (found_by).
+one scope before format 4). Once one of its tasks is complete, each FEC the task found becomes a
+class explored/<scope>.<replica>/<index> (the task's path and the FEC's index in its result, five
+digits; explored_fecs), its content hash the sha256 of its functional scenario artifact, with the
+replicas of the step after the exploration from format 4 on and the quota of the config's
+design_space_exploration section before (explored_replicas), and the exploration task that found
+it (found_by). A FEC several tasks found is a class of each. Campaigns explored before 2026-12 have
+classes explored/<index> instead, merged over their tasks.
 """
 
 import json
@@ -48,9 +50,9 @@ def item_class_id(index: int) -> str:
     return f"{ITEM_CLASS_PREFIX}{index}"
 
 
-def explored_class_id(index: int) -> str:
-    """The class of the FEC a design space exploration found at index: explored/00012."""
-    return f"{EXPLORED_CLASS_PREFIX}{index:05d}"
+def explored_class_id(scope_index: int, replica_index: int, index: int) -> str:
+    """The class of the FEC an exploration task found at index: explored/0.1/00012 for replica 1 of scope 0."""
+    return f"{EXPLORED_CLASS_PREFIX}{scope_index}.{replica_index}/{index:05d}"
 
 
 def is_explored_class(class_id: str) -> bool:
@@ -72,10 +74,12 @@ def explored_replicas(config: CampaignConfig) -> int:
     return config.replicas_of(later[0]) if later else 1
 
 
-def explored_class_spec(index: int, sha256: str, vessel_count: int, obstacle_count: int, replicas: int, found_by: Optional[Sequence[Dict[str, Any]]] = None) -> ClassSpec:
-    """The class of an explored FEC, pinned by its functional scenario artifact, with its replicas (explored_replicas) and the exploration tasks that found it."""
+def explored_class_spec(
+    scope_index: int, replica_index: int, index: int, sha256: str, vessel_count: int, obstacle_count: int, replicas: int, found_by: Optional[Sequence[Dict[str, Any]]] = None
+) -> ClassSpec:
+    """The class of an explored FEC, pinned by its functional scenario artifact, with its replicas (explored_replicas) and the exploration task that found it."""
     return ClassSpec(
-        class_id=explored_class_id(index),
+        class_id=explored_class_id(scope_index, replica_index, index),
         content_hash=sha256,
         vessel_count=vessel_count,
         obstacle_count=obstacle_count,

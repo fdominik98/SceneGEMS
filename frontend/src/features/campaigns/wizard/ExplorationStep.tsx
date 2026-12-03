@@ -11,7 +11,7 @@ import { MAX_EXPLORATION_SCOPES } from "./wizardState";
 
 const FIELDS = ["specification", "scopes", "max_fecs", "timeout_s", "replicas", "failure_budget"];
 
-const SCOPES_TIP = `How many objects of each class every model of a scope has, as an exact count or a range: ${SCOPE_FORM}. Each scope is explored on its own, and the campaign runs every FEC any of them finds, once. A larger scope gives more FECs and a longer search.`;
+const SCOPES_TIP = `How many objects of each class every model of a scope has, as an exact count or a range: ${SCOPE_FORM}. Each scope is explored on its own, and the later steps start for its FECs as soon as it is explored. A FEC two scopes find runs for each of them, so let scopes not overlap. A larger scope gives more FECs and a longer search.`;
 
 /** The reasons of one scope's row: not what its box already says as it is typed. */
 function rowReasons(reasons: readonly Reason[], index: number, scope: string): Reason[] {

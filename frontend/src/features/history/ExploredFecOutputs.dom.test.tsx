@@ -9,7 +9,7 @@ import { sampleExplorationTask } from "../../test/fixtures/historyViews";
 import { useSceneSpecificationHandoff } from "../workbench/pages/sceneSpecificationHandoff";
 import { useWorkbenchTargetStore } from "../workbench/pages/workbenchTarget";
 import { ExploredFecOutputs } from "./ExploredFecOutputs";
-import { fecsFoundByTask, finderLabel, mergedFecs } from "./historyModel";
+import { exploredFecs, fecsFoundByTask, finderLabel } from "./historyModel";
 
 const mocks = vi.hoisted(() => ({ tasks: { data: undefined as unknown, isLoading: false, error: null as unknown, isFetching: false, refetch: () => Promise.resolve() } }));
 
@@ -40,8 +40,8 @@ describe("the design space exploration of an entry", () => {
     };
   });
 
-  it("merges the FECs the tasks found and counts what each task found", () => {
-    expect(mergedFecs(FECS).map((fec) => fec.fec_id)).toEqual(["explored/00000", "explored/00001"]);
+  it("lists the FECs the tasks found and counts what each task found", () => {
+    expect(exploredFecs(FECS).map((fec) => fec.fec_id)).toEqual(["explored/00000", "explored/00001"]);
     expect([...fecsFoundByTask(FECS)]).toEqual([
       [41, 2],
       [4, 1],
@@ -72,7 +72,7 @@ describe("the design space exploration of an entry", () => {
     await user.click(within(first).getByRole("button", { name: "scope 1, replica 2" }));
     expect(onOpenTask).toHaveBeenCalledWith(41);
     await user.click(within(first).getByRole("button", { name: "Open in workbench" }));
-    expect(useWorkbenchTargetStore.getState().pending.designSpaceExploration).toMatchObject({ campaignId: "c1", taskId: 4, taskPath: "0.0", step: "design_space_exploration", fecId: "explored/00000" });
+    expect(useWorkbenchTargetStore.getState().pending.designSpaceExploration).toMatchObject({ campaignId: "c1", taskId: 4, taskPath: "0.0", step: "design_space_exploration", fecId: "explored/0.0/00000" });
     expect(useUiStore.getState()).toMatchObject({ section: "workbench", workbenchView: "designSpaceExploration" });
   });
 

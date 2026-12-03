@@ -15,9 +15,9 @@ and replica) has no parent, every other task the task of the step before that sp
 path names a task within its FEC (2/1/0.3), so its ancestors are the tasks whose paths are
 prefixes of its path and its descendants those whose paths start with its path and a slash.
 
-A campaign that explores the design space gets its classes once its exploration tasks have ended:
-add_classes writes one class per FEC they found (open when later steps run them, closed at once
-otherwise), each with the exploration tasks that found it (found_by), and list_explored lists them.
+A campaign that explores the design space gets classes as each of its exploration tasks completes:
+add_classes writes one class per FEC the task found (open when later steps run them, closed at once
+otherwise), each with the exploration task that found it (found_by), and list_explored lists them.
 
 The outputs of a step (list_task_outputs) are its tasks with what they made and their verdict: a
 scene or trajectory task's own output, a simulation task's first repeat (the run its verdict
@@ -66,12 +66,6 @@ FIRST_REPEAT = 0  # the repeat of a simulation task its verdict judges
 def step_order():
     """The chain position of a task's step, for ordering."""
     return case({step.value: index for index, step in enumerate(STEP_ORDER)}, value=CampaignTaskRow.step, else_=len(STEP_ORDER))
-
-
-def explored_index(class_id: str) -> int:
-    """The index of an explored class (explored/00012 is 12); 0 for an id that carries none."""
-    digits = class_id[len(EXPLORED_CLASS_PREFIX) :]
-    return int(digits) if digits.isdigit() else 0
 
 
 def ancestor_paths(path: str) -> List[str]:
@@ -529,7 +523,7 @@ class TaskStore:
             return {task_id: (class_id, path, step) for task_id, class_id, path, step in scope.execute(query)}
 
     def list_explored(self, campaign_id: str, limit: Optional[int] = 100, offset: int = 0, *, session: Optional[Session] = None) -> List[ExploredRecord]:
-        """The FECs a design space exploration found, in index order: one row per explored class, with its functional scenario's artifact and found_by."""
+        """The FECs a design space exploration found, ordered by class id: one row per explored class, with its functional scenario's artifact and found_by."""
         with session_scope(self._sessions, session) as scope:
             query = (
                 self._explored(select(CampaignClassRow, ArtifactRow.size_bytes, ArtifactRow.kind, ArtifactRow.media_type), campaign_id)

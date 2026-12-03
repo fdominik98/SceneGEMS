@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { listHistory, pathLabel } from "../../../domain/cluster/historyApi";
 import { describeOperatorError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import { IMPLIED_STEPS, type CampaignRow, type CampaignStep } from "../../../domain/cluster/schemas";
+import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
 import { formatDateTime, plural } from "../campaignFormat";
 import { listPickable, type PickableOutput } from "./historyOutputs";
-import { exploredFecLabel, outputProblem } from "./inputItems";
+import { outputProblem } from "./inputItems";
 import { CAMPAIGN_STEP_LABELS } from "./stepPlan";
 
 /** Entries read per page of Campaign History; "Show older entries" reads the next page. */

@@ -103,7 +103,7 @@ Without a cap the exploration returns every FEC of the scope; with a cap or a ti
 
 The objects of an explored FEC have the names the catalog uses: the own ship is `os` as the specification pins it, the target ships are `ts1`, `ts2` and so on, and the static obstacles `obst1`, `obst2`. The generator itself names an object after its class with the first letter in lower case (`tS1`, `staticObstacle1`); the exploration renames those in the model, and leaves the specification part of the text as you wrote it. Objects of a class of your own keep the generator's form, with the leading capitals of the class in lower case. A FEC explored before this renaming keeps its old names and still has the vessel's color in the graph.
 
-Below the line is the list of FECs. A row shows the FEC's id (such as `explored/00003`), its vessel and obstacle counts and, once its text is read, its relations in words: every link between two objects, named as the specification names its relation, with camelCase and underscores read as words. `overtakingToPort(ts1, os).` reads "ts1 overtaking to port os", a link that holds both ways is said once ("os and ts1 head on"), and an unknown link (`?`) ends with "(possibly)". Values, such as the vessel type of the own ship, are left out of the row; the graph shows them. A FEC without any link reads "no relations". The texts are read for the rows in view.
+Below the line is the list of FECs. A row shows the FEC's id (such as `explored/0.0/00003`: scope, replica and number, each counted from 0), its vessel and obstacle counts and, once its text is read, its relations in words: every link between two objects, named as the specification names its relation, with camelCase and underscores read as words. `overtakingToPort(ts1, os).` reads "ts1 overtaking to port os", a link that holds both ways is said once ("os and ts1 head on"), and an unknown link (`?`) ends with "(possibly)". Values, such as the vessel type of the own ship, are left out of the row; the graph shows them. A FEC without any link reads "no relations". The texts are read for the rows in view.
 
 Select a row with the mouse, or move the selection with the arrow keys: the selected FEC is shown beside the list. A switch, **Graph** and **Text**, shows it as its model graph (the first time) or as its whole specification, read only; the page remembers the choice.
 
@@ -129,6 +129,6 @@ A found FEC becomes the input of Scene Generation in one click, in three places:
 - **Exploration page** on the Input row of the [Scene Generation](./scene-generation) page takes the FEC this page has selected (or its first).
 - The exploration's tab in [Campaign History](./campaign-history) lists the FECs, each with **To scene generation**.
 
-The FEC arrives in the Scene Generation editor under a label such as `explored/00003`, and the scene page generates it like any FEC written there.
+The FEC arrives in the Scene Generation editor under a label such as `explored/0.0/00003`, and the scene page generates it like any FEC written there.
 
 An exploration saved as an entry is opened again with **Open in workbench** in Campaign History: the page shows its FECs with the chosen one selected, and the specification, scope and limits of the entry are put into the page's input, so the run can be repeated or changed.

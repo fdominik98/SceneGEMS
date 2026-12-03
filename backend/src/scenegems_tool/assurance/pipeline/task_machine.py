@@ -17,9 +17,9 @@ which need only the output; a calibration is a job of its simulation task. Every
 TaskStore.move_task with the version the task was read at.
 
 An exploration task that succeeds records the FECs it found (progress explored) and holds their
-functional scenario artifacts; it is then ready. The FECs of all exploration tasks are merged by
-content hash once every one of them has ended (merge_explored, explored_fecs.py), as the
-exploration class closes.
+functional scenario artifacts; it is then ready. Once it is complete its FECs join the campaign, a
+class each (add_explored, explored_fecs.py), and run through the later steps while the other
+exploration tasks still run. A FEC several exploration tasks found is a class of each.
 
 Tries (config format 4). Each job is one try. A try fails when its job fails or expires (a timeout,
 a lost worker node, an error that is retryable), or when the job succeeds without a usable result: a
@@ -67,7 +67,7 @@ from scenegems_tool.assurance.campaign.campaign_config import CampaignStep, Inpu
 from scenegems_tool.assurance.campaign.campaign_inputs import explored_class_spec, explored_replicas
 from scenegems_tool.assurance.pipeline import retention
 from scenegems_tool.assurance.pipeline.campaign_context import CampaignContext, CampaignContexts
-from scenegems_tool.assurance.pipeline.explored_fecs import ExplorationResult, FoundFec, merge_explored
+from scenegems_tool.assurance.pipeline.explored_fecs import ExplorationResult, FoundFec, explored_fecs_of
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadError, run_seed
 from scenegems_tool.assurance.pipeline.pipeline_queries import job_facts, job_record, unfinished_jobs_of_tasks
 from scenegems_tool.assurance.pipeline.stage_graph import (
@@ -385,7 +385,7 @@ class TaskMachine:
     # Handlers
 
     def _design_space_explored(self, context: CampaignContext, task: TaskRecord, progress: TaskProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
-        """An exploration task's result: the FECs it found, held as its artifacts (roles functional_scenarios:<index>) until they are merged; the task is then ready."""
+        """An exploration task's result: the FECs it found, held as its artifacts (roles functional_scenarios:<index>); the task is then ready, and its FECs join the campaign once it is complete (add_explored)."""
         if context.config.design_space_exploration is None:
             raise ResultError("the campaign has no design_space_exploration section")
         scenarios, fecs = result.get("functional_scenarios"), result.get("fecs")
@@ -563,34 +563,34 @@ class TaskMachine:
 
     # Explored FECs
 
-    def merge_explored(self, context: CampaignContext) -> int:
-        """The FECs of the campaign's complete exploration tasks, merged by content hash into classes explored/<n> with found_by; returns how many.
+    def add_explored(self, context: CampaignContext) -> int:
+        """Adds the FECs of the complete exploration tasks that have no class yet, a class each with found_by; returns how many.
 
         The classes are open when later steps run their tasks and complete at once otherwise. Called
-        once, as the exploration class closes (every exploration task has ended).
+        whenever the exploration class is decided, so the FECs of a task join as it completes, and
+        those of a task that completed under an engine that still waited for all of them join too.
         """
-        tasks = self.stores.tasks.list_tasks(context.campaign_id, EXPLORATION_CLASS_ID, [TaskState.COMPLETE], session=self.session)
-        results = [
-            ExplorationResult(
+        classes = self.stores.tasks.list_classes(context.campaign_id, session=self.session)
+        joined = {finder["task_id"] for record in classes for finder in record.found_by or ()}
+        replicas = explored_replicas(context.config)
+        specs = []
+        for task in self.stores.tasks.list_tasks(context.campaign_id, EXPLORATION_CLASS_ID, [TaskState.COMPLETE], session=self.session):
+            if task.task_id in joined:
+                continue
+            result = ExplorationResult(
                 task_id=task.task_id,
                 path=task.path,
                 scope_index=task.scope_index or 0,
                 replica_index=task.replica_index,
                 fecs=tuple(FoundFec.from_json(fec) for fec in task.progress.get("explored") or ()),
             )
-            for task in tasks
-        ]
-        merged = merge_explored(results)
-        replicas = explored_replicas(context.config)
-        specs = [explored_class_spec(fec.number, fec.sha256, fec.vessel_count, fec.obstacle_count, replicas, fec.found_by) for fec in merged]
+            specs += [explored_class_spec(fec.scope_index, fec.replica_index, fec.index, fec.sha256, fec.vessel_count, fec.obstacle_count, replicas, fec.found_by) for fec in explored_fecs_of(result)]
+        if not specs:
+            return 0
         runs_on = context.graph.first_task_step is not None
-        if specs:
-            self.stores.tasks.add_classes(context.campaign_id, specs, closed_reason=None if runs_on else NO_LATER_STEP, session=self.session)
+        self.stores.tasks.add_classes(context.campaign_id, specs, closed_reason=None if runs_on else NO_LATER_STEP, session=self.session)
         self.contexts.forget_classes(context.campaign_id)
-        found = sum(len(result.fecs) for result in results)
-        detail = {"merged": {"fecs": len(specs), "found": found, "tasks": len(results)}}
-        self.stores.campaigns.append_event(context.campaign_id, CampaignEventKind.NOTE, detail, class_id=EXPLORATION_CLASS_ID, session=self.session)
-        logger.info("Campaign %s: %d exploration tasks found %d FECs, %d of them distinct", context.campaign_id, len(results), found, len(specs))
+        logger.info("Campaign %s: %d explored FECs join", context.campaign_id, len(specs))
         return len(specs)
 
     # Ends

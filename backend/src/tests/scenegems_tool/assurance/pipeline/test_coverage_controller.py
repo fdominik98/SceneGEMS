@@ -189,6 +189,16 @@ def test_backpressure_starts_a_task_for_every_free_slot_of_the_first_stage():
     assert pressure.full_stages() == [PipelineStage.GENERATE_TRAJECTORIES] and pressure.room_for_new_tasks() == 0
 
 
+def test_the_exploration_and_the_other_stages_do_not_hold_each_other_back():
+    caps = QueueDepthCaps(generate_scene=4, simulate=2)
+    queued = {PipelineStage.EXPLORE_DESIGN_SPACE: 1, PipelineStage.SIMULATE: 2}
+    exploring = Backpressure(caps, queued, PipelineStage.EXPLORE_DESIGN_SPACE)
+    assert exploring.full_stages() == [PipelineStage.EXPLORE_DESIGN_SPACE], "an exploration task waits for the explorations alone"
+    assert Backpressure(caps, queued).full_stages() == [PipelineStage.SIMULATE], "a scene task waits for every stage but the exploration"
+    assert Backpressure(caps, {PipelineStage.SIMULATE: 2}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 1
+    assert Backpressure(caps, {PipelineStage.EXPLORE_DESIGN_SPACE: 1}).room_for_new_tasks() == 4
+
+
 def test_backpressure_counts_new_tasks_at_the_first_stage():
     caps = QueueDepthCaps(generate_scene=16, simulate=3, monitor=2)
     assert Backpressure(caps, {PipelineStage.SIMULATE: 1}, PipelineStage.SIMULATE).room_for_new_tasks() == 2

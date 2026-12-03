@@ -207,7 +207,7 @@ the job is gone (`entryLoader.exploredFecsOfTask`); it asks for no findings, sin
 names the exploration task and optionally a FEC (`fecId`). A found FEC reaches the scene page through
 `pages/sceneSpecificationHandoff.ts` (`sendToScenePage({label, text})`): from "Next: Scene Generation",
 from the scene page's "Exploration page" button and from Campaign History. A scene of a task whose FEC
-is `explored/<index>` finds its functional scenario through the task's `input_artifact`
+is `explored/<scope>.<replica>/<index>` finds its functional scenario through the task's `input_artifact`
 (`pages/inputSpecification.ts`).
 
 A config or an entry that names no steps means scene generation, trajectory generation and simulation
@@ -295,8 +295,9 @@ the entry's details. A step's tab (`StepOutputs.tsx`) reads
 `listStepTasks` through `useStepTasks`: a findings line (`StepFindings.tsx`), a filter bar
 (`OutputFilters.tsx`; state, monitor result, retried, sort and order all go to the control node) and one table of
 tasks with seed, state and flags, tries, runtime and the monitor result summary. The exploration's tab
-(`ExploredFecOutputs.tsx`) lists the exploration tasks and the FECs they found, merged, each with the tasks
-that found it (`found_by` of the entry's FECs). "Open in workbench" and "Watch live" call
+(`ExploredFecOutputs.tsx`) lists the exploration tasks and the FECs they found, each with the task
+that found it (`found_by` of the entry's FECs; entries explored before 2026-12 merged them, so theirs may name
+several tasks). "Open in workbench" and "Watch live" call
 `openInWorkbench(outputTarget(...))`. A task opens on `task/TaskView.tsx` (`historyStore.taskId`): its parents,
 one line per try of its jobs with the job's log (`task/TaskTries.tsx`), its monitor result with every rule's
 outcome (`task/VerdictCard.tsx`), its outputs with downloads and its children by state. "Export..." in the

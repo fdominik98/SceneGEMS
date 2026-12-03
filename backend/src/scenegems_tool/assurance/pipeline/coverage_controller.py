@@ -19,7 +19,9 @@ seed and not of when it ran:
 
 Backpressure: a new root task starts only while every stage has fewer queued jobs (and intents)
 of the campaign than its cap; how many start is bounded by the cap of the stage new roots start
-at. The cap of a stage is the config's or, when that is larger, the slots the campaign's worker
+at. The exploration stands apart, as its tasks are independent of every other: an exploration task
+starts under the exploration's cap alone, and the root tasks of the FECs found so far do not wait
+for explorations still in the queue. The cap of a stage is the config's or, when that is larger, the slots the campaign's worker
 nodes offer for the stage now (ClusterCaps), the exploration's too: a cap below the slots would
 start fewer tasks in a tick than the cluster has free slots for, and leave them idle while work is
 left, so explorations of several scopes run on several machines at once.
@@ -112,10 +114,13 @@ class Backpressure:
     first_stage: PipelineStage = PipelineStage.GENERATE_SCENE  # the stage new root tasks start at
 
     def full_stages(self) -> List[PipelineStage]:
-        return [stage for stage in JOB_STAGES if self.queued.get(stage, 0) >= self.caps.cap(stage)]
+        """The stages at their cap among those a new root task waits for: the exploration alone for an exploration task, every other stage otherwise."""
+        exploring = self.first_stage == PipelineStage.EXPLORE_DESIGN_SPACE
+        stages = [stage for stage in JOB_STAGES if (stage == PipelineStage.EXPLORE_DESIGN_SPACE) == exploring]
+        return [stage for stage in stages if self.queued.get(stage, 0) >= self.caps.cap(stage)]
 
     def room_for_new_tasks(self) -> int:
-        """New root tasks that fit: each adds a job of the first stage, and no stage may be at its cap."""
+        """New root tasks that fit: each adds a job of the first stage, and no stage it waits for may be at its cap."""
         if self.full_stages():
             return 0
         return self.caps.cap(self.first_stage) - self.queued.get(self.first_stage, 0)

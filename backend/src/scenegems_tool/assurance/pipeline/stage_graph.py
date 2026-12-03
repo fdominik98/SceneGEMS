@@ -8,7 +8,7 @@ config and replica for the simulation. Each task passes the stages of its step:
 
     design_space_exploration:
       explore_design_space    design_space_exploration job over the task's scope; the FECs it finds
-                              join the campaign once every exploration task has ended
+                              join the campaign once the task is complete
     scene_generation:
       generate_scene          scene_generation job
       monitor_scene           monitoring.post_hoc job over the scene as a one-scene log (scene_generation.monitor post_hoc)
@@ -144,7 +144,7 @@ def stage_priority_offsets(scene_monitored: bool = False, trajectories_monitored
         chain.append(PipelineStage.MONITOR_TRAJECTORIES)
     chain += [PipelineStage.SIMULATE, PipelineStage.MONITOR, PipelineStage.CALIBRATE]
     offsets = {stage: offset for offset, stage in enumerate(chain)}
-    offsets[PipelineStage.EXPLORE_DESIGN_SPACE] = 0  # the explorations run before any other task exists
+    offsets[PipelineStage.EXPLORE_DESIGN_SPACE] = 0  # the explorations have slots of their own, so they compete with no other stage
     return offsets
 
 

@@ -60,7 +60,7 @@ class ClassSpec:
     vessel_count: int
     obstacle_count: int
     replicas: int
-    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration tasks that found it
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration task that found it
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ class ClassRecord:
     created_at: datetime
     updated_at: datetime
     finished_at: Optional[datetime]
-    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration tasks that found it, in scope, replica and index order
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration task that found it (every one, for a campaign explored before 2026-12)
 
     @classmethod
     def from_row(cls, row: CampaignClassRow) -> "ClassRecord":
@@ -323,7 +323,7 @@ class TaskOutputRecord:
 
 @dataclass(frozen=True)
 class ExploredRecord:
-    """A FEC a design space exploration found: its class, functional scenario artifact and the exploration tasks that found it."""
+    """A FEC a design space exploration found: its class, functional scenario artifact and the exploration task that found it."""
 
     record: "ClassRecord"
     artifact: OutputArtifact

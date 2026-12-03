@@ -4,7 +4,7 @@ import pytest
 
 from scenegems_tool.persistence.schema import PipelineStage, TaskState, TaskStep
 from scenegems_tool.persistence.stores import START_OF_EVENTS, CursorPosition, NewTask, TaskRecord, path_key, task_path
-from scenegems_tool.persistence.stores.task_store import COUNT_COLUMN_OF_STATE, UNSET, ancestor_paths, explored_index
+from scenegems_tool.persistence.stores.task_store import COUNT_COLUMN_OF_STATE, UNSET, ancestor_paths
 
 
 def test_cursor_positions_order_by_transaction_then_event():
@@ -50,11 +50,6 @@ def test_a_path_key_holds_the_numbers_of_the_path_in_order():
 def test_the_ancestors_of_a_path_are_its_prefixes_root_first():
     assert ancestor_paths("2/1/0.3") == ["2", "2/1"]
     assert ancestor_paths("2") == []
-
-
-def test_the_index_of_an_explored_class():
-    assert explored_index("explored/00012") == 12
-    assert explored_index("explored/x") == 0
 
 
 def test_a_new_task_computes_its_path_from_its_parent_and_its_scope_or_run():

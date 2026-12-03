@@ -83,7 +83,7 @@ describe("loading an exploration", () => {
   it("lists the FECs the task's result names", async () => {
     const result = { ...RESULT, stop_reason: "exhausted", models_found: 1, fecs: [{ index: 0, vessel_count: 1, obstacle_count: 0 }] };
     const loaded = await loadEntryOutput(client("complete", result).loader, TARGET);
-    expect(loaded.step === "design_space_exploration" && loaded.fecs.map((fec) => fec.fecId)).toEqual(["explored/00000"]);
+    expect(loaded.step === "design_space_exploration" && loaded.fecs.map((fec) => fec.fecId)).toEqual(["explored/0.0/00000"]);
   });
 
   it("lists the FECs of the entry that name the task as a finder when its job is gone", async () => {
@@ -101,8 +101,8 @@ describe("loading an exploration", () => {
     expect(loaded.result).toBeNull();
     // In the order the task found them; another task's FEC is not this task's
     expect(loaded.fecs).toEqual([
-      { fecId: "explored/00001", index: 0, vesselCount: 2, obstacleCount: 0, artifact: null },
-      { fecId: "explored/00000", index: 1, vesselCount: 3, obstacleCount: 1, artifact: null },
+      { fecId: "explored/0.0/00000", index: 0, vesselCount: 2, obstacleCount: 0, artifact: null },
+      { fecId: "explored/0.0/00001", index: 1, vesselCount: 3, obstacleCount: 1, artifact: null },
     ]);
     expect(exploredFecsOfTask([], 4)).toEqual([]);
   });

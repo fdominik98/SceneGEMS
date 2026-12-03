@@ -61,7 +61,7 @@ export interface ScenarioSource {
   campaign_id: string;
   /** The entry's name when it was picked. */
   entry: string;
-  /** The explored FEC, `explored/00012`. */
+  /** The explored FEC, `explored/0.0/00012`. */
   fec_id: string;
 }
 

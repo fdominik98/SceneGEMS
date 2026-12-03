@@ -6,7 +6,7 @@ import type { WorkbenchTarget } from "./workbenchTarget";
 /**
  * The functional scenario a generated scene was made from, so the scene page shows it in its editor
  * when it loads the scene. A task of a scenario class (`scenario/<name>`, a workbench run or an
- * uploaded file) and a task of a FEC a design space exploration found (`explored/00003`) name their
+ * uploaded file) and a task of a FEC a design space exploration found (`explored/0.1/00003`) name their
  * input artifact; a task of a catalog class gets the class's content from
  * the control node's catalog. Item classes (`item/<n>`) start later in the chain and have no scenario.
  */

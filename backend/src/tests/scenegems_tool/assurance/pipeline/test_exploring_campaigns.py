@@ -38,7 +38,7 @@ EXPLORE, SCENE, TRAJECTORIES, SIMULATE, MONITOR = (
 SPECIFICATION = "class Vessel.\nclass OS extends Vessel.\nclass TS extends Vessel.\ndeclare os.\nOS(os).\n"
 SCOPE = "TS = 1..2, StaticObstacle = 0..1"
 FULL_CHAIN = ["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"]
-EXPLORED = ["explored/00000", "explored/00001", "explored/00002"]
+EXPLORED = ["explored/0.0/00000", "explored/0.0/00001", "explored/0.0/00002"]
 EXPLORATION = (EXPLORATION_CLASS_ID, "0.0")  # scope 0, replica 0
 
 
@@ -151,19 +151,19 @@ def test_the_fecs_an_exploration_finds_run_through_the_rest_of_the_chain(make_ha
     outputs = harness.stores.tasks.list_explored(campaign_id)
     assert harness.stores.tasks.count_explored(campaign_id) == 3
     assert [(output.record.class_id, output.record.vessel_count, output.record.obstacle_count, [finder["task_id"] for finder in output.found_by]) for output in outputs] == [
-        ("explored/00000", 2, 0, [exploration.task_id]),
-        ("explored/00001", 2, 0, [exploration.task_id]),
-        ("explored/00002", 3, 1, [exploration.task_id]),
+        ("explored/0.0/00000", 2, 0, [exploration.task_id]),
+        ("explored/0.0/00001", 2, 0, [exploration.task_id]),
+        ("explored/0.0/00002", 3, 1, [exploration.task_id]),
     ]
     first = outputs[0].artifact
     assert (first.sha256, first.size_bytes, first.kind, first.media_type, first.pointer) == (
-        classes["explored/00000"].content_hash,
+        classes["explored/0.0/00000"].content_hash,
         len(DEFAULT_EXPLORED[0]),
         "functional_scenario",
         "text/plain; charset=utf-8",
         None,
     )
-    assert [output.record.class_id for output in harness.stores.tasks.list_explored(campaign_id, limit=1, offset=1)] == ["explored/00001"]
+    assert [output.record.class_id for output in harness.stores.tasks.list_explored(campaign_id, limit=1, offset=1)] == ["explored/0.0/00001"]
 
 
 def test_a_campaign_that_only_explores_ends_with_its_fecs_complete_and_no_task_of_them(make_harness):
@@ -224,18 +224,18 @@ def test_a_fec_without_a_vessel_fails_the_exploration_task_and_adds_no_class(mak
 
 
 def test_a_dropped_task_of_an_explored_fec_is_not_replaced(make_harness):
-    scripts = {("explored/00000", 0): TaskScript(scene_valid=False), ("explored/00001", 1): TaskScript(scene_valid=False)}
+    scripts = {("explored/0.0/00000", 0): TaskScript(scene_valid=False), ("explored/0.0/00001", 1): TaskScript(scene_valid=False)}
     harness = make_harness(references=True, scripts=scripts)
     campaign = _create(harness, exploring_dict(["design_space_exploration", "scene_generation"], quota=2, failure_budget=1))
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 5, "dropped": 2}
     classes = _classes(harness, campaign)
-    assert (classes["explored/00000"].state, classes["explored/00001"].state, classes["explored/00002"].state) == (
+    assert (classes["explored/0.0/00000"].state, classes["explored/0.0/00001"].state, classes["explored/0.0/00002"].state) == (
         CampaignClassState.PARTIAL,
         CampaignClassState.PARTIAL,
         CampaignClassState.COMPLETE,
     )
-    assert [(task.path, task.state) for task in _tasks(harness, campaign, "explored/00000")] == [("0", TaskState.DROPPED), ("1", TaskState.COMPLETE)]
+    assert [(task.path, task.state) for task in _tasks(harness, campaign, "explored/0.0/00000")] == [("0", TaskState.DROPPED), ("1", TaskState.COMPLETE)]
 
 
 def _format_4(config, budget: int = 2):
@@ -337,7 +337,11 @@ def _two_scopes(**overrides):
     return config
 
 
-def test_each_scope_and_replica_is_an_exploration_task_and_their_fecs_merge_by_content(make_harness):
+def _found(*paths_and_indexes):
+    return [f"explored/{path}/{index:05d}" for path, index in paths_and_indexes]
+
+
+def test_each_scope_and_replica_is_an_exploration_task_and_each_fec_it_finds_a_class_of_its_own(make_harness):
     duplicate = fec_text(0)
     scripts = {
         (EXPLORATION_CLASS_ID, "0.0"): TaskScript(explored=[fec_text(0), fec_text(1)]),
@@ -353,21 +357,26 @@ def test_each_scope_and_replica_is_an_exploration_task_and_their_fecs_merge_by_c
     assert [task.seed for task in explorations] == [7, 8, 7, 8], "replicas of a scope differ in seed; each scope is explored with the same seeds"
     payloads = {task.path: harness.job_store.get(job.job_id).payload for task in explorations for job in harness.stores.pipeline.pipeline_jobs_of_task(task.task_id)}
     assert payloads["0.0"]["scopes"] == ["TS=1..2", "StaticObstacle=0..1"] and payloads["1.0"]["scopes"] == ["TS=1", "StaticObstacle=0"]
-    assert len(_tasks(harness, campaign)) == 4, "no explored FEC before every exploration task has ended"
+    assert len(_tasks(harness, campaign)) == 4, "no explored FEC before an exploration task is complete"
 
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert_consistent(harness.stores, campaign.campaign_id)
     classes = _classes(harness, campaign)
-    assert sorted(classes) == [EXPLORATION_CLASS_ID, *EXPLORED], "the FEC scope 1 found again is merged with scope 0's"
+    found = _found(("0.0", 0), ("0.0", 1), ("0.1", 0), ("1.0", 0))
+    assert sorted(classes) == [EXPLORATION_CLASS_ID, *found], "the FEC scope 1 found again is a FEC of its own"
+    assert classes[found[0]].content_hash == classes[found[3]].content_hash
     by_task = {task.path: task.task_id for task in _explorations(harness, campaign)}
-    assert [[(finder["path"], finder["index"]) for finder in classes[class_id].found_by] for class_id in EXPLORED] == [[("0.0", 0), ("1.0", 0)], [("0.0", 1)], [("0.1", 0)]]
-    assert classes["explored/00000"].found_by[1]["task_id"] == by_task["1.0"]
-    for class_id in EXPLORED:
+    for class_id in found:
+        _, path, index = class_id.split("/")
+        (finder,) = classes[class_id].found_by
+        assert (finder["path"], finder["task_id"], finder["index"]) == (path, by_task[path], int(index))
         roots = _tasks(harness, campaign, class_id, parent_id=None)
         assert [root.path for root in roots] == ["0", "1"], "each explored FEC starts the scene generation's replicas"
-        assert {root.input_source["task_id"] for root in roots} == {classes[class_id].found_by[0]["task_id"]}, "its source is the first task that found it"
-    (merged,) = _notes(harness, campaign, "merged")
-    assert merged == {"fecs": 3, "found": 4, "tasks": 3}
+        assert {root.input_source["task_id"] for root in roots} == {by_task[path]}
+        assert {root.input_artifact for root in roots} == {classes[class_id].content_hash}
+    (closed,) = [event for event in harness.stores.campaigns.list_events(campaign.campaign_id) if event.class_id == EXPLORATION_CLASS_ID and "fecs" in (event.detail or {})]
+    assert closed.detail["fecs"] == 4, "the exploration's last event counts the FECs of every exploration task"
+    assert {note["task_id"]: note["fecs"] for note in _notes(harness, campaign, "explored")} == {by_task["0.0"]: 2, by_task["0.1"]: 1, by_task["1.0"]: 1} and _notes(harness, campaign, "merged") == []
 
 
 def test_a_failed_scope_leaves_the_fecs_of_the_others(make_harness):
@@ -377,7 +386,134 @@ def test_a_failed_scope_leaves_the_fecs_of_the_others(make_harness):
     assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
     assert_consistent(harness.stores, campaign.campaign_id)
     classes = _classes(harness, campaign)
-    assert sorted(classes) == [EXPLORATION_CLASS_ID, *EXPLORED], "replicas of scope 0 found the default FECs, each twice"
-    assert all([finder["scope_index"] for finder in classes[class_id].found_by] == [0, 0] for class_id in EXPLORED)
+    assert sorted(classes) == [EXPLORATION_CLASS_ID, *_found(*((path, index) for path in ("0.0", "0.1") for index in range(3)))], "replicas of scope 0 found the default FECs, each its own"
     assert classes[EXPLORATION_CLASS_ID].state == CampaignClassState.PARTIAL, "two of its four tasks failed"
     assert [task.state for task in _explorations(harness, campaign)] == [TaskState.COMPLETE, TaskState.COMPLETE, TaskState.FAILED, TaskState.FAILED]
+
+
+# The FECs of an exploration run while the other explorations still do
+
+
+def _explore_one(harness):
+    """One exploration job runs and its result is applied, the other explorations stay queued; the path of its task (the queue does not say which of them comes first)."""
+    assert harness.executor.run(limit=1, job_types=[JobType.DESIGN_SPACE_EXPLORATION]) == 1
+    harness.settle()
+    class_id, path = harness.executor.reports[-1].task
+    assert class_id == EXPLORATION_CLASS_ID
+    return path
+
+
+def _three_of(path):
+    """The classes of the three FECs an unscripted exploration finds."""
+    return _found(*((path, index) for index in range(3)))
+
+
+def _states(tasks):
+    return [(task.path, task.state) for task in tasks]
+
+
+def test_the_scenes_of_an_exploration_start_while_the_other_explorations_still_run(make_harness):
+    harness = make_harness(references=True)
+    campaign = _create(harness, _two_scopes())
+    harness.settle()
+    running = harness.executor.claim_all(job_types=[JobType.DESIGN_SPACE_EXPLORATION])
+    assert len(running) == 4
+    by_path = {harness.stores.tasks.get_task(harness.stores.pipeline.get_by_job_id(lease.job.job_id).task_id).path: lease for lease in running}
+    harness.executor.report(by_path["1.0"])  # the explorations end in any order
+    harness.settle()
+    assert _states(_explorations(harness, campaign)) == [("0.0", TaskState.ACTIVE), ("0.1", TaskState.ACTIVE), ("1.0", TaskState.COMPLETE), ("1.1", TaskState.ACTIVE)]
+    classes = _classes(harness, campaign)
+    assert sorted(classes) == [EXPLORATION_CLASS_ID, *_three_of("1.0")], "the id names the exploration, not the order it ended in"
+    assert classes[EXPLORATION_CLASS_ID].state == CampaignClassState.OPEN
+    scenes = [task for class_id in _three_of("1.0") for task in _tasks(harness, campaign, class_id)]
+    assert [(task.stage, task.state) for task in scenes] == [(SCENE, TaskState.ACTIVE)] * 3
+    # The scenes finish, and their FECs close, with three explorations still running; the campaign goes on
+    assert harness.executor.run(job_types=[JobType.SCENE_GENERATION]) == 3
+    harness.settle()
+    assert [record.state for class_id, record in sorted(_classes(harness, campaign).items()) if class_id != EXPLORATION_CLASS_ID] == [CampaignClassState.COMPLETE] * 3
+    assert harness.campaign(campaign.campaign_id).actual_state == CampaignActualState.RUNNING
+    for path in ("1.1", "0.1", "0.0"):
+        harness.executor.report(by_path[path])
+        harness.settle()
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 4 + 12}
+
+
+def test_the_scenes_of_an_exploration_do_not_wait_for_queued_explorations(make_harness):
+    # One exploration at a time: the next one sits in the queue, at the exploration's cap
+    slots = {job_type: 1 if job_type == JobType.DESIGN_SPACE_EXPLORATION else 10 for job_type in JobType}
+    harness = make_harness(references=True, slots=slots)
+    campaign = _create(harness, _two_scopes())
+    harness.settle()
+    assert _states(_explorations(harness, campaign)) == [("0.0", TaskState.ACTIVE)]
+    _explore_one(harness)
+    assert _states(_explorations(harness, campaign)) == [("0.0", TaskState.COMPLETE), ("0.1", TaskState.ACTIVE)]
+    assert len([task for task in _tasks(harness, campaign) if task.step == TaskStep.SCENE_GENERATION]) == 3, "a queued exploration holds no scene back"
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 4 + 12}
+
+
+def test_the_explorations_do_not_wait_for_the_jobs_of_the_fecs_found_so_far(make_harness):
+    slots = {job_type: 1 for job_type in JobType}
+    harness = make_harness(references=True, slots=slots)
+    campaign = _create(harness, _two_scopes(resources={"queue_depth": {"generate_scene": 1}}))
+    harness.settle()
+    for count in (2, 3, 4):
+        _explore_one(harness)  # no scene job runs, so the scene stage stays at its cap
+        assert len(_explorations(harness, campaign)) == count
+    assert len([task for task in _tasks(harness, campaign) if task.step == TaskStep.SCENE_GENERATION]) == 1
+
+
+def test_max_tasks_keeps_room_for_the_explorations_that_have_not_started(make_harness):
+    slots = {job_type: 1 if job_type == JobType.DESIGN_SPACE_EXPLORATION else 10 for job_type in JobType}
+    harness = make_harness(references=True, slots=slots)
+    campaign = _create(harness, _two_scopes(policy={"seed": 7, "stop": {"max_tasks": 6}}))
+    harness.settle()
+    _explore_one(harness)
+    scenes = [task for task in _tasks(harness, campaign) if task.step == TaskStep.SCENE_GENERATION]
+    assert len(scenes) == 2, "three FECs wait, but of the six tasks four are the explorations'"
+    for _ in range(3):
+        _explore_one(harness)
+    assert _states(_explorations(harness, campaign)) == [(path, TaskState.COMPLETE) for path in ("0.0", "0.1", "1.0", "1.1")]
+    assert len([task for task in _tasks(harness, campaign) if task.is_root]) == 6
+
+
+def test_the_fecs_of_an_exploration_that_completed_before_they_joined_at_once_join_at_the_first_tick(make_harness, monkeypatch):
+    # An engine of an earlier release completed the exploration and waited for the others before it added the FECs
+    harness = make_harness(references=True)
+    campaign = _create(harness, _two_scopes())
+    harness.settle()
+    with monkeypatch.context() as earlier:
+        earlier.setattr("scenegems_tool.assurance.pipeline.task_machine.TaskMachine.add_explored", lambda machine, context: 0)
+        path = _explore_one(harness)
+    assert sorted(_classes(harness, campaign)) == [EXPLORATION_CLASS_ID]
+    engine = harness.replace_engine()
+    harness.settle(engine)
+    assert sorted(_classes(harness, campaign)) == [EXPLORATION_CLASS_ID, *_three_of(path)]
+    assert harness.drive(campaign.campaign_id, engine=engine).actual_state == CampaignActualState.COMPLETED
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 4 + 12}
+
+
+def test_a_restart_while_exploring_adds_no_fec_twice(make_harness):
+    harness = make_harness(references=True)
+    campaign = _create(harness, _two_scopes())
+    harness.settle()
+    _explore_one(harness)
+    before = sorted(_classes(harness, campaign))
+    engine = harness.replace_engine()
+    harness.settle(engine)
+    assert sorted(_classes(harness, campaign)) == before and len(before) == 1 + 3
+    assert harness.drive(campaign.campaign_id, engine=engine).actual_state == CampaignActualState.COMPLETED
+    assert assert_consistent(harness.stores, campaign.campaign_id) == {"complete": 4 + 12}
+
+
+def test_a_campaign_that_only_explores_lists_its_fecs_as_each_exploration_completes(make_harness):
+    harness = make_harness(references=True)
+    campaign = _create(harness, _two_scopes(steps=["design_space_exploration"]))
+    harness.settle()
+    path = _explore_one(harness)
+    records = _classes(harness, campaign)
+    assert [(records[class_id].state, records[class_id].state_reason) for class_id in _three_of(path)] == [(CampaignClassState.COMPLETE, NO_LATER_STEP)] * 3
+    assert harness.campaign(campaign.campaign_id).actual_state == CampaignActualState.RUNNING
+    assert harness.drive(campaign.campaign_id).actual_state == CampaignActualState.COMPLETED
+    assert harness.stores.tasks.count_explored(campaign.campaign_id) == 12
