@@ -182,12 +182,12 @@ describe("the rules of the monitor results", () => {
 });
 
 describe("the runs", () => {
-  it("have the wall time of the job and how much faster than real time it ran", () => {
+  it("have the wall time of the job, the time it simulated and how much faster than real time it ran", () => {
     const record = { fec_id: "a", run_index: 0, source: "job" as const, durations_s: { total_s: 12, queued_s: 2, running_s: 10 }, steps: 87, dt: 10 };
-    expect(runFacts([record])).toEqual([{ fecId: "a", runIndex: 0, wallS: 10, realTimeFactor: 87 }]);
+    expect(runFacts([record])).toEqual([{ fecId: "a", runIndex: 0, wallS: 10, simulatedS: 870, realTimeFactor: 87 }]);
     expect(runFacts([{ ...record, durations_s: { total_s: 20 } }])[0]).toMatchObject({ wallS: 20, realTimeFactor: 43.5 });
-    expect(runFacts([{ ...record, steps: null }])[0]).toMatchObject({ wallS: 10, realTimeFactor: null });
-    expect(runFacts([{ ...record, durations_s: {} }])[0]).toMatchObject({ wallS: null, realTimeFactor: null });
+    expect(runFacts([{ ...record, steps: null }])[0]).toMatchObject({ wallS: 10, simulatedS: null, realTimeFactor: null });
+    expect(runFacts([{ ...record, durations_s: {} }])[0]).toMatchObject({ wallS: null, simulatedS: 870, realTimeFactor: null });
   });
 
   it("are not those of a live session", () => {

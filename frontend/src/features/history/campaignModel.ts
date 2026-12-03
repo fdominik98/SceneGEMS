@@ -1,16 +1,17 @@
 import type { CampaignControl } from "../../domain/cluster/operatorApi";
-import type {
-  CampaignActualState,
-  CampaignConfig,
-  CampaignKind,
-  CampaignStep,
-  CampaignDesiredState,
-  CampaignEvent,
-  CampaignSummary,
-  CampaignTotals,
-  ClassState,
-  ClassView,
-  StepCoverage,
+import {
+  CAMPAIGN_STEPS,
+  type CampaignActualState,
+  type CampaignConfig,
+  type CampaignKind,
+  type CampaignStep,
+  type CampaignDesiredState,
+  type CampaignEvent,
+  type CampaignSummary,
+  type CampaignTotals,
+  type ClassState,
+  type ClassView,
+  type StepCoverage,
 } from "../../domain/cluster/schemas";
 
 /**
@@ -104,40 +105,77 @@ export function campaignProgress(totals: Pick<CampaignTotals, "complete" | "quot
   };
 }
 
+/**
+ * The tasks of one step against the plan. The control node counts every planned task that has not started as not
+ * reached; here those that still can start are waiting, and not reached are only those that never will.
+ */
+export interface StepCounts extends StepCoverage {
+  waiting: number;
+}
+
 /** The tasks of one step over every FEC of an entry, against the plan. */
-export interface StepTotal extends StepCoverage {
+export interface StepTotal extends StepCounts {
   step: CampaignStep;
 }
 
+/** What waiting and not reached mean, for tooltips. */
+export const NOT_STARTED_HINT = "Waiting: planned and not started yet. Not reached: never starts, because its parent did not succeed or the campaign ended.";
+
 /**
- * The tasks per step of an entry, added up over its FECs: planned, complete, lost, in flight, cancelled and not
- * reached. Null when no FEC reports its steps (a control node before campaign tasks).
+ * The tasks of each step a FEC plans. A task succeeds before its children start, so the children of a lost or
+ * cancelled task, and theirs, are never reached; the others that have not started wait while the FEC is open. Nothing
+ * waits in a FEC that has ended, nor in an entry that has (ended).
  */
-export function stepTotals(fecs: readonly Pick<ClassView, "steps">[], steps: readonly CampaignStep[]): StepTotal[] | null {
+export function fecStepCounts(fec: Pick<ClassView, "state" | "steps">, ended = false): Partial<Record<CampaignStep, StepCounts>> {
+  const counts: Partial<Record<CampaignStep, StepCounts>> = {};
+  const closed = ended || fec.state !== "open";
+  let parent: StepCounts | null = null;
+  for (const step of CAMPAIGN_STEPS) {
+    const coverage: StepCoverage | undefined = fec.steps?.[step];
+    if (!coverage) {
+      continue;
+    }
+    const childrenPerParent: number = parent !== null && parent.planned > 0 ? coverage.planned / parent.planned : 0;
+    const unreachable: number = parent === null ? 0 : childrenPerParent * (parent.lost + parent.cancelled + parent.not_reached);
+    const notReached: number = closed ? coverage.not_reached : Math.min(coverage.not_reached, unreachable);
+    parent = { ...coverage, waiting: coverage.not_reached - notReached, not_reached: notReached };
+    counts[step] = parent;
+  }
+  return counts;
+}
+
+/**
+ * The tasks per step of an entry, added up over its FECs: planned, complete, lost, in flight, cancelled, waiting and
+ * not reached. Null when no FEC reports its steps (a control node before campaign tasks).
+ */
+export function stepTotals(fecs: readonly Pick<ClassView, "state" | "steps">[], steps: readonly CampaignStep[], ended = false): StepTotal[] | null {
   if (!fecs.some((fec) => fec.steps !== undefined)) {
     return null;
   }
+  const perFec = fecs.map((fec) => fecStepCounts(fec, ended));
   return steps.map((step) => {
-    const total: StepTotal = { step, planned: 0, complete: 0, lost: 0, in_flight: 0, cancelled: 0, not_reached: 0 };
-    for (const fec of fecs) {
-      const coverage = fec.steps?.[step];
-      if (coverage) {
-        total.planned += coverage.planned;
-        total.complete += coverage.complete;
-        total.lost += coverage.lost;
-        total.in_flight += coverage.in_flight;
-        total.cancelled += coverage.cancelled;
-        total.not_reached += coverage.not_reached;
+    const total: StepTotal = { step, planned: 0, complete: 0, lost: 0, in_flight: 0, cancelled: 0, waiting: 0, not_reached: 0 };
+    for (const fec of perFec) {
+      const counts = fec[step];
+      if (counts) {
+        total.planned += counts.planned;
+        total.complete += counts.complete;
+        total.lost += counts.lost;
+        total.in_flight += counts.in_flight;
+        total.cancelled += counts.cancelled;
+        total.waiting += counts.waiting;
+        total.not_reached += counts.not_reached;
       }
     }
     return total;
   });
 }
 
-/** What a step's tile says below its bar: the tasks in flight, lost, cancelled and not reached, leaving out what is zero. */
+/** What a step's tile says below its bar: the tasks queued or running (a job in the queue is one, so these can be more than the slots), waiting, lost, cancelled and not reached, leaving out what is zero. */
 export function stepTotalDetail(total: StepTotal): string {
   const parts = [
-    total.in_flight > 0 ? `${total.in_flight} in flight` : null,
+    total.in_flight > 0 ? `${total.in_flight} queued or running` : null,
+    total.waiting > 0 ? `${total.waiting} waiting` : null,
     total.lost > 0 ? `${total.lost} dropped or failed` : null,
     total.cancelled > 0 ? `${total.cancelled} cancelled` : null,
     total.not_reached > 0 ? `${total.not_reached} not reached` : null,

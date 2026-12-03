@@ -158,16 +158,29 @@ describe("the analytics of a campaign", () => {
     expect(calls.filter((url) => url.pathname.startsWith("/cluster/artifacts/")).map((url) => url.pathname.includes("aaaa") || url.pathname.includes("bbbb"))).toEqual([true, true]);
   });
 
+  const SCENE_FIGURES = ["outcomes", "success", "task_time", "complete_within_time", "tries"].map((name) => `scene_generation_${name}`);
+
+  it("put the figures of the overview in sections, and those of a step in none", async () => {
+    const user = userEvent.setup();
+    renderAnalytics();
+    const section = await screen.findByRole("region", { name: "Tasks" });
+    expect(within(section).getByRole("article", { name: "Planned tasks by state" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual(["Tasks", "FECs and monitor results", "Time and worker nodes"]);
+    await user.click(screen.getByRole("tab", { name: "Scene generation" }));
+    expect(await screen.findByRole("article", { name: "Outcome of the tasks" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 4 })).not.toBeInTheDocument();
+  });
+
   it("save every figure of the view in one archive", async () => {
     const user = userEvent.setup();
     renderAnalytics();
     await user.click(screen.getByRole("tab", { name: "Scene generation" }));
-    await user.click(await screen.findByRole("button", { name: "Save all 3 figures" }));
+    await user.click(await screen.findByRole("button", { name: `Save all ${SCENE_FIGURES.length} figures` }));
     const [figures, name] = vi.mocked(saveFigures).mock.calls[0]!;
-    expect(figures.map((figure) => figure.id)).toEqual(["scene_generation_success", "scene_generation_task_time", "scene_generation_tries"]);
+    expect(figures.map((figure) => figure.id)).toEqual(SCENE_FIGURES);
     expect(name).toBe("head-on sweep Scene generation");
     vi.mocked(saveFigures).mockRejectedValueOnce(new Error("no room"));
-    await user.click(screen.getByRole("button", { name: "Save all 3 figures" }));
+    await user.click(screen.getByRole("button", { name: `Save all ${SCENE_FIGURES.length} figures` }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The figures were not saved: no room");
   });
 

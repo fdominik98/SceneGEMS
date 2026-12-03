@@ -278,7 +278,7 @@ export const fecFinderSchema = z.object({
   index: z.number().int(),
 });
 
-/** Per step a FEC plans: its tasks planned, complete, lost (dropped or failed), in flight, cancelled and not reached. */
+/** Per step a FEC plans: its tasks planned, complete, lost (dropped or failed), in flight, cancelled and not reached (planned and not started, also those that still wait for their turn). */
 export const stepCoverageSchema = z.object({
   planned: z.number().int(),
   complete: z.number().int(),

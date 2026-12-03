@@ -4,7 +4,7 @@ import { campaignsReducer } from "../../domain/cluster/liveTopics";
 import { campaignRowSchema, classViewSchema } from "../../domain/cluster/schemas";
 import { sampleClass } from "../../test/fixtures/clusterViews";
 import { sampleCampaignRow, sampleSceneTask, sampleSimulationTask, sampleTrajectoryTask } from "../../test/fixtures/historyViews";
-import { INITIAL_LIST_VIEW, stepTotals } from "./campaignModel";
+import { fecStepCounts, INITIAL_LIST_VIEW, stepTotalDetail, stepTotals } from "./campaignModel";
 import {
   commonReason,
   failureGroups,
@@ -97,14 +97,40 @@ describe("why tasks did not complete", () => {
 
 describe("the tasks per step of an entry", () => {
   const coverage = (planned: number, complete: number, lost = 0) => ({ planned, complete, lost, in_flight: 0, cancelled: 0, not_reached: planned - complete - lost });
-  const fec = (steps: Record<string, unknown> | undefined) => classViewSchema.parse(sampleClass({ quota: undefined, replicas: 2, steps }));
+  const fec = (steps: Record<string, unknown> | undefined, state = "open") => classViewSchema.parse(sampleClass({ quota: undefined, replicas: 2, steps, state }));
 
   it("adds the steps of every FEC up against the plan", () => {
     const fecs = [fec({ scene_generation: coverage(2, 2), simulation: coverage(4, 1, 1) }), fec({ scene_generation: coverage(2, 1, 1), simulation: coverage(4, 0) })];
     expect(stepTotals(fecs, ["scene_generation", "simulation"])).toEqual([
-      { step: "scene_generation", planned: 4, complete: 3, lost: 1, in_flight: 0, cancelled: 0, not_reached: 0 },
-      { step: "simulation", planned: 8, complete: 1, lost: 1, in_flight: 0, cancelled: 0, not_reached: 6 },
+      { step: "scene_generation", planned: 4, complete: 3, lost: 1, in_flight: 0, cancelled: 0, waiting: 0, not_reached: 0 },
+      { step: "simulation", planned: 8, complete: 1, lost: 1, in_flight: 0, cancelled: 0, waiting: 4, not_reached: 2 },
     ]);
+  });
+
+  it("tells the tasks that wait for their turn from those that never start", () => {
+    // 2 scenes, 2 trajectory sets each, 2 runs each: one scene was lost, the other gave one lost trajectory set
+    const open = fec({ scene_generation: coverage(2, 1, 1), trajectory_generation: coverage(4, 1, 1), simulation: coverage(8, 1) });
+    const counts = fecStepCounts(open);
+    expect(counts.trajectory_generation).toMatchObject({ waiting: 0, not_reached: 2 });
+    expect(counts.simulation).toMatchObject({ waiting: 1, not_reached: 6 });
+    // A FEC that has not started waits as a whole
+    const unstarted = fecStepCounts(fec({ scene_generation: coverage(1, 0), trajectory_generation: coverage(1, 0), simulation: coverage(2, 0) }));
+    expect([unstarted.scene_generation?.waiting, unstarted.trajectory_generation?.waiting, unstarted.simulation?.waiting]).toEqual([1, 1, 2]);
+    expect([unstarted.scene_generation?.not_reached, unstarted.simulation?.not_reached]).toEqual([0, 0]);
+  });
+
+  it("has nothing waiting in a FEC that has ended, nor in an entry that has", () => {
+    const steps = { scene_generation: coverage(2, 1), simulation: coverage(4, 2) };
+    expect(fecStepCounts(fec(steps, "partial")).scene_generation).toMatchObject({ waiting: 0, not_reached: 1 });
+    expect(fecStepCounts(fec(steps, "abandoned")).simulation).toMatchObject({ waiting: 0, not_reached: 2 });
+    expect(stepTotals([fec(steps)], ["simulation"])?.[0]).toMatchObject({ waiting: 2, not_reached: 0 });
+    expect(stepTotals([fec(steps)], ["simulation"], true)?.[0]).toMatchObject({ waiting: 0, not_reached: 2 });
+  });
+
+  it("says below a tile's bar what waits and what is never reached", () => {
+    const total = { step: "simulation" as const, planned: 12, complete: 2, lost: 1, in_flight: 2, cancelled: 0, waiting: 4, not_reached: 3 };
+    expect(stepTotalDetail(total)).toBe("2 queued or running, 4 waiting, 1 dropped or failed, 3 not reached");
+    expect(stepTotalDetail({ ...total, waiting: 0, not_reached: 0 })).toBe("2 queued or running, 1 dropped or failed");
   });
 
   it("has nothing to add up for a control node that reports no steps per FEC", () => {

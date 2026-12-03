@@ -1,4 +1,4 @@
-import type { FigureColor } from "./figureLayout";
+import type { FigureColor } from "./figureScene";
 
 /** The colors of a drawing: theme tokens on the page, a fixed light palette in the exported files. */
 
@@ -10,6 +10,10 @@ const PAGE_COLORS: Record<string, string> = {
   grid: "var(--chart-grid)",
   axis: "var(--border-strong)",
   surface: "var(--bg-panel)",
+  ink: "var(--on-bright)",
+  "neutral-0": "var(--chart-neutral-1)",
+  "neutral-1": "var(--chart-neutral-2)",
+  "neutral-2": "var(--chart-neutral-3)",
 };
 
 /** What the files are drawn with: the light mode's palette on white, so they read on paper whatever mode the console is in. */
@@ -21,6 +25,10 @@ const PRINT_COLORS: Record<string, string> = {
   grid: "#e2e8f0",
   axis: "#64748b",
   surface: "#ffffff",
+  ink: "#0b1220",
+  "neutral-0": "#94a3b8",
+  "neutral-1": "#c3cedb",
+  "neutral-2": "#e2e8f0",
 };
 
 function slotOf(color: FigureColor): number | null {

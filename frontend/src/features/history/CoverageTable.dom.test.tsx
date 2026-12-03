@@ -76,17 +76,23 @@ describe("the coverage per FEC", () => {
     expect(screen.getByRole("columnheader", { name: /Budget left/ })).toBeInTheDocument();
   });
 
-  it("shows per step what a FEC planned, completed, lost and did not reach", () => {
+  it("shows per step what a FEC planned, completed, lost, has waiting and did not reach", () => {
     const coverage = (planned: number, complete: number, lost: number) => ({ planned, complete, lost, in_flight: 0, cancelled: 0, not_reached: planned - complete - lost });
     const raw = { ...sampleClass({ fec_id: "folder/tree", quota: undefined, replicas: 2, complete: 3, steps: { scene_generation: coverage(2, 2, 0), simulation: coverage(4, 1, 1) } }) } as Record<string, unknown>;
     delete raw.failure_budget;
     delete raw.failure_budget_left;
-    render(<CoverageTable classes={[classViewSchema.parse(raw)]} runNames={[]} steps={["scene_generation", "trajectory_generation", "simulation"]} />);
+    const { rerender } = render(<CoverageTable classes={[classViewSchema.parse(raw)]} runNames={[]} steps={["scene_generation", "trajectory_generation", "simulation"]} />);
     const cells = within(rowOf("tree")).getAllByRole("cell").map((cell) => cell.textContent);
     // FEC, state and complete of planned, then a cell per step, which says what was lost and is in flight
-    expect(cells.slice(2)).toEqual(["3 of 6", "2 of 2", "none", "1 of 41 lost2 not reached", "2 passed1 failed"]);
+    expect(cells.slice(2)).toEqual(["3 of 6", "2 of 2", "none", "1 of 42 waiting1 lost", "2 passed1 failed"]);
     expect(screen.getByRole("columnheader", { name: "Simulation" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /^(Lost|In flight)/ })).not.toBeInTheDocument();
+    // Once the FEC or the entry has ended, what has not started is never reached
+    rerender(<CoverageTable classes={[classViewSchema.parse({ ...raw, state: "partial" })]} runNames={[]} steps={["simulation"]} />);
+    expect(rowOf("tree")).toHaveTextContent("1 lost2 not reached");
+    rerender(<CoverageTable classes={[classViewSchema.parse(raw)]} runNames={[]} steps={["simulation"]} ended />);
+    expect(rowOf("tree")).toHaveTextContent("1 lost2 not reached");
+    expect(rowOf("tree")).not.toHaveTextContent("waiting");
   });
 
   it("has no step columns for a control node that reports no steps per FEC", () => {

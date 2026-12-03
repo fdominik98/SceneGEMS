@@ -149,11 +149,13 @@ def test_the_exploration_starts_a_root_per_scope_and_replica_in_its_order():
     assert [(spec.scope_index, spec.replica_index) for _, spec in planned] == [(0, 1), (1, 0), (1, 1)]
 
 
-def test_backpressure_stops_new_tasks_while_any_stage_is_at_its_cap():
+def test_backpressure_holds_new_tasks_by_the_cap_of_their_first_stage_alone():
     caps = QueueDepthCaps(generate_scene=4, simulate=2)
     assert Backpressure(caps, {PipelineStage.GENERATE_SCENE: 1}).room_for_new_tasks() == 3
-    pressure = Backpressure(caps, {PipelineStage.SIMULATE: 2})
-    assert pressure.full_stages() == [PipelineStage.SIMULATE] and pressure.room_for_new_tasks() == 0
+    assert Backpressure(caps, {PipelineStage.GENERATE_SCENE: 4}).room_for_new_tasks() == 0
+    assert Backpressure(caps, {PipelineStage.GENERATE_SCENE: 6}).room_for_new_tasks() == 0, "never below zero, also when the cap fell below the queue"
+    queued = {PipelineStage.GENERATE_TRAJECTORIES: 40, PipelineStage.SIMULATE: 69, PipelineStage.MONITOR: 50, PipelineStage.CALIBRATE: 9}
+    assert Backpressure(caps, queued).room_for_new_tasks() == 4, "later stages with full queues leave no scene slot idle"
 
 
 def test_a_cap_follows_the_slots_of_the_cluster_and_never_goes_below_the_configs():
@@ -183,18 +185,15 @@ def test_backpressure_starts_a_task_for_every_free_slot_of_the_first_stage():
     cluster = ClusterCaps(caps, {PipelineStage.GENERATE_SCENE: 64, PipelineStage.GENERATE_TRAJECTORIES: 64})
     assert Backpressure(cluster, {}).room_for_new_tasks() == 64
     assert Backpressure(cluster, {PipelineStage.GENERATE_SCENE: 60}).room_for_new_tasks() == 4
-    # A later stage holds new tasks back only once it has a job queued for each of its slots
-    assert Backpressure(cluster, {PipelineStage.GENERATE_TRAJECTORIES: 20}).room_for_new_tasks() == 64
-    pressure = Backpressure(cluster, {PipelineStage.GENERATE_TRAJECTORIES: 64})
-    assert pressure.full_stages() == [PipelineStage.GENERATE_TRAJECTORIES] and pressure.room_for_new_tasks() == 0
+    # A later stage does not hold new tasks back, also with a job queued for each of its slots
+    assert Backpressure(cluster, {PipelineStage.GENERATE_TRAJECTORIES: 64}).room_for_new_tasks() == 64
 
 
 def test_the_exploration_and_the_other_stages_do_not_hold_each_other_back():
     caps = QueueDepthCaps(generate_scene=4, simulate=2)
     queued = {PipelineStage.EXPLORE_DESIGN_SPACE: 1, PipelineStage.SIMULATE: 2}
-    exploring = Backpressure(caps, queued, PipelineStage.EXPLORE_DESIGN_SPACE)
-    assert exploring.full_stages() == [PipelineStage.EXPLORE_DESIGN_SPACE], "an exploration task waits for the explorations alone"
-    assert Backpressure(caps, queued).full_stages() == [PipelineStage.SIMULATE], "a scene task waits for every stage but the exploration"
+    assert Backpressure(caps, queued, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 0, "an exploration task waits for the explorations alone"
+    assert Backpressure(caps, queued).room_for_new_tasks() == 4, "a scene task waits for the scenes alone"
     assert Backpressure(caps, {PipelineStage.SIMULATE: 2}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 1
     assert Backpressure(caps, {PipelineStage.EXPLORE_DESIGN_SPACE: 1}).room_for_new_tasks() == 4
 
@@ -203,8 +202,7 @@ def test_backpressure_counts_new_tasks_at_the_first_stage():
     caps = QueueDepthCaps(generate_scene=16, simulate=3, monitor=2)
     assert Backpressure(caps, {PipelineStage.SIMULATE: 1}, PipelineStage.SIMULATE).room_for_new_tasks() == 2
     assert Backpressure(caps, {PipelineStage.GENERATE_TRAJECTORIES: 4}, PipelineStage.GENERATE_TRAJECTORIES).room_for_new_tasks() == 12
-    pressure = Backpressure(caps, {PipelineStage.MONITOR_SCENE: 2})  # the scene monitor shares the monitor's cap
-    assert pressure.full_stages() == [PipelineStage.MONITOR_SCENE] and pressure.room_for_new_tasks() == 0
+    assert Backpressure(caps, {PipelineStage.MONITOR_SCENE: 2}).room_for_new_tasks() == 16, "a monitor's queue holds no scene back"
 
 
 # A FEC's outcome does not depend on the order its tasks finish in

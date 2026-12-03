@@ -1,5 +1,5 @@
 import { printRgb } from "./figureColors";
-import type { FigureScene, PathCommand, Shape, TextShape } from "./figureLayout";
+import type { FigureScene, PathCommand, Shape, TextShape } from "./figureScene";
 import type { TrueTypeFont } from "./trueType";
 
 /** CSS pixels to PDF points. */

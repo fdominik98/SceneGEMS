@@ -260,6 +260,8 @@ export interface RunFacts {
   runIndex: number;
   /** Seconds the simulation job ran. */
   wallS: number | null;
+  /** Seconds of the scenario it simulated. */
+  simulatedS: number | null;
   /** Simulated seconds per second of wall time. */
   realTimeFactor: number | null;
 }
@@ -271,6 +273,6 @@ export function runFacts(records: readonly Pick<RunRecord, "fec_id" | "run_index
     .map((record) => {
       const wallS = record.durations_s.running_s ?? record.durations_s.total_s ?? null;
       const simulatedS = record.steps !== null && record.dt !== null ? record.steps * record.dt : null;
-      return { fecId: record.fec_id, runIndex: record.run_index, wallS, realTimeFactor: wallS !== null && wallS > 0 && simulatedS !== null ? simulatedS / wallS : null };
+      return { fecId: record.fec_id, runIndex: record.run_index, wallS, simulatedS, realTimeFactor: wallS !== null && wallS > 0 && simulatedS !== null ? simulatedS / wallS : null };
     });
 }

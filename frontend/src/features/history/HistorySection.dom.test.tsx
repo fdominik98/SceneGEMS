@@ -750,21 +750,22 @@ describe("Campaign History in the DOM", () => {
     const user = userEvent.setup();
     const coverage = (planned: number, complete: number, lost: number, in_flight: number) => ({ planned, complete, lost, in_flight, cancelled: 0, not_reached: planned - complete - lost - in_flight });
     detailOverride = {
-      totals: { fecs: 2, fecs_open: 1, fecs_complete: 0, fecs_abandoned: 0, fecs_partial: 1, replicas: 4, complete: 5, dropped: 1, in_flight: 1, verdicts: { passed: 3, failed: 1 } },
+      totals: { fecs: 3, fecs_open: 2, fecs_complete: 0, fecs_abandoned: 0, fecs_partial: 1, replicas: 6, complete: 5, dropped: 1, in_flight: 1, verdicts: { passed: 3, failed: 1 } },
       fecs: [
         sampleClass({ fec_id: "folder/a", quota: undefined, replicas: 2, steps: { scene_generation: coverage(2, 2, 0, 0), trajectory_generation: coverage(4, 2, 1, 1) } }),
         sampleClass({ fec_id: "folder/b", quota: undefined, replicas: 2, state: "partial", steps: { scene_generation: coverage(2, 1, 0, 0), trajectory_generation: coverage(4, 0, 0, 0) } }),
+        sampleClass({ fec_id: "folder/c", quota: undefined, replicas: 2, steps: { scene_generation: coverage(2, 0, 0, 0), trajectory_generation: coverage(4, 0, 0, 0) } }),
       ],
     };
     renderSection();
     await user.click(await screen.findByRole("button", { name: "head-on sweep" }));
     const scenes = await screen.findByLabelText("Scene generation tasks");
-    expect(scenes).toHaveTextContent("3 of 4");
-    expect(scenes).toHaveTextContent("1 not reached");
+    expect(scenes).toHaveTextContent("3 of 6");
+    expect(scenes).toHaveTextContent("2 waiting, 1 not reached");
     const trajectories = screen.getByLabelText("Trajectory generation tasks");
-    expect(trajectories).toHaveTextContent("2 of 8");
-    expect(trajectories).toHaveTextContent("1 in flight, 1 dropped or failed, 4 not reached");
-    expect(screen.getByText("0 complete, 1 partial, 0 abandoned, 1 open")).toBeInTheDocument();
+    expect(trajectories).toHaveTextContent("2 of 12");
+    expect(trajectories).toHaveTextContent("1 queued or running, 4 waiting, 1 dropped or failed, 4 not reached");
+    expect(screen.getByText("0 complete, 1 partial, 0 abandoned, 2 open")).toBeInTheDocument();
     expect(screen.getByText("3 passed, 1 failed")).toBeInTheDocument();
     // The coverage has a column per step
     const coverageTable = await openSection(user, "Coverage per FEC");

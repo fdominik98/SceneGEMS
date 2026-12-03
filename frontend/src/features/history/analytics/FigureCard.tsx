@@ -1,7 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { FIGURE_FORMATS, saveFigure, type FigureFormat } from "./exportFigure";
+import { FIGURE_FORMATS, FORMAT_INFO, saveDiagrams, saveFigure, type FigureFormat } from "./exportFigure";
 import { pageColor } from "./figureColors";
-import { hitAt, layoutFigure, seriesColor, type FigureScene, type Hit, type Shape } from "./figureLayout";
+import { figureDiagrams } from "./figureDiagrams";
+import { layoutFigure } from "./figureLayout";
+import { hitAt, seriesColor, type FigureScene, type Hit, type Shape } from "./figureScene";
 import { pathData } from "./figureSvg";
 import { figureTable } from "./figureTable";
 import type { Figure } from "./figureTypes";
@@ -47,7 +49,7 @@ function Tooltip({ hit, figure, width }: { hit: Hit; figure: Figure; width: numb
         {hit.rows.map((row, index) => (
           <div key={index}>
             <dt>
-              {row.series !== null && figure.series.length > 1 && <span className="figure-swatch" style={{ background: pageColor(seriesColor(figure.series[row.series]?.slot ?? 0)) }} aria-hidden />}
+              {row.series !== null && figure.series.length > 1 && <span className="figure-swatch" style={{ background: pageColor(seriesColor(figure.series[row.series])) }} aria-hidden />}
               {row.label}
             </dt>
             <dd>{row.value}</dd>
@@ -125,17 +127,27 @@ function FigureTableView({ figure }: { figure: Figure }) {
   );
 }
 
+/** What is shown and saved of a figure of several diagrams, beside one of them by its id. */
+const ALL = "";
+const EACH = "each";
+
 /** One figure of the analytics: its title, what it shows, its drawing with the values under the pointer or its numbers as a table, and its files. */
 export function FigureCard({ figure }: { figure: Figure }) {
   const [asTable, setAsTable] = useState(false);
   const [busy, setBusy] = useState<FigureFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState(ALL);
+  const diagrams = useMemo(() => figureDiagrams(figure), [figure]);
+  // A diagram may be gone with the next choice of rules or groups
+  const one = diagrams.find((diagram) => diagram.id === choice);
+  const each = choice === EACH && diagrams.length > 0;
+  const shown = one ?? figure;
 
   const save = async (format: FigureFormat) => {
     setBusy(format);
     setError(null);
     try {
-      await saveFigure(figure, format);
+      await (each ? saveDiagrams(figure, diagrams, format) : saveFigure(shown, format));
     } catch (caught) {
       setError(`The figure was not saved: ${caught instanceof Error ? caught.message : String(caught)}`);
     } finally {
@@ -146,14 +158,34 @@ export function FigureCard({ figure }: { figure: Figure }) {
   return (
     <article className={`figure-card${figure.wide ? " figure-card--wide" : ""}`} aria-label={figure.title}>
       <header className="figure-head">
-        <h4>{figure.title}</h4>
+        <h5>{figure.title}</h5>
         <div className="figure-actions">
+          {diagrams.length > 0 && (
+            <select value={each ? EACH : (one?.id ?? ALL)} onChange={(event) => setChoice(event.target.value)} aria-label={`Diagrams of ${figure.title}`} title="Which of the diagrams are shown and saved">
+              <option value={ALL}>All diagrams in one</option>
+              <option value={EACH}>Each diagram as a file</option>
+              <optgroup label="One diagram">
+                {diagrams.map((diagram, index) => (
+                  <option key={diagram.id} value={diagram.id}>
+                    {figure.panels[index]?.title ?? `Diagram ${index + 1}`}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          )}
           <button type="button" aria-pressed={asTable} onClick={() => setAsTable((value) => !value)}>
             Table
           </button>
           {FIGURE_FORMATS.map((format) => (
-            <button key={format} type="button" disabled={busy !== null} onClick={() => void save(format)} aria-label={`Save ${figure.title} as ${format.toUpperCase()}`} title={`Save the figure as ${format.toUpperCase()}`}>
-              {format.toUpperCase()}
+            <button
+              key={format}
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void save(format)}
+              aria-label={each ? `Save each diagram of ${figure.title} as ${FORMAT_INFO[format].label}` : `Save ${shown.title} as ${FORMAT_INFO[format].label}`}
+              title={`${each ? `Save each of the ${diagrams.length} diagrams as ${FORMAT_INFO[format].label}, in a ZIP archive` : `Save as ${FORMAT_INFO[format].label}`}. ${FORMAT_INFO[format].tip}`}
+            >
+              {busy === format ? `${FORMAT_INFO[format].label}...` : FORMAT_INFO[format].label}
             </button>
           ))}
         </div>
@@ -164,7 +196,13 @@ export function FigureCard({ figure }: { figure: Figure }) {
           {error}
         </p>
       )}
-      {asTable ? <FigureTableView figure={figure} /> : <FigureDrawing figure={figure} />}
+      {asTable ? (
+        <FigureTableView figure={shown} />
+      ) : (
+        <div className={one && !one.wide ? "figure-one" : undefined}>
+          <FigureDrawing figure={shown} />
+        </div>
+      )}
     </article>
   );
 }

@@ -6,13 +6,16 @@ import {
   closedWithoutCases,
   countByState,
   COVERAGE_PAGE,
+  fecStepCounts,
   filterAndSortClasses,
   hasClassBudgets,
+  NOT_STARTED_HINT,
   plannedOf,
   runIndexes,
   runVerdicts,
   type ClassFilter,
   type CoverageSortKey,
+  type StepCounts,
   type Tone,
 } from "./campaignModel";
 import { ProgressBar, ToneBadge } from "./campaignParts";
@@ -43,16 +46,16 @@ function Verdicts({ entry, run }: { entry: ClassView; run: number }) {
   );
 }
 
-/** A FEC's tasks of one step against the plan: complete of planned, and what is in flight, was lost or not reached. */
-function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
-  const coverage = entry.steps?.[step];
+/** A FEC's tasks of one step against the plan: complete of planned, and what is queued or running, waits, was lost or is never reached. */
+function StepCell({ coverage }: { coverage: StepCounts | undefined }) {
   if (!coverage || coverage.planned === 0) {
     return <td className="camp-num meta">none</td>;
   }
   return (
-    <td className="camp-num" title={`${coverage.planned} planned, ${coverage.complete} complete, ${coverage.lost} lost, ${coverage.in_flight} in flight, ${coverage.cancelled} cancelled, ${coverage.not_reached} not reached`}>
+    <td className="camp-num" title={`${coverage.planned} planned, ${coverage.complete} complete, ${coverage.lost} lost, ${coverage.in_flight} queued or running, ${coverage.cancelled} cancelled, ${coverage.waiting} waiting, ${coverage.not_reached} not reached`}>
       {coverage.complete} <span className="camp-num-of">of {coverage.planned}</span>
-      {coverage.in_flight > 0 && <span className="camp-step-note">{coverage.in_flight} in flight</span>}
+      {coverage.in_flight > 0 && <span className="camp-step-note">{coverage.in_flight} queued or running</span>}
+      {coverage.waiting > 0 && <span className="camp-step-note">{coverage.waiting} waiting</span>}
       {coverage.lost > 0 && <span className="camp-step-note camp-num--warn">{coverage.lost} lost</span>}
       {coverage.not_reached > 0 && <span className="camp-step-note">{coverage.not_reached} not reached</span>}
     </td>
@@ -61,10 +64,20 @@ function StepCell({ entry, step }: { entry: ClassView; step: CampaignStep }) {
 
 /**
  * The coverage of each FEC: its state, the complete tasks against the planned ones, per step what is planned,
- * complete, in flight, lost and not reached, and the monitor results per run. A control node that reports no steps
- * per FEC gets the lost tasks and those in flight as columns of their own.
+ * complete, in flight, waiting, lost and not reached, and the monitor results per run. Nothing waits once the entry
+ * has ended. A control node that reports no steps per FEC gets the lost tasks and those in flight as columns of their own.
  */
-export function CoverageTable({ classes, runNames, steps = [] }: { classes: readonly ClassView[]; runNames: readonly string[]; steps?: readonly CampaignStep[] }) {
+export function CoverageTable({
+  classes,
+  runNames,
+  steps = [],
+  ended = false,
+}: {
+  classes: readonly ClassView[];
+  runNames: readonly string[];
+  steps?: readonly CampaignStep[];
+  ended?: boolean;
+}) {
   const [state, setState] = useState<ClassFilter>("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<CoverageSortKey>("class");
@@ -123,7 +136,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                   </th>
                 ))}
                 {stepColumns.map((step) => (
-                  <th key={step} title="The FEC's tasks of this step: complete of planned, lost and not reached">
+                  <th key={step} title={`The FEC's tasks of this step: complete of planned, queued or running, waiting, lost and not reached. ${NOT_STARTED_HINT}`}>
                     {STEP_LABELS[step]}
                   </th>
                 ))}
@@ -138,6 +151,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
             <tbody>
               {visible.map((entry) => {
                 const id = splitClassId(entry.fec_id);
+                const stepCounts = fecStepCounts(entry, ended);
                 return (
                   <tr key={entry.fec_id} className={`camp-class camp-class--${entry.state}`}>
                     <td className="camp-cell-class" title={entry.fec_id}>
@@ -182,7 +196,7 @@ export function CoverageTable({ classes, runNames, steps = [] }: { classes: read
                       </td>
                     )}
                     {stepColumns.map((step) => (
-                      <StepCell key={step} entry={entry} step={step} />
+                      <StepCell key={step} coverage={stepCounts[step]} />
                     ))}
                     {!perStep && <td className="camp-num">{entry.in_flight}</td>}
                     {runs.map((run) => (

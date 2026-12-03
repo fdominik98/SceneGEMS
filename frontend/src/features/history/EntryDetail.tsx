@@ -3,7 +3,7 @@ import { describeOperatorError } from "../../domain/cluster/operatorApi";
 import { isExplorationFec } from "../../domain/designSpace/explorationResult";
 import type { CampaignDetail as CampaignDetailView, CampaignStep } from "../../domain/cluster/schemas";
 import { formatDateTime, plural, runDuration } from "../campaigns/campaignFormat";
-import { baseSeed, campaignProgress, isFinalState, runInfos, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
+import { baseSeed, campaignProgress, isFinalState, NOT_STARTED_HINT, runInfos, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
 import { EmptyState, ProgressBar, StateBadge, Tile, ToneBadge } from "./campaignParts";
 import { Analytics } from "./analytics/Analytics";
 import { ConfigPanel, type ConfigVersion } from "./ConfigPanel";
@@ -55,7 +55,7 @@ function Totals({ detail, steps }: { detail: CampaignDetailView; steps: readonly
   const { totals } = detail;
   const verdicts = totals.verdicts;
   const failed = verdicts.failed ?? 0;
-  const perStep = stepTotals(detail.fecs, steps);
+  const perStep = stepTotals(detail.fecs, steps, isFinalState(detail.actual_state));
   // A control node before campaign tasks counts cases against the FECs' quotas
   const progress = campaignProgress(totals);
   const partial = totals.fecs_partial ?? 0;
@@ -81,7 +81,9 @@ function Totals({ detail, steps }: { detail: CampaignDetailView; steps: readonly
               {total.complete} <span className="camp-tile-of">of {total.planned}</span>
             </span>
             <ProgressBar compact fraction={total.planned > 0 ? Math.min(1, total.complete / total.planned) : 0} tone={total.lost > 0 ? "warn" : total.complete >= total.planned && total.planned > 0 ? "ok" : "info"} />
-            <span className="stat-tile-detail">{stepTotalDetail(total)}</span>
+            <span className="stat-tile-detail" title={total.waiting + total.not_reached > 0 ? NOT_STARTED_HINT : undefined}>
+              {stepTotalDetail(total)}
+            </span>
           </div>
         ))
       )}
@@ -274,7 +276,7 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
       )}
       {isCampaign && fecs.length > 0 && (
         <EntrySection name="coverage" title="Coverage per FEC" hint={plural(fecs.length, "FEC")}>
-          <CoverageTable classes={fecs} runNames={names} steps={steps.filter((entry) => entry !== "design_space_exploration")} />
+          <CoverageTable classes={fecs} runNames={names} steps={steps.filter((entry) => entry !== "design_space_exploration")} ended={final} />
         </EntrySection>
       )}
       <EntrySection name="machine-use" title="Machine use" hint="CPU, memory, disk and slots of the worker nodes over the run">

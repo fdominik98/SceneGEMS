@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveBlob } from "../../../components/saveBlob";
-import { exportScene, figureBlob, figuresZip, fileStem, saveFigure, saveFigures } from "./exportFigure";
+import { exportScene, figureBlob, figuresZip, fileStem, saveDiagrams, saveFigure, saveFigures } from "./exportFigure";
+import { figureDiagrams } from "./figureDiagrams";
 import type { Figure } from "./figureTypes";
 
 vi.mock("../../../components/saveBlob", () => ({ saveBlob: vi.fn() }));
@@ -46,10 +47,14 @@ describe("the file of a figure", () => {
     expect(exportScene({ ...FIGURE, wide: true }).width).toBe(720);
   });
 
-  it("is an SVG, a PDF or a PNG", async () => {
+  it("is an SVG, one for a paper, a PDF or a PNG", async () => {
     const svg = await figureBlob(FIGURE, "svg");
     expect(svg.type).toBe("image/svg+xml");
     expect(await bytesOf(svg)).toContain("<title>Success</title>");
+    const paper = await figureBlob(FIGURE, "paper_svg");
+    expect(paper.type).toBe("image/svg+xml");
+    expect(await bytesOf(paper)).toContain(`font-family="'Times New Roman', `);
+    expect(await bytesOf(paper)).not.toContain("<rect");
     const pdf = await figureBlob(FIGURE, "pdf");
     expect(pdf.type).toBe("application/pdf");
     expect((await bytesOf(pdf)).startsWith("%PDF-")).toBe(true);
@@ -66,7 +71,25 @@ describe("the file of a figure", () => {
 
   it("is named after the figure", async () => {
     await saveFigure(FIGURE, "svg");
-    expect(vi.mocked(saveBlob).mock.calls.map(([blob, name]) => [blob.type, name])).toEqual([["image/svg+xml", "scene_success.svg"]]);
+    await saveFigure(FIGURE, "paper_svg");
+    expect(vi.mocked(saveBlob).mock.calls.map(([blob, name]) => [blob.type, name])).toEqual([
+      ["image/svg+xml", "scene_success.svg"],
+      ["image/svg+xml", "scene_success_paper.svg"],
+    ]);
+  });
+});
+
+describe("the diagrams of a figure", () => {
+  it("are files of one format in an archive named after the figure", async () => {
+    const figure: Figure = { ...FIGURE, id: "by_group", panels: ["Rule 8", "Rule 16"].map((title) => ({ ...FIGURE.panels[0]!, title })) };
+    await saveDiagrams(figure, figureDiagrams(figure), "paper_svg");
+    const [blob, name] = vi.mocked(saveBlob).mock.calls[0]!;
+    expect(name).toBe("by_group_paper_svg.zip");
+    const archive = await JSZip.loadAsync(await blob.arrayBuffer());
+    expect(Object.keys(archive.files).sort()).toEqual(["by_group_rule_16_paper.svg", "by_group_rule_8_paper.svg"]);
+    const svg = await archive.file("by_group_rule_16_paper.svg")!.async("string");
+    expect(svg).toContain("Rule 16");
+    expect(svg).not.toContain("Rule 8");
   });
 });
 
@@ -74,7 +97,7 @@ describe("the files of all figures", () => {
   it("are an archive with a folder per format", async () => {
     const archive = await JSZip.loadAsync(await (await figuresZip([FIGURE, { ...FIGURE, id: "scene_tries" }])).arrayBuffer());
     const names = Object.values(archive.files).flatMap((file) => (file.dir ? [] : [file.name]));
-    expect(names.sort()).toEqual(["pdf/scene_success.pdf", "pdf/scene_tries.pdf", "png/scene_success.png", "png/scene_tries.png", "svg/scene_success.svg", "svg/scene_tries.svg"]);
+    expect(names.sort()).toEqual(["paper_svg/scene_success_paper.svg", "paper_svg/scene_tries_paper.svg", "pdf/scene_success.pdf", "pdf/scene_tries.pdf", "png/scene_success.png", "png/scene_tries.png", "svg/scene_success.svg", "svg/scene_tries.svg"]);
     expect(await archive.file("svg/scene_tries.svg")!.async("string")).toContain("<svg ");
   });
 

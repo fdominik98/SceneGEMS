@@ -12,6 +12,15 @@ describe("the width of a text", () => {
     }
   });
 
+  it("is narrower in the serif of the papers, whose characters are those of Times New Roman", () => {
+    // "M" 889, "W" 944, "a" 444, "i" 278, "0" 500 and the space 250 thousandths of the size
+    expect(textWidth("MWai0 ", 1000, "serif")).toBe(889 + 944 + 444 + 278 + 500 + 250);
+    expect(textWidth("~", 1000, "serif")).toBe(541);
+    expect(textWidth("Failed rules per run", 16, "serif")).toBeLessThan(textWidth("Failed rules per run", 16));
+    const title = "Share of runs with a failure";
+    expect(wrapText(title, 180, 16, "serif").length).toBeLessThan(wrapText(title, 180, 16).length);
+  });
+
   it("grows with the size and the text", () => {
     expect(textWidth("", 11)).toBe(0);
     expect(textWidth("Rule 8", 22)).toBeCloseTo(2 * textWidth("Rule 8", 11));

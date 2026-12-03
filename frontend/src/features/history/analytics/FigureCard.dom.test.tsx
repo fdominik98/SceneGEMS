@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { saveFigure } from "./exportFigure";
+import { saveDiagrams, saveFigure } from "./exportFigure";
 import { FigureCard } from "./FigureCard";
 import { layoutFigure } from "./figureLayout";
 import type { Figure } from "./figureTypes";
 
-vi.mock("./exportFigure", async (importOriginal) => ({ ...(await importOriginal<typeof import("./exportFigure")>()), saveFigure: vi.fn() }));
+vi.mock("./exportFigure", async (importOriginal) => ({ ...(await importOriginal<typeof import("./exportFigure")>()), saveFigure: vi.fn(), saveDiagrams: vi.fn() }));
 
 const FIGURE: Figure = {
   id: "rules",
@@ -29,7 +29,7 @@ const FIGURE: Figure = {
   ],
 };
 
-afterEach(() => vi.mocked(saveFigure).mockReset());
+afterEach(() => [saveFigure, saveDiagrams].forEach((save) => vi.mocked(save).mockReset()));
 
 describe("a figure of the analytics", () => {
   it("is drawn with its title and what it shows", () => {
@@ -69,14 +69,62 @@ describe("a figure of the analytics", () => {
 
   it("is saved in each format", async () => {
     render(<FigureCard figure={FIGURE} />);
-    for (const format of ["SVG", "PDF", "PNG"]) {
+    for (const format of ["SVG", "Paper SVG", "PDF", "PNG"]) {
       await userEvent.click(screen.getByRole("button", { name: `Save Failed rules as ${format}` }));
     }
     expect(vi.mocked(saveFigure).mock.calls).toEqual([
       [FIGURE, "svg"],
+      [FIGURE, "paper_svg"],
       [FIGURE, "pdf"],
       [FIGURE, "png"],
     ]);
+  });
+
+  it("has no choice of diagrams when it is one", () => {
+    render(<FigureCard figure={FIGURE} />);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  describe("of several diagrams", () => {
+    const BY_GROUP: Figure = { ...FIGURE, title: "Failed rules by group", wide: true, columns: 2, panels: ["8(b)", "16"].map((title) => ({ ...FIGURE.panels[0]!, title: `Rule ${title}` })) };
+    const choose = async (option: string) => userEvent.selectOptions(screen.getByRole("combobox", { name: "Diagrams of Failed rules by group" }), option);
+    const drawn = () => within(screen.getByRole("img"));
+
+    it("shows, lists and saves the one that is chosen", async () => {
+      render(<FigureCard figure={BY_GROUP} />);
+      expect(drawn().getByText("Rule 8(b)")).toBeInTheDocument();
+      await choose("Rule 16");
+      expect(drawn().getByText("Rule 16")).toBeInTheDocument();
+      expect(drawn().queryByText("Rule 8(b)")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save Failed rules by group, Rule 16 as PDF" }));
+      expect(vi.mocked(saveFigure).mock.calls[0]![0]).toMatchObject({ id: "rules_rule_16", panels: [BY_GROUP.panels[1]] });
+      await userEvent.click(screen.getByRole("button", { name: "Table" }));
+      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
+      expect(screen.queryByRole("cell", { name: "Rule 8(b)" })).not.toBeInTheDocument();
+    });
+
+    it("saves each as a file, and shows them all", async () => {
+      render(<FigureCard figure={BY_GROUP} />);
+      await choose("Each diagram as a file");
+      expect(drawn().getByText("Rule 8(b)")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save each diagram of Failed rules by group as Paper SVG" }));
+      const [figure, diagrams, format] = vi.mocked(saveDiagrams).mock.calls[0]!;
+      expect([figure, diagrams.map((diagram) => diagram.id), format]).toEqual([BY_GROUP, ["rules_rule_8_b", "rules_rule_16"], "paper_svg"]);
+      expect(saveFigure).not.toHaveBeenCalled();
+      await choose("All diagrams in one");
+      await userEvent.click(screen.getByRole("button", { name: "Save Failed rules by group as SVG" }));
+      expect(vi.mocked(saveFigure).mock.calls).toEqual([[BY_GROUP, "svg"]]);
+    });
+
+    it("shows all of them when the chosen one is gone, and it again when it is back", async () => {
+      const { rerender } = render(<FigureCard figure={BY_GROUP} />);
+      await choose("Rule 16");
+      rerender(<FigureCard figure={{ ...BY_GROUP, panels: ["8(b)", "17(b)"].map((title) => ({ ...FIGURE.panels[0]!, title: `Rule ${title}` })) }} />);
+      expect(drawn().getByText("Rule 17(b)")).toBeInTheDocument();
+      expect(screen.getByRole("combobox")).toHaveDisplayValue("All diagrams in one");
+      rerender(<FigureCard figure={BY_GROUP} />);
+      expect(screen.getByRole("combobox")).toHaveDisplayValue("Rule 16");
+    });
   });
 
   it("says why it was not saved", async () => {

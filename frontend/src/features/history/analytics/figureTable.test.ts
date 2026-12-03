@@ -62,6 +62,41 @@ describe("the numbers of a figure", () => {
     ]);
   });
 
+  it("are a row per bar with a column per series, the intervals of an axis by their start", () => {
+    const bars = [{ series: 0, points: [{ x: 0, y: 2, label: "2" }, { x: 1, y: 0.5, detail: "half" }] }];
+    const series = [{ name: "Tasks", slot: 0 }];
+    const lying: Figure = { ...base, series, panels: [{ kind: "bar", x: { kind: "category", label: "Step", categories: ["Scenes", "Runs"] }, y: { label: "n", format: "number" }, bars }] };
+    expect(figureTable(lying)).toEqual({ columns: ["Step", "Tasks"], rows: [["Scenes", "2"], ["Runs", "0.5 (half)"]] });
+    const standing: Figure = { ...base, series, panels: [{ kind: "bar", x: { kind: "value", label: "Time", format: "hours", interval: 1 }, y: { label: "n", format: "number" }, bars }] };
+    expect(figureTable(standing).rows.map((row) => row[0])).toEqual(["0 h", "1 h"]);
+  });
+
+  it("are a row per dot", () => {
+    const figure: Figure = {
+      ...base,
+      series: [{ name: "Gazebo", slot: 0 }, { name: "Kinematic", slot: 1 }],
+      panels: [{ kind: "scatter", x: { label: "Simulated time", format: "seconds" }, y: { label: "Wall time", format: "seconds" }, points: [{ series: 1, x: 10, y: 2, name: "FEC 1" }] }],
+    };
+    expect(figureTable(figure)).toEqual({ columns: ["Name", "Series", "Simulated time", "Wall time"], rows: [["FEC 1", "Kinematic", "10 s", "2 s"]] });
+  });
+
+  it("are the cells of a map by row and column, or a row per cell when its columns have no names", () => {
+    const cells = [
+      { row: 0, column: 0, value: 0.5, detail: "1 of 2", name: "FEC 1" },
+      { row: 0, column: 1, value: null, name: "FEC 2" },
+    ];
+    const map = { kind: "map" as const, rows: { label: "Rule", categories: ["8", "16"] }, value: { label: "Share", format: "percent" as const }, cells };
+    const figure = (columns: { categories: string[] } | { bands: { label: string; columns: number }[] }, title?: string): Figure => ({ ...base, series: [{ name: "Share", slot: 0 }], panels: [{ ...map, columns, title }] });
+    expect(figureTable(figure({ categories: ["2", "3"] }))).toEqual({
+      columns: ["Rule", "2", "3"],
+      rows: [
+        ["8", "50% (1 of 2)", ""],
+        ["16", "", ""],
+      ],
+    });
+    expect(figureTable(figure({ bands: [{ label: "2 vessels", columns: 2 }] }, "Run"))).toEqual({ columns: ["", "Rule", "Column", "Share"], rows: [["Run", "8", "FEC 1", "50% (1 of 2)"]] });
+  });
+
   it("write a place on a value axis with its unit", () => {
     const figure: Figure = {
       ...base,

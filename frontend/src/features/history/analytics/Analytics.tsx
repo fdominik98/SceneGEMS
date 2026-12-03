@@ -11,8 +11,12 @@ import type { AnalyticsChoice } from "./analyticsChoice";
 import { GROUPING_LABELS, GROUPINGS, groupFecs, ruleResults, runFacts, SUBJECT_LABELS, SUBJECTS, type Grouping } from "./analyticsModel";
 import { saveFigures } from "./exportFigure";
 import { FigureCard } from "./FigureCard";
-import { generationFigures, groupingNote, overviewFigures, ruleFigures, simulationFigures } from "./figures";
+import { groupingNote } from "./figureParts";
 import type { Figure } from "./figureTypes";
+import { generationFigures } from "./generationFigures";
+import { overviewFigures } from "./overviewFigures";
+import { ruleFigures } from "./ruleFigures";
+import { simulationFigures } from "./simulationFigures";
 import { useAllRunRecords, useAllTasks, useAllVerdicts, useFecEncounters } from "./useAnalyticsData";
 import "./analytics.css";
 
@@ -40,6 +44,20 @@ function ReadFailed({ what, error, onRetry }: { what: string; error: unknown; on
       </button>
     </div>
   );
+}
+
+/** The figures under the headings they name, in their order. */
+function sectionsOf(figures: readonly Figure[]): { title: string | undefined; figures: Figure[] }[] {
+  const sections: { title: string | undefined; figures: Figure[] }[] = [];
+  for (const figure of figures) {
+    const last = sections.at(-1);
+    if (last && last.title === figure.section) {
+      last.figures.push(figure);
+    } else {
+      sections.push({ title: figure.section, figures: [figure] });
+    }
+  }
+  return sections;
 }
 
 interface ViewFrameProps {
@@ -79,7 +97,7 @@ function ViewFrame({ controls, summary, note, figures, name, empty, children }: 
         {controls}
         {children === undefined && summary && <span className="meta">{summary}</span>}
         {children === undefined && figures.length > 0 && (
-          <button type="button" className="analytics-save" onClick={() => void saveAll()} disabled={busy} title="Every figure of this view as SVG, PDF and PNG, in a ZIP archive">
+          <button type="button" className="analytics-save" onClick={() => void saveAll()} disabled={busy} title="Every figure of this view as SVG, paper SVG, PDF and PNG, in a ZIP archive">
             {busy ? "Making the files..." : `Save all ${figures.length} figures`}
           </button>
         )}
@@ -94,11 +112,16 @@ function ViewFrame({ controls, summary, note, figures, name, empty, children }: 
         (figures.length === 0 ? (
           <p className="meta">{empty}</p>
         ) : (
-          <div className="figure-grid">
-            {figures.map((figure) => (
-              <FigureCard key={figure.id} figure={figure} />
-            ))}
-          </div>
+          sectionsOf(figures).map((section) => (
+            <section key={section.title ?? ""} className="figure-section" aria-label={section.title}>
+              {section.title && <h4 className="figure-section-title">{section.title}</h4>}
+              <div className="figure-grid">
+                {section.figures.map((figure) => (
+                  <FigureCard key={figure.id} figure={figure} />
+                ))}
+              </div>
+            </section>
+          ))
         ))}
     </>
   );
@@ -115,13 +138,13 @@ interface ViewProps {
   controls: ReactNode;
 }
 
-function OverviewView({ campaignId, detail, steps, tasks, grouping, running, controls }: ViewProps) {
+function OverviewView({ campaignId, detail, steps, tasks, grouping, runNames, running, controls }: ViewProps) {
   const machineUse = useMachineUse(campaignId, running).data ?? null;
   const figures = useMemo(() => {
     const started = detail.started_at ? Date.parse(detail.started_at) : null;
     const lastEnded = [...tasks.values()].flat().reduce((latest, task) => Math.max(latest, task.finished_at ? Date.parse(task.finished_at) : 0), started ?? 0);
-    return overviewFigures({ fecs: detail.fecs, steps, tasks, grouping, startMs: started, endMs: detail.finished_at ? Date.parse(detail.finished_at) : lastEnded, machineUse });
-  }, [detail.fecs, detail.started_at, detail.finished_at, steps, tasks, grouping, machineUse]);
+    return overviewFigures({ fecs: detail.fecs, steps, tasks, grouping, startMs: started, endMs: detail.finished_at ? Date.parse(detail.finished_at) : lastEnded, ended: !running, runNames, machineUse });
+  }, [detail.fecs, detail.started_at, detail.finished_at, steps, tasks, grouping, running, runNames, machineUse]);
   const count = [...tasks.values()].reduce((sum, list) => sum + list.length, 0);
   return (
     <ViewFrame
@@ -213,9 +236,8 @@ export interface AnalyticsProps {
 }
 
 /**
- * The analytics of a campaign: violin and line plots over all its tasks, runs and monitor results, in a view of the
- * campaign as a whole, one of each step that plans tasks per FEC and one of the rules. The figures compare groups of
- * FECs (by vessels, encounter type or the own ship's role) and the runs of the config, and each can be saved as SVG, PDF
+ * The analytics of a campaign: figures over all its tasks, runs and monitor results, in a view of the campaign as a
+ * whole, one of each step that plans tasks per FEC and one of the rules. The figures compare groups of FECs (by vessels, encounter type or the own ship's role) and the runs of the config, and each can be saved as SVG, PDF
  * or PNG. Everything is read from the control node when the section is open, each view's own data when the view is.
  */
 export function Analytics({ campaignId, detail, steps, config, running }: AnalyticsProps) {

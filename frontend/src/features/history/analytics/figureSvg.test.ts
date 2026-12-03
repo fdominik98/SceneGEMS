@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FigureScene } from "./figureLayout";
+import type { FigureScene } from "./figureScene";
 import { pathData, sceneSvg } from "./figureSvg";
 
 const SCENE: FigureScene = {
@@ -33,6 +33,12 @@ describe("the SVG of a figure", () => {
   });
 
   it("holds the font for the picture that is made of it", () => {
-    expect(sceneSvg(SCENE, "t", "data:font/ttf;base64,AAAA")).toContain('@font-face{font-family:"DejaVu Sans";src:url(data:font/ttf;base64,AAAA)}');
+    expect(sceneSvg(SCENE, "t", { fontData: "data:font/ttf;base64,AAAA" })).toContain('@font-face{font-family:"DejaVu Sans";src:url(data:font/ttf;base64,AAAA)}');
+  });
+
+  it("takes other fonts, and leaves out the white behind it", () => {
+    const svg = sceneSvg(SCENE, "t", { fonts: "'Times New Roman', serif", transparent: true });
+    expect(svg).toContain(`font-family="'Times New Roman', serif">`);
+    expect(svg).not.toContain("<rect");
   });
 });

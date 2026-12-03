@@ -53,6 +53,9 @@
   --chart-6: #0aac23;
   --chart-7: #9887ef;
   --chart-8: #eb6263;
+  --chart-neutral-1: #64748b;
+  --chart-neutral-2: #475569;
+  --chart-neutral-3: #2b3a52;
   --chart-grid: #24334c;
 
   /* Accent and the primary action. */
@@ -234,6 +237,9 @@
   --chart-6: #008a17;
   --chart-7: #6a4ce2;
   --chart-8: #ec4647;
+  --chart-neutral-1: #94a3b8;
+  --chart-neutral-2: #c3cedb;
+  --chart-neutral-3: #e2e8f0;
   --chart-grid: #e2e8f0;
 
   --accent: #03649a;

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import type { FigureScene } from "./figureLayout";
+import type { FigureScene } from "./figureScene";
 import { scenePdf } from "./pdfWriter";
 import { readTrueType } from "./trueType";
 

@@ -258,9 +258,9 @@ def test_the_resource_guard_holds_offers_until_the_worker_node_has_room(make_wor
     worker_node.connect()
     _submit(on_loop, plane)
     assert schedule() == 0
-    worker_node.heartbeat(free_memory_mb=8000, load_average=3.0)
+    worker_node.heartbeat(free_memory_mb=8000, cpu_usage=0.97)
     assert schedule() == 0
-    worker_node.heartbeat(free_memory_mb=8000, load_average=0.5)
+    worker_node.heartbeat(free_memory_mb=8000, load_average=3.0, cpu_usage=0.6)  # a high load with free CPU holds nothing
     assert schedule() == 1
     worker_node.expect(LeaseOffer)
 

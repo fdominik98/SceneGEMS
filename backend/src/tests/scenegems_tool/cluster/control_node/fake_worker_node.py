@@ -99,8 +99,9 @@ class FakeWorkerNode:
         self.send(frame)
         self.sync()
 
-    def heartbeat(self, running_lease_ids: List[str] = (), free_memory_mb: int = 12000, load_average: float = 0.1) -> None:
-        self.send_and_sync(Heartbeat(resources=make_resources(free_memory_mb=free_memory_mb).model_copy(update={"load_average": load_average}), running_lease_ids=list(running_lease_ids)))
+    def heartbeat(self, running_lease_ids: List[str] = (), free_memory_mb: int = 12000, load_average: float = 0.1, cpu_usage: Optional[float] = None) -> None:
+        resources = make_resources(free_memory_mb=free_memory_mb).model_copy(update={"load_average": load_average, "cpu_usage": cpu_usage})
+        self.send_and_sync(Heartbeat(resources=resources, running_lease_ids=list(running_lease_ids)))
 
     def accept(self, offer: LeaseOffer) -> LeaseRenewed:
         self.send(LeaseAccept(lease_id=offer.lease_id))

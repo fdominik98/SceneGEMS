@@ -308,22 +308,34 @@ link to `GET <id>/export`, so the browser streams the ZIP archive to disk. Pure 
 sections open an entry with `showHistoryEntry(id)`. The Campaigns section is the wizard only. The former
 Results section, `resultsStore.ts`, `resultsApi.ts` and the case schemas are gone.
 
-`features/history/analytics/` draws a campaign in violin and line plots, without a chart library. It only reads
+`features/history/analytics/` draws a campaign in bars, lines, areas, violins, dots and maps, without a chart library. It only reads
 the routes the other sections read: `useAnalyticsData.ts` pages through all tasks, run records and verdicts of the
 entry (and the problem texts of FECs no monitor result tells the encounters of), each view's own when it is shown.
 
 - `analyticsModel.ts` (pure): groups of FECs by vessels, encounter type or own ship role, and the facts of runs and
-  verdicts. `figures.ts` makes from them the figures of each view as data (`figureTypes.ts`: panels of kind violin or
-  line, series with a color slot, axes), and `analyticsChoice.ts` is what the page remembers (`historyStore.analytics`).
-- `figureLayout.ts` lays a figure out at a width into a scene of rectangles, paths, circles and texts plus the points
-  the pointer can hit, with `statistics.ts` (quantiles, kernel density), `figureScale.ts` (ticks, log axes) and
-  `textMetrics.ts` (advance widths of the font of the files, so a layout is the same everywhere).
+  verdicts. `analyticsChoice.ts` is what the page remembers (`historyStore.analytics`).
+- `overviewFigures.ts`, `generationFigures.ts`, `simulationFigures.ts` and `ruleFigures.ts` make from them the figures of
+  each view as data (`figureTypes.ts`: panels of kind line, bar, violin, scatter or map, series with a color slot, axes),
+  with `figureParts.ts` for what they share: `STATE_SERIES`, the one series of a state in every figure, and `stateBars`.
+  A figure with a `section` is under that heading of the page. The panels of a figure are of one kind.
+- `figureLayout.ts` lays a figure out at a width into a scene (`figureScene.ts`) of paths and texts plus the points the
+  pointer can hit: legend or color key, panels and their scales. `figureAxes.ts` has the margins and the axes, and a file
+  per kind the marks (`drawLines.ts`, `drawBars.ts`, `drawViolins.ts`, `drawScatter.ts`, `drawMap.ts`), with
+  `statistics.ts` (quantiles, kernel density), `figureScale.ts` (ticks, log axes) and `textMetrics.ts` (advance widths of
+  the font of the files, so a layout is the same everywhere). A new kind is a panel type, a draw file, its margins in
+  `figureAxes.ts` and its rows in `figureTable.ts`.
+- `figureStyle.ts` is how a layout looks: `SCREEN_STYLE` for the page and the files like it, `PAPER_STYLE` (serif, larger
+  texts, trimmed room, one value axis per row of panels) for the paper SVG, which `paperFigure.ts` makes with its own
+  widths, fonts and labels. A size or a room the two differ in is a field of the style, not a constant of the layout.
 - One scene, four outputs: `FigureCard.tsx` renders it on the page, `figureSvg.ts` writes the SVG, `pdfWriter.ts` the
   PDF (vector, the font `figure_font.ttf` embedded through `trueType.ts`, with a
   Unicode map), and `exportFigure.ts` draws the SVG on a canvas for the PNG and packs the ZIP archive.
-- Colors: the page uses `--chart-1` to `--chart-8` and `--chart-grid` of `theme.css`; a file uses the light mode's
-  values, kept in `figureColors.ts` (a test compares both). A series keeps its slot whatever else is shown.
+- Colors: the page uses `--chart-1` to `--chart-8`, `--chart-neutral-1` to `--chart-neutral-3` (what never was, such as
+  tasks that did not start) and `--chart-grid` of `theme.css`; a file uses the light mode's values, kept in
+  `figureColors.ts` (a test compares both). A series keeps its slot whatever else is shown.
 - `figureTable.ts` is a figure's numbers as a table, the view for who cannot read the drawing.
+- `figureDiagrams.ts` makes the panels of a figure into figures of their own for the choice of diagrams of
+  `FigureCard.tsx`; `scaledWith` keeps the value scale of the whole figure (`saveDiagrams` is the archive of all).
 
 `features/cluster/instances/` is the instance browser of a worker node (pools and leased jobs, from
 `domain/cluster/observableInstances.ts`) with the viewers; a worker node card's "Instances" opens it.

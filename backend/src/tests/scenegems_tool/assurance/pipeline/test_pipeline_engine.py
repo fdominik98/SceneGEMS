@@ -220,7 +220,7 @@ def test_verdicts_and_run_records_carry_what_the_runs_reported(make_harness):
 # Backpressure
 
 
-def test_new_root_tasks_wait_while_a_stage_is_at_its_cap(make_harness):
+def test_new_root_tasks_wait_for_their_own_stage_and_not_for_later_ones(make_harness):
     # The cluster has as many slots as the caps: a cap is never below the slots of its stage
     harness = make_harness(slots={**ALL_SLOTS, JobType.SCENE_GENERATION: 2, JobType.TRAJECTORY_GENERATION: 1})
     caps = {"generate_scene": 2, "generate_trajectories": 1}
@@ -230,9 +230,9 @@ def test_new_root_tasks_wait_while_a_stage_is_at_its_cap(make_harness):
     assert harness.stores.pipeline.queued_jobs_by_stage(campaign.campaign_id) == {SCENE: 2}
     harness.executor.run(job_types=[JobType.SCENE_GENERATION])
     harness.settle()
-    # two trajectory jobs wait against a cap of one, so no root task starts though the scene queue is empty
-    assert harness.stores.pipeline.queued_jobs_by_stage(campaign.campaign_id) == {TRAJECTORIES: 2}
-    assert len(_roots(harness, campaign)) == 2
+    # two trajectory jobs wait against a cap of one, and the next root tasks fill the scene queue all the same
+    assert harness.stores.pipeline.queued_jobs_by_stage(campaign.campaign_id) == {TRAJECTORIES: 2, SCENE: 2}
+    assert len(_roots(harness, campaign)) == 4
     for _ in range(200):
         harness.settle()
         queued = harness.stores.pipeline.queued_jobs_by_stage(campaign.campaign_id)

@@ -869,8 +869,9 @@ class ExecutionConfig(ConfigModel):
 
 
 class QueueDepthCaps(ConfigModel):
-    """Queued jobs of the campaign per stage; a new case starts only while every stage is under its cap.
+    """Queued jobs of the campaign per stage; a new root task starts only while the stage it starts at is under its cap.
 
+    The cap of a stage no root task starts at holds nothing back: its jobs come from the tasks before it.
     These numbers are the least a cap is: the pipeline engine raises the cap of a stage to the slots the
     campaign's worker nodes offer for it now (assurance/pipeline/coverage_controller.py, ClusterCaps), so
     a number below the cluster's slots does not hold the campaign back.
