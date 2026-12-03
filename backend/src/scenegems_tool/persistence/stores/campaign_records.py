@@ -28,11 +28,11 @@ from scenegems_tool.persistence.schema import (
     VerdictState,
 )
 
-# The classes of a campaign that explores the design space: the exploration itself, and one class per FEC it finds
-EXPLORATION_CLASS_ID = "exploration"
-EXPLORED_CLASS_PREFIX = "explored/"
+# The classes of a campaign that generates edge cases: the edge case generation itself, and one class per FEC it finds
+EDGE_CASE_GENERATION_CLASS_ID = "edge_case_generation"
+GENERATED_CLASS_PREFIX = "generated/"
 PATH_SEPARATOR = "/"  # between the segments of a task's path, one per step
-INDEX_SEPARATOR = "."  # within the segment of an exploration (<scope>.<replica>) or a simulation (<run>.<replica>)
+INDEX_SEPARATOR = "."  # within the segment of an edge case generation (<scope>.<replica>) or a simulation (<run>.<replica>)
 
 
 def path_segment(replica_index: int, scope_or_run: Optional[int] = None) -> str:
@@ -53,14 +53,14 @@ def path_key(path: str) -> Tuple[int, ...]:
 
 @dataclass(frozen=True)
 class ClassSpec:
-    """A class as a new campaign takes it: from the catalog, with the replicas of its first step (the root tasks it starts; per scope for the exploration)."""
+    """A class as a new campaign takes it: from the catalog, with the replicas of its first step (the root tasks it starts; per scope for the edge case generation)."""
 
     class_id: str
     content_hash: str
     vessel_count: int
     obstacle_count: int
     replicas: int
-    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration task that found it
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # a generated FEC: the edge case generation task that found it
 
 
 @dataclass(frozen=True)
@@ -126,7 +126,7 @@ class ClassRecord:
     content_hash: str
     vessel_count: int
     obstacle_count: int
-    replicas: int  # the root tasks it starts (per scope, for the exploration class)
+    replicas: int  # the root tasks it starts (per scope, for the edge case generation class)
     complete_count: int  # complete tasks of every step
     dropped_count: int  # dropped and failed tasks
     in_flight_count: int  # active tasks
@@ -135,7 +135,7 @@ class ClassRecord:
     created_at: datetime
     updated_at: datetime
     finished_at: Optional[datetime]
-    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # an explored FEC: the exploration task that found it (every one, for a campaign explored before 2026-12)
+    found_by: Optional[Tuple[Dict[str, Any], ...]] = None  # a generated FEC: the edge case generation task that found it (every one, for a campaign from before 2026-12)
 
     @classmethod
     def from_row(cls, row: CampaignClassRow) -> "ClassRecord":
@@ -287,7 +287,7 @@ class TaskOutputRecord:
     """A task as a step's list shows it: the task, its output and its verdict in short.
 
     The output is the task's scene or trajectories, or for a simulation task the state log of its
-    first repeat (the run its verdict judges; run_record_id). An exploration task has no output
+    first repeat (the run its verdict judges; run_record_id). An edge case generation task has no output
     artifact: the FECs it found are listed with the FECs (found_by). valid says the task gave a
     usable output: the output exists and the task did not drop. complete is the trajectories' (or a
     run's) completeness, None for scenes. verdict_state, failed_rules, first_failure_time_s,
@@ -322,8 +322,8 @@ class TaskOutputRecord:
 
 
 @dataclass(frozen=True)
-class ExploredRecord:
-    """A FEC a design space exploration found: its class, functional scenario artifact and the exploration task that found it."""
+class GeneratedFecRecord:
+    """A FEC an edge case generation found: its class, functional scenario artifact and the edge case generation task that found it."""
 
     record: "ClassRecord"
     artifact: OutputArtifact

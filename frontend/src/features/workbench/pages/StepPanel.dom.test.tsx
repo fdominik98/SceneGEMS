@@ -8,7 +8,7 @@ describe("the words every step panel shares", () => {
   it("names a page without input and a page that waits for its run button the same way on every page", () => {
     expect(NO_INPUT_STATUS).toEqual({ label: "No input yet", tone: "idle" });
     expect(readyStatus("plan")).toEqual({ label: "Ready to plan", tone: "idle" });
-    expect(readyStatus("explore").label).toBe("Ready to explore");
+    expect(readyStatus("generate").label).toBe("Ready to generate");
   });
 
   it("says where a run happens and that it is kept", () => {

@@ -801,14 +801,14 @@ describe("Campaign History in the DOM", () => {
     }
   });
 
-  it("leaves the exploration's own entry out of the coverage per FEC", async () => {
+  it("leaves the edge case generation's own entry out of the coverage per FEC", async () => {
     const user = userEvent.setup();
     const coverage = { planned: 1, complete: 1, lost: 0, in_flight: 0, cancelled: 0, not_reached: 0 };
     detailOverride = {
-      steps: ["design_space_exploration", "scene_generation"],
+      steps: ["edge_case_generation", "scene_generation"],
       fecs: [
-        sampleClass({ fec_id: "exploration", vessel_count: 0, steps: { design_space_exploration: coverage } }),
-        sampleClass({ fec_id: "explored/00000", steps: { scene_generation: coverage } }),
+        sampleClass({ fec_id: "edge_case_generation", vessel_count: 0, steps: { edge_case_generation: coverage } }),
+        sampleClass({ fec_id: "generated/00000", steps: { scene_generation: coverage } }),
       ],
     };
     renderSection();
@@ -816,8 +816,8 @@ describe("Campaign History in the DOM", () => {
     expect(await sectionToggle("Coverage per FEC")).toHaveTextContent("1 FEC");
     const table = await openSection(user, "Coverage per FEC");
     expect(within(table).getByText("00000")).toBeInTheDocument();
-    expect(within(table).queryByText("exploration")).not.toBeInTheDocument();
-    expect(within(table).queryByRole("columnheader", { name: "Design space exploration" })).not.toBeInTheDocument();
+    expect(within(table).queryByText("edgeCaseGeneration")).not.toBeInTheDocument();
+    expect(within(table).queryByRole("columnheader", { name: "Edge case generation" })).not.toBeInTheDocument();
   });
 
   it("reads the data of the analytics only once they are opened, and draws the view that is chosen", async () => {

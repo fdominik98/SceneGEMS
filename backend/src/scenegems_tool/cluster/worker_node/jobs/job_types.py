@@ -14,7 +14,7 @@ from scenegems_tool.cluster.protocol.artifacts import ArtifactField
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.cluster.worker_node.jobs import (
     calibration_deviation_job,
-    design_space_exploration_job,
+    edge_case_generation_job,
     monitoring_post_hoc_job,
     scene_generation_job,
     simulation_job,
@@ -22,7 +22,7 @@ from scenegems_tool.cluster.worker_node.jobs import (
 )
 
 JOB_TYPE_MODULES: Dict[JobType, ModuleType] = {
-    JobType.DESIGN_SPACE_EXPLORATION: design_space_exploration_job,
+    JobType.EDGE_CASE_GENERATION: edge_case_generation_job,
     JobType.SCENE_GENERATION: scene_generation_job,
     JobType.TRAJECTORY_GENERATION: trajectory_generation_job,
     JobType.SIMULATION: simulation_job,

@@ -1,5 +1,5 @@
 import type { TaskRow } from "../../../domain/cluster/historyApi";
-import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
+import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { failedRuleCount, SUBJECT_LABELS, type Group, type Grouping, type RuleSubject, type RunFacts } from "./analyticsModel";
 import { countNotes, groupAxis, groupName, inGroup, runSeries, runsShown, series, sharePoint, STATE_SERIES, withData } from "./figureParts";
 import type { BarPanel, Figure, FigureSeries, ViolinGroup } from "./figureTypes";
@@ -104,7 +104,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
           kind: "scatter",
           x: { label: "Simulated time (s)", format: "seconds", log: true },
           y: { label: "Wall time (s)", format: "seconds", log: true },
-          points: timed.map((run) => ({ series: shown.findIndex((entry) => entry.index === run.runIndex), x: run.simulatedS!, y: run.wallS!, name: exploredFecLabel(run.fecId) })),
+          points: timed.map((run) => ({ series: shown.findIndex((entry) => entry.index === run.runIndex), x: run.simulatedS!, y: run.wallS!, name: generatedFecLabel(run.fecId) })),
         },
       ],
     },

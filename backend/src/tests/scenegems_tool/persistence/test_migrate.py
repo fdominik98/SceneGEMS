@@ -63,9 +63,10 @@ def test_migrations_live_in_the_package():
 
 def test_revisions_form_one_line():
     scripts = _scripts()
-    assert scripts.get_heads() == ["0020"]
+    assert scripts.get_heads() == ["0021"]
     revisions = list(scripts.walk_revisions())
     assert [revision.revision for revision in revisions] == [
+        "0021",
         "0020",
         "0019",
         "0018",
@@ -88,6 +89,7 @@ def test_revisions_form_one_line():
         "0001",
     ]
     assert [revision.down_revision for revision in revisions] == [
+        "0020",
         "0019",
         "0018",
         "0017",
@@ -127,12 +129,13 @@ def test_revision_enum_values_match_the_code():
     # Each enum is checked against the latest revision that names its values.
     first, second, fifth, eighth = _revision("0001_cluster_tables"), _revision("0002_campaigns"), _revision("0005_partial_campaigns"), _revision("0008_split_ardupilot_simulation")
     ninth, twelfth = _revision("0009_simulation_job_and_node_components"), _revision("0012_design_space_exploration")
-    eighteenth, nineteenth = _revision("0018_step_tries"), _revision("0019_campaign_tasks")
+    eighteenth, nineteenth, newest = _revision("0018_step_tries"), _revision("0019_campaign_tasks"), _revision("0021_edge_case_generation_terminology")
+    renamed = {newest.OLD.step: newest.NEW.step, newest.OLD.stage: newest.NEW.stage}
     assert set(first.JOB_TYPES) == set(second.PREVIOUS_JOB_TYPES)
     assert set(second.JOB_TYPES) == set(eighth.PREVIOUS_JOB_TYPES)
     assert set(eighth.JOB_TYPES) == set(ninth.PREVIOUS_JOB_TYPES)
     assert set(ninth.JOB_TYPES) == set(twelfth.PREVIOUS_JOB_TYPES)
-    assert set(twelfth.JOB_TYPES) == _values(JobType)
+    assert {renamed.get(value, value) for value in twelfth.JOB_TYPES} == set(newest.JOB_TYPES) == _values(JobType)
     assert set(first.JOB_STATES) == _values(JobState)
     assert set(first.NODE_STATUSES) == _values(WorkerNodeStatus)
     assert set(first.JOB_EVENT_KINDS) == _values(JobEventKind)
@@ -143,9 +146,10 @@ def test_revision_enum_values_match_the_code():
     assert set(eighteenth.TRY_OUTCOMES) == _values(TryOutcome)
     assert set(second.PIPELINE_STAGES) == set(fifth.PREVIOUS_PIPELINE_STAGES)
     assert set(fifth.PIPELINE_STAGES) == set(twelfth.PREVIOUS_PIPELINE_STAGES)
-    assert set(twelfth.PIPELINE_STAGES) == set(nineteenth.PIPELINE_STAGES) == _values(PipelineStage)
+    assert set(twelfth.PIPELINE_STAGES) == set(nineteenth.PIPELINE_STAGES)
+    assert {renamed.get(value, value) for value in nineteenth.PIPELINE_STAGES} == set(newest.PIPELINE_STAGES) == _values(PipelineStage)
     assert set(second.CASE_STATES) == set(nineteenth.TASK_STATES) == _values(TaskState)
-    assert set(nineteenth.TASK_STEPS) == _values(TaskStep)
+    assert {renamed.get(value, value) for value in nineteenth.TASK_STEPS} == set(newest.TASK_STEPS) == _values(TaskStep)
     assert set(second.TRAJECTORY_GENERATORS) == _values(TrajectoryGeneratorImplementation)
     assert set(second.MONITORS) == _values(MonitorImplementation)
     assert set(second.VERDICT_STATES) == _values(VerdictState)
@@ -156,7 +160,7 @@ def test_revision_enum_values_match_the_code():
     assert set(nineteenth.ARTIFACT_HOLDER_KINDS) == _values(ArtifactHolderKind)
     assert set(fifth.CAMPAIGN_KINDS) == _values(CampaignKind)
     assert set(fifth.CAMPAIGN_ORIGINS) == set(twelfth.PREVIOUS_CAMPAIGN_ORIGINS)
-    assert set(twelfth.CAMPAIGN_ORIGINS) == _values(CampaignOrigin)
+    assert {renamed.get(value, value) for value in twelfth.CAMPAIGN_ORIGINS} == set(newest.CAMPAIGN_ORIGINS) == _values(CampaignOrigin)
     assert set(fifth.STEP_KINDS) == _values(StepKind)
     assert set(fifth.RUN_SOURCES) == _values(RunSource)
     assert fifth.KIND_OF_ORIGIN == KIND_OF_ORIGIN_CHECK
@@ -186,6 +190,8 @@ def test_offline_upgrade_renders_the_tables(capsys):
     assert "UPDATE job SET job_type = 'simulation.gazebo'" in sql and "'simulation.ardupilot_sim'" in sql
     assert "UPDATE job SET job_type = 'simulation', payload = jsonb_set(payload, '{runner}', '\"kinematic\"') WHERE job_type = 'simulation.kinematic'" in sql
     assert "ALTER TABLE job ADD COLUMN required_components JSONB DEFAULT '[]'::jsonb NOT NULL" in sql
+    assert "UPDATE campaign_task SET step = 'edge_case_generation' WHERE step = 'design_space_exploration'" in sql
+    assert "UPDATE verdict SET class_id = 'generated/' || substr(class_id, 10) WHERE starts_with(class_id, 'explored/')" in sql
 
 
 @pytest.mark.postgres
@@ -195,7 +201,7 @@ def test_upgrade_on_an_empty_database(empty_database_url):
     try:
         assert set(inspect(engine).get_table_names()) == ALL_TABLES | {"alembic_version"}
         with engine.connect() as connection:
-            assert MigrationContext.configure(connection).get_current_revision() == "0020"
+            assert MigrationContext.configure(connection).get_current_revision() == "0021"
     finally:
         engine.dispose()
 
@@ -1132,5 +1138,284 @@ def test_revision_0020_adds_the_resource_samples_and_leaves_the_stored_worker_no
         assert "worker_node_resource_sample" not in inspector.get_table_names()
         assert "cpu_usage" not in {column["name"] for column in inspector.get_columns("worker_node")}
         command.upgrade(config, "head")
+    finally:
+        engine.dispose()
+
+
+OLD_IMAGE, NEW_IMAGE = "scenegems-design-space-exploration-subsystem", "scenegems-edge-case-generation-subsystem"
+TABLES_OF_0021 = (
+    "worker_node_capability",
+    "worker_node_component",
+    "worker_node_fingerprint",
+    "worker_node_resource_sample",
+    "job",
+    "campaign",
+    "campaign_config_version",
+    "campaign_preset",
+    "campaign_class",
+    "campaign_task",
+    "pipeline_job",
+    "run_record",
+    "verdict",
+    "campaign_event",
+    "calibration_result",
+)
+
+
+def _insert(connection, table: str, **values):
+    """One row; a dict or a list is stored as JSONB, {} and [] included. Returns the id of a table that has one."""
+    columns = {name: json.dumps(value) if isinstance(value, (dict, list)) and name != "path_key" else value for name, value in values.items()}
+    returning = " RETURNING id" if "id" in {column["name"] for column in inspect(connection).get_columns(table)} else ""
+    result = connection.execute(text(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(':' + name for name in columns)}){returning}"), columns)
+    return result.scalar_one() if returning else None
+
+
+def _insert_an_edge_case_campaign_of_revision_0020(connection, at) -> None:
+    """A campaign that explores and goes on, as revision 0020 stores it: an exploration task that ended, one whose job is an intent, and an explored FEC that was simulated and judged."""
+    old_config = {
+        "format": 4,
+        "name": "design_space_exploration",
+        "steps": ["design_space_exploration", "scene_generation"],
+        "design_space_exploration": {"specification": 'the problem may say "explore_design_space"', "scopes": ["TS = 1"]},
+        "input": {"functional_scenarios": [], "items": [{"name": "a", "source": {"campaign_id": "x", "task_id": 1, "step": "design_space_exploration"}}, {"name": "b", "source": {"file": "f"}}]},
+    }
+    stamps = {"created_at": at, "updated_at": at}
+    machine = {"software_revision": "abc", "cpus": 4, "memory_mb": 1000, "free_memory_mb": 500, "free_disk_mb": 5000, "load_average": 0.1}
+    _insert(connection, "worker_node", id="worker-1", name="worker-1", status="online", labels={}, registered_at=at, last_seen_at=at, instance_number=1, **machine)
+    for job_type in ("design_space_exploration", "simulation"):
+        _insert(connection, "worker_node_capability", worker_node_id="worker-1", job_type=job_type, slots=1, slots_in_use=0)
+    for component in ("design_space_exploration", "asv_system/replay"):
+        _insert(connection, "worker_node_component", worker_node_id="worker-1", component=component)
+    for image in (OLD_IMAGE, f"{OLD_IMAGE}:latest", "scenegems-gazebo-harmonic"):
+        _insert(connection, "worker_node_fingerprint", worker_node_id="worker-1", image=image, fingerprint="f1")
+    sample = {key: value for key, value in machine.items() if key != "software_revision"}
+    for slots, in_use in (({"design_space_exploration": 1, "simulation": 2}, {"design_space_exploration": 0}), ({"simulation": 2}, None)):
+        _insert(connection, "worker_node_resource_sample", worker_node_id="worker-1", worker_node_name="worker-1", sampled_at=at, slots=slots, slots_in_use=in_use, **sample)
+    _insert(
+        connection,
+        "campaign",
+        id="c1",
+        name="c1",
+        kind="workbench",
+        origin="design_space_exploration",
+        desired_state="running",
+        actual_state="running",
+        config_version=1,
+        pinned_fingerprints={OLD_IMAGE: "f1", "scenegems-gazebo-harmonic": "g1"},
+        **stamps,
+    )
+    _insert(connection, "campaign_config_version", campaign_id="c1", version=1, config=old_config, config_hash=SHA, created_at=at)
+    _insert(connection, "campaign_preset", id="p1", name="preset", description="", config={key: value for key, value in old_config.items() if key != "input"}, **stamps)
+    counts = {"content_hash": SHA, "obstacle_count": 0, "replicas": 1, "complete_count": 0, "dropped_count": 0, "in_flight_count": 1, "state": "open"}
+    for class_id, vessels in (("exploration", 0), ("explored/0.0/00002", 2), ("all/explored", 2)):
+        _insert(connection, "campaign_class", campaign_id="c1", class_id=class_id, vessel_count=vessels, **counts, **stamps)
+    task = {"campaign_id": "c1", "seed": 7, "config_version": 1, "version": 1, **stamps}
+    exploring = {"class_id": "exploration", "step": "design_space_exploration", "stage": "explore_design_space", **task}
+    ended = _insert(
+        connection,
+        "campaign_task",
+        path="0.0",
+        path_key=[0, 0],
+        replica_index=0,
+        scope_index=0,
+        state="active",
+        progress={"steps": {"explore_design_space": "succeeded"}, "runs": {}, "tries": {"explore_design_space": 1}, "explored": [{"sha256": SHA, "index": 2}]},
+        **exploring,
+    )
+    waiting = _insert(connection, "campaign_task", path="0.1", path_key=[0, 1], replica_index=1, scope_index=0, state="active", progress={"steps": {}, "runs": {}}, **exploring)
+    scene = _insert(
+        connection,
+        "campaign_task",
+        class_id="explored/0.0/00002",
+        step="scene_generation",
+        stage="generate_scene",
+        path="0",
+        path_key=[0],
+        replica_index=0,
+        state="active",
+        input_source={"campaign_id": "c1", "task_id": ended, "step": "design_space_exploration"},
+        progress={"steps": {}, "runs": {}},
+        **task,
+    )
+    job = {"payload": {}, "required_labels": {}, "min_memory_mb": 0, "min_cpus": 0, "priority": 0, "max_attempts": 3, "state": "queued", "attempt": 0, "failed_attempts": 0}
+    for job_id, key in (("job-1", f"campaign:c1:task:{ended}:explore_design_space:try:1"), ("job-2", "a client's explore_design_space")):
+        _insert(
+            connection,
+            "job",
+            id=job_id,
+            job_type="design_space_exploration",
+            idempotency_key=key,
+            required_fingerprints={OLD_IMAGE: "f1"},
+            required_components=["design_space_exploration"],
+            submitted_at=at,
+            available_at=at,
+            updated_at=at,
+            **job,
+        )
+    _insert(
+        connection,
+        "pipeline_job",
+        idempotency_key=f"campaign:c1:task:{ended}:explore_design_space:try:1",
+        campaign_id="c1",
+        task_id=ended,
+        stage="explore_design_space",
+        try_index=1,
+        job_id="job-1",
+        submitted_at=at,
+        created_at=at,
+    )
+    key = f"campaign:c1:task:{waiting}:explore_design_space"
+    submission = {
+        "job_type": "design_space_exploration",
+        "payload": {"problem": "// says explore_design_space and design_space_exploration"},
+        "requirements": {"components": ["design_space_exploration"], "fingerprints": {OLD_IMAGE: "f1"}},
+        "idempotency_key": key,
+    }
+    _insert(connection, "pipeline_job", idempotency_key=key, campaign_id="c1", task_id=waiting, stage="explore_design_space", submission=submission, created_at=at)
+    other = {"job_type": "simulation", "payload": {}, "requirements": {"components": [], "fingerprints": {}}, "idempotency_key": "k"}
+    _insert(connection, "pipeline_job", idempotency_key=f"campaign:c1:task:{scene}:generate_scene", campaign_id="c1", task_id=scene, stage="generate_scene", submission=other, created_at=at)
+    run = _insert(
+        connection,
+        "run_record",
+        task_id=scene,
+        campaign_id="c1",
+        class_id="explored/0.0/00002",
+        run_index=0,
+        repeat_index=0,
+        source="job",
+        trajectories_complete=True,
+        stack={},
+        environment={},
+        seed=7,
+        artifacts={},
+        fingerprints={OLD_IMAGE: "f1"},
+        durations_s={},
+        created_at=at,
+    )
+    _insert(
+        connection,
+        "verdict",
+        task_id=scene,
+        campaign_id="c1",
+        class_id="explored/0.0/00002",
+        step="scene",
+        run_index=0,
+        run_record_id=run,
+        state="passed",
+        monitor="post_hoc",
+        rule_outcomes={},
+        failed_rules=[],
+        sensitive=False,
+        created_at=at,
+    )
+    for class_id, detail in (("exploration", {"explored": {"fecs": 1}}), (None, {"text": "the exploration started"})):
+        _insert(connection, "campaign_event", campaign_id="c1", at=at, kind="note", class_id=class_id, detail=detail)
+    fingerprints = {OLD_IMAGE: "f1", "scenegems-gazebo-harmonic": "g1"}
+    _insert(
+        connection,
+        "calibration_result",
+        stack={},
+        stack_hash=SHA,
+        fingerprints=fingerprints,
+        fingerprints_hash=canonical_json_sha256(fingerprints),
+        environment={},
+        environment_hash=SHA,
+        reference_scenario="explored",
+        repeats=3,
+        exact=True,
+        envelope={},
+        **stamps,
+    )
+
+
+@pytest.mark.postgres
+def test_revision_0021_names_the_edge_case_generation_in_every_stored_value_and_back(empty_database_url):
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "0020")
+    engine = create_engine(empty_database_url)
+    at = datetime(2026, 12, 3, 9, 30, tzinfo=timezone.utc)
+
+    def stored():
+        with engine.connect() as connection:
+            return {table: sorted((dict(row._mapping) for row in connection.execute(text(f"SELECT * FROM {table}"))), key=str) for table in TABLES_OF_0021}
+
+    def column(rows, table, name):
+        return sorted((row[name] for row in rows[table]), key=str)
+
+    try:
+        with engine.begin() as connection:
+            _insert_an_edge_case_campaign_of_revision_0020(connection, at)
+        before = stored()
+        command.upgrade(config, "0021")
+        after = stored()
+        assert column(after, "job", "job_type") == ["edge_case_generation"] * 2
+        assert column(after, "job", "required_components") == [["edge_case_generation"]] * 2 and column(after, "job", "required_fingerprints") == [{NEW_IMAGE: "f1"}] * 2
+        assert column(after, "worker_node_capability", "job_type") == ["edge_case_generation", "simulation"]
+        assert column(after, "worker_node_component", "component") == ["asv_system/replay", "edge_case_generation"]
+        assert column(after, "worker_node_fingerprint", "image") == [NEW_IMAGE, f"{NEW_IMAGE}:latest", "scenegems-gazebo-harmonic"]
+        samples = sorted(((row["slots"], row["slots_in_use"]) for row in after["worker_node_resource_sample"]), key=lambda sample: len(sample[0]))
+        assert samples == [({"simulation": 2}, None), ({"edge_case_generation": 1, "simulation": 2}, {"edge_case_generation": 0})]
+        (campaign,) = after["campaign"]
+        assert campaign["origin"] == "edge_case_generation" and campaign["pinned_fingerprints"] == {NEW_IMAGE: "f1", "scenegems-gazebo-harmonic": "g1"}
+        (version,) = after["campaign_config_version"]
+        section = {"specification": 'the problem may say "explore_design_space"', "scopes": ["TS = 1"]}
+        assert version["config_hash"] == SHA and version["config"] == {
+            "format": 4,
+            "name": "design_space_exploration",  # a name the operator gave
+            "steps": ["edge_case_generation", "scene_generation"],
+            "edge_case_generation": section,
+            "input": {"functional_scenarios": [], "items": [{"name": "a", "source": {"campaign_id": "x", "task_id": 1, "step": "edge_case_generation"}}, {"name": "b", "source": {"file": "f"}}]},
+        }
+        (preset,) = after["campaign_preset"]
+        assert preset["config"]["steps"] == ["edge_case_generation", "scene_generation"] and preset["config"]["edge_case_generation"] == section and "input" not in preset["config"]
+        assert column(after, "campaign_class", "class_id") == ["all/explored", "edge_case_generation", "generated/0.0/00002"]
+        tasks = {(row["class_id"], row["path"]): row for row in after["campaign_task"]}
+        ended, waiting, scene = tasks[("edge_case_generation", "0.0")], tasks[("edge_case_generation", "0.1")], tasks[("generated/0.0/00002", "0")]
+        assert (ended["step"], ended["stage"]) == (waiting["step"], waiting["stage"]) == ("edge_case_generation", "generate_edge_cases")
+        assert ended["progress"] == {"steps": {"generate_edge_cases": "succeeded"}, "runs": {}, "tries": {"generate_edge_cases": 1}, "generated_fecs": [{"sha256": SHA, "index": 2}]}
+        assert waiting["progress"] == {"steps": {}, "runs": {}}
+        assert (scene["step"], scene["input_source"]) == ("scene_generation", {"campaign_id": "c1", "task_id": ended["id"], "step": "edge_case_generation"})
+        tried, kept = f"campaign:c1:task:{ended['id']}:generate_edge_cases:try:1", f"campaign:c1:task:{waiting['id']}:generate_edge_cases"
+        assert column(after, "job", "idempotency_key") == sorted([tried, "a client's explore_design_space"]), "a key of another form is a client's own"
+        pipeline_jobs = {row["idempotency_key"]: row for row in after["pipeline_job"]}
+        assert set(pipeline_jobs) == {tried, kept, f"campaign:c1:task:{scene['id']}:generate_scene"}
+        assert pipeline_jobs[tried]["stage"] == pipeline_jobs[kept]["stage"] == "generate_edge_cases" and pipeline_jobs[tried]["submission"] is None
+        assert pipeline_jobs[kept]["submission"] == {
+            "job_type": "edge_case_generation",
+            "payload": {"problem": "// says explore_design_space and design_space_exploration"},
+            "requirements": {"components": ["edge_case_generation"], "fingerprints": {NEW_IMAGE: "f1"}},
+            "idempotency_key": kept,
+        }
+        assert pipeline_jobs[f"campaign:c1:task:{scene['id']}:generate_scene"]["submission"]["requirements"] == {"components": [], "fingerprints": {}}
+        (run,), (verdict,) = after["run_record"], after["verdict"]
+        assert (run["class_id"], verdict["class_id"], run["fingerprints"]) == ("generated/0.0/00002", "generated/0.0/00002", {NEW_IMAGE: "f1"})
+        assert column(after, "campaign_event", "class_id") == [None, "edge_case_generation"]
+        assert column(after, "campaign_event", "detail") == column(before, "campaign_event", "detail"), "what an event said is history"
+        (calibration,) = after["calibration_result"]
+        renamed = {NEW_IMAGE: "f1", "scenegems-gazebo-harmonic": "g1"}
+        assert (calibration["fingerprints"], calibration["fingerprints_hash"], calibration["reference_scenario"]) == (renamed, canonical_json_sha256(renamed), "explored")
+
+        for statement in (
+            "UPDATE job SET job_type = 'design_space_exploration'",
+            "UPDATE worker_node_capability SET job_type = 'design_space_exploration'",
+            "UPDATE campaign SET origin = 'design_space_exploration'",
+            "UPDATE campaign_task SET step = 'design_space_exploration'",
+            "UPDATE campaign_task SET stage = 'explore_design_space'",
+            "UPDATE pipeline_job SET stage = 'explore_design_space'",
+            "UPDATE campaign_task SET scope_index = 0 WHERE step = 'scene_generation'",
+            "UPDATE campaign_task SET class_id = 'no-such-class'",
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as connection:
+                connection.execute(text(statement))
+
+        command.downgrade(config, "0020")
+        assert stored() == before
+        command.upgrade(config, "head")
+        assert stored() == after
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM verdict"))
+            connection.execute(text("DELETE FROM pipeline_job"))
+            connection.execute(text("DELETE FROM campaign_class WHERE class_id = 'generated/0.0/00002'"))
+            assert connection.execute(text("SELECT count(*) FROM campaign_task WHERE step = 'scene_generation'")).scalar_one() == 0, "the tasks of a class go with it, as before"
     finally:
         engine.dispose()

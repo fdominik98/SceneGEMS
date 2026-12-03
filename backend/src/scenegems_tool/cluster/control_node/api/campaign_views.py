@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set
 
 from scenegems_tool.persistence.stores import (
-    EXPLORATION_CLASS_ID,
+    EDGE_CASE_GENERATION_CLASS_ID,
     CampaignEventRecord,
     CampaignRecord,
     CampaignTotals,
@@ -43,12 +43,12 @@ from scenegems_tool.persistence.stores import (
 )
 from scenegems_tool.persistence.stores.job_executions import JobExecution
 
-EXPLORATION_STEP_NAME = "design_space_exploration"  # the first step: its outputs are the FECs it found, and no monitor judges it
+EDGE_CASE_GENERATION_STEP_NAME = "edge_case_generation"  # the first step: its outputs are the FECs it found, and no monitor judges it
 DEFAULT_STEP_NAMES = ("scene_generation", "trajectory_generation", "simulation")  # the steps of a config that names none
-STEP_NAMES = (EXPLORATION_STEP_NAME,) + DEFAULT_STEP_NAMES  # the chain, as the config and the API name its steps
+STEP_NAMES = (EDGE_CASE_GENERATION_STEP_NAME,) + DEFAULT_STEP_NAMES  # the chain, as the config and the API name its steps
 
 # The config section of each step, where its replicas are (format 4)
-STEP_SECTIONS = {"design_space_exploration": "design_space_exploration", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
+STEP_SECTIONS = {"edge_case_generation": "edge_case_generation", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
 TASK_STATES = ("active", "complete", "dropped", "failed", "cancelled")
 LOST_STATES = ("dropped", "failed")
 
@@ -116,8 +116,8 @@ def config_made_from(config: Mapping[str, Any]) -> List[str]:
 
 
 def config_monitored(config: Mapping[str, Any], step: str) -> bool:
-    """Whether the config monitors a step. A generation step is monitored when its monitor is not empty (a format 1 config stores none); the simulation when any run's is; the design space exploration never."""
-    if step == EXPLORATION_STEP_NAME:
+    """Whether the config monitors a step. A generation step is monitored when its monitor is not empty (a format 1 config stores none); the simulation when any run's is; the edge case generation never."""
+    if step == EDGE_CASE_GENERATION_STEP_NAME:
         return False
     if step == "scene_generation":
         return (config.get("scene_generation") or {}).get("monitor", "empty") != "empty"
@@ -141,19 +141,19 @@ def config_replicas(config: Mapping[str, Any], step: str) -> int:
 def planned_tasks(config: Mapping[str, Any], replicas: int, fec_id: str) -> Dict[str, int]:
     """The tasks a FEC plans per step once every task succeeds, read from the stored config JSON (as the engine's StageGraph.planned has them).
 
-    The exploration class plans its replicas per scope; any other FEC its replicas of the first step
+    The edge case generation class plans its replicas per scope; any other FEC its replicas of the first step
     a scenario runs (per run config for a first simulation), and per task of a step the next step's
     replicas (per run config for the simulation).
     """
     steps = config_steps(config)
     runs = len((config.get("execution") or {}).get("runs") or [{}]) if "simulation" in steps else 0
-    if fec_id == EXPLORATION_CLASS_ID and EXPLORATION_STEP_NAME in steps:
-        section = config.get("design_space_exploration") or {}
+    if fec_id == EDGE_CASE_GENERATION_CLASS_ID and EDGE_CASE_GENERATION_STEP_NAME in steps:
+        section = config.get("edge_case_generation") or {}
         scopes = len(section.get("scopes") or []) or 1
-        return {EXPLORATION_STEP_NAME: replicas * scopes}
+        return {EDGE_CASE_GENERATION_STEP_NAME: replicas * scopes}
     planned: Dict[str, int] = {}
     count = 0
-    for position, step in enumerate(step for step in steps if step != EXPLORATION_STEP_NAME):
+    for position, step in enumerate(step for step in steps if step != EDGE_CASE_GENERATION_STEP_NAME):
         per_parent = replicas if position == 0 else config_replicas(config, step)
         count = per_parent * (runs if step == "simulation" else 1) * (1 if position == 0 else count)
         planned[step] = count
@@ -196,8 +196,8 @@ def verdict_counts(coverage: ClassCoverage) -> Dict[str, Dict[str, int]]:
 
 def class_view(record: ClassRecord, coverage: Optional[ClassCoverage] = None, config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """A FEC with its replicas, task counts (in all; per step and state in tasks; per step planned, complete, lost, in flight and not reached
-    in steps, given the stored config), simulation verdicts per run and, for an explored FEC, the exploration task that found it
-    (every task, for a campaign explored before 2026-12)."""
+    in steps, given the stored config), simulation verdicts per run and, for a generated FEC, the edge case generation task that found it
+    (every task, for a campaign from before 2026-12)."""
     tasks = {} if coverage is None else {step.value: {state.value: count for state, count in states.items()} for step, states in coverage.tasks.items()}
     return {
         "fec_id": record.class_id,
@@ -228,10 +228,10 @@ def classes_view(records: Sequence[ClassRecord], coverage: Iterable[ClassCoverag
 def campaign_detail_view(campaign: CampaignRecord, classes: List[Dict[str, Any]], config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """The campaign with its FECs (counts and verdicts per run and state) and their totals; given its config, also steps, input and made_from.
 
-    The totals count the scenarios' FECs and their tasks: the class of a design space exploration, with its exploration tasks, is
+    The totals count the scenarios' FECs and their tasks: the class of an edge case generation, with its edge case generation tasks, is
     listed among the FECs and left out of the totals.
     """
-    counted = [entry for entry in classes if entry["fec_id"] != EXPLORATION_CLASS_ID]
+    counted = [entry for entry in classes if entry["fec_id"] != EDGE_CASE_GENERATION_CLASS_ID]
     verdicts: Dict[str, int] = {}
     for entry in counted:
         for states in entry["verdicts"].values():

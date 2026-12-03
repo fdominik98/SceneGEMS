@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { catalogStacksSchema } from "../../../domain/cluster/campaignApi";
 import { sampleCatalogClasses, sampleCatalogStacks } from "../../../test/fixtures/campaignCatalog";
 import { DomainStep } from "./DomainStep";
-import { ExplorationStep } from "./ExplorationStep";
+import { EdgeCaseGenerationStep } from "./EdgeCaseGenerationStep";
 import { InputStep } from "./InputStep";
 import { PolicyStep } from "./PolicyStep";
 import { parseReasons } from "./reasons";
@@ -22,7 +22,7 @@ import { emptyRun, type WizardDraft } from "./wizardState";
 
 vi.mock("../useCampaignData", () => ({
   useOperatorClient: () => ({ baseUrl: "http://control-node.test" }),
-  useDesignSpaceDefault: () => ({ data: { specification: "abstract class Vessel.\n", scope: "TS = 2" }, isSuccess: true, isError: false, error: null }),
+  useEdgeCasesDefault: () => ({ data: { specification: "abstract class Vessel.\n", scope: "TS = 2" }, isSuccess: true, isError: false, error: null }),
 }));
 vi.mock("../../domain/useClusterDomain", () => ({
   useClusterDomain: () => ({ data: { colregs_constants: "A: 1\n", vessel_types: "UnspecifiedVesselType:\n  min_length: 1\n", obstacle_types: "UnspecifiedObstacleType:\n  min_radius: 1\n", saved: true }, isPending: false, isError: false, error: null }),
@@ -108,7 +108,7 @@ describe("every configuration field of the wizard has a tooltip", () => {
       draftOf((draft) => {
         draft.input.scenarios = [
           { id: "s1", fileName: "a.problem", name: "a", ref: FUNCTIONAL_SCENARIO, uploadedAt: Date.now() },
-          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" } },
+          { id: "s2", fileName: "FEC 0 of X", name: "b", ref: { ...FUNCTIONAL_SCENARIO, sha256: "b".repeat(64) }, uploadedAt: null, source: { campaign_id: "x1", entry: "X", fec_id: "generated/00000" } },
         ];
       })
     ));
@@ -125,13 +125,13 @@ describe("every configuration field of the wizard has a tooltip", () => {
 
   it("on the Domain page, customized", () => check(DomainStep, {}, draftOf((draft) => void (draft.domain.custom = true))));
 
-  it("on the Design space exploration page, with several scopes", () =>
+  it("on the Edge case generation page, with several scopes", () =>
     check(
-      ExplorationStep,
+      EdgeCaseGenerationStep,
       {},
       draftOf((draft) => {
-        draft.steps = ["design_space_exploration", "scene_generation"];
-        draft.exploration.scopes = ["TS = 2", "TS = 3"];
+        draft.steps = ["edge_case_generation", "scene_generation"];
+        draft.edgeCaseGeneration.scopes = ["TS = 2", "TS = 3"];
       })
     ));
 
@@ -175,12 +175,12 @@ describe("the Replicas field of each step says what replicas do there", () => {
   const withCatalog = (Page: typeof TrajectoriesStep | typeof RunsStep) => (props: StepProps) => <Page {...props} catalog={CATALOG} />;
 
   it("on every page with its own words, and on the monitors", () => {
-    const exploring = draftOf((draft) => void (draft.steps = ["design_space_exploration"]));
+    const edgeCaseCampaign = draftOf((draft) => void (draft.steps = ["edge_case_generation"]));
     const monitored = draftOf((draft) => {
       draft.sceneMonitor = "post_hoc";
       draft.runs = [emptyRun("kinematic.replay", "live")];
     });
-    expect(tipOf(ExplorationStep, exploring)).toContain("The replicas of the design space exploration task of each scope");
+    expect(tipOf(EdgeCaseGenerationStep, edgeCaseCampaign)).toContain("The replicas of the edge case generation task of each scope");
     expect(tipOf(ScenesStep, monitored)).toContain("The replicas of the scene generation task of each FEC");
     expect(tipOf(withCatalog(TrajectoriesStep), draftOf())).toContain("The replicas of the trajectory generation task of each scene");
     expect(tipOf(withCatalog(RunsStep), draftOf())).toContain("The replicas of the simulation task of each run");

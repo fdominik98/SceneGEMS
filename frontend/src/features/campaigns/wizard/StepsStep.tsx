@@ -5,8 +5,8 @@ import { CAMPAIGN_STEP_LABELS, CAMPAIGN_STEP_OUTPUTS, CHAIN, firstStep, itemKind
 import type { StepProps } from "./stepTypes";
 
 const STEP_HINTS: Record<CampaignStep, string> = {
-  design_space_exploration: "Finds every FEC of a metamodel and its well-formedness constraints within a scope.",
-  scene_generation: "Generates scenes from FECs of the catalog or from functional scenarios: files, or the FECs a design space exploration of Campaign History found.",
+  edge_case_generation: "Finds every FEC of a metamodel and its well-formedness constraints within a scope.",
+  scene_generation: "Generates scenes from FECs of the catalog or from functional scenarios: files, or the FECs an edge case generation of Campaign History found.",
   trajectory_generation: "Plans the trajectories of scenes, generated here or taken from Campaign History or files.",
   simulation: "Simulates trajectories, generated here or taken from Campaign History or files, once per run you define.",
 };
@@ -38,7 +38,7 @@ export function StepsStep({ draft, update, reasons }: StepProps) {
         </div>
         <div className="wiz-column">
           <p className="wiz-notice wiz-explain" role="note">
-            A campaign runs one or more steps of the chain design space exploration, scene generation, trajectory generation, simulation, always next to each other. It starts with the first step you choose and stops after the last.
+            A campaign runs one or more steps of the chain edge case generation, scene generation, trajectory generation, simulation, always next to each other. It starts with the first step you choose and stops after the last.
           </p>
         </div>
       </div>
@@ -46,7 +46,7 @@ export function StepsStep({ draft, update, reasons }: StepProps) {
       <div className="wiz-row">
         <fieldset className="wiz-choice">
           <legend>
-            <Tip tip="The first step the campaign runs. It decides the input: the design space exploration takes none, scene generation takes catalog FECs or functional scenarios, and a later step takes outputs of Campaign History or files.">Start with</Tip>
+            <Tip tip="The first step the campaign runs. It decides the input: the edge case generation takes none, scene generation takes catalog FECs or functional scenarios, and a later step takes outputs of Campaign History or files.">Start with</Tip>
           </legend>
           {CHAIN.map((step) => (
             <label key={step} className={`wiz-option${first === step ? " wiz-option--on" : ""}`} title={STEP_HINTS[step]}>
@@ -80,8 +80,8 @@ export function StepsStep({ draft, update, reasons }: StepProps) {
 
       <p className="wiz-plan" role="status" aria-label="The chosen steps">
         This campaign runs <strong>{draft.steps.map((step) => CAMPAIGN_STEP_LABELS[step].toLowerCase()).join(", then ")}</strong>.
-        {first === "design_space_exploration"
-          ? " Its FECs come from the exploration, so it takes no input."
+        {first === "edge_case_generation"
+          ? " Its FECs come from the edge case generation, so it takes no input."
           : first !== "scene_generation" && " Its input comes from earlier results or files (next page)."}
       </p>
       <FieldIssues reasons={own.rest} showField />

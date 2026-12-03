@@ -16,10 +16,11 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     DEFAULT_REPLICAS,
     DEFAULT_STEPS,
     DEFAULT_VESSEL_TYPES_FILE,
+    HASHED_EDGE_CASE_GENERATION,
     HASHED_WORKER_NODES_KEY,
     LATEST_FORMAT,
     LEGACY_MAX_ATTEMPTS,
-    MAX_EXPLORATION_SCOPES,
+    MAX_EDGE_CASE_GENERATION_SCOPES,
     MAX_FAILURE_BUDGET,
     MAX_REPLICAS,
     MAX_SEED,
@@ -95,7 +96,7 @@ def test_the_exit_campaign_sample():
 
 def test_the_queue_depth_caps_cover_every_job_stage():
     caps = QueueDepthCaps(simulate=4)
-    # explore_design_space (a campaign explores once), generate_scene, monitor_scene, generate_trajectories, monitor_trajectories, simulate, monitor, calibrate; the monitors share one cap
+    # generate_edge_cases (a campaign generates edge cases once), generate_scene, monitor_scene, generate_trajectories, monitor_trajectories, simulate, monitor, calibrate; the monitors share one cap
     assert [caps.cap(stage) for stage in PipelineStage if stage != PipelineStage.VERDICT] == [1, 16, 32, 16, 32, 4, 32, 8]
     with pytest.raises(ValueError):
         caps.cap(PipelineStage.VERDICT)
@@ -230,6 +231,23 @@ def test_the_hash_is_the_sha256_of_canonical_json():
     assert all("steps" not in run["stack"] for run in stored["execution"]["runs"])
 
 
+def test_the_hash_covers_the_edge_case_generation_under_its_first_name():
+    """A config stored before the rename keeps its hash: the section, the entry in steps and an item's source are hashed under the old name."""
+    assert HASHED_EDGE_CASE_GENERATION == "design_space_exploration"
+    data = {
+        "steps": ["edge_case_generation", "scene_generation"],
+        "edge_case_generation": {"scopes": ["TS = 1"]},
+        "input": {"items": [{"name": "a", "source": {"step": "edge_case_generation"}}, {"name": "edge_case_generation", "source": {"file": "edge_case_generation"}}]},
+        "name": "edge_case_generation",
+    }
+    hashed = hashed_form(data)
+    assert hashed["steps"] == ["design_space_exploration", "scene_generation"]
+    assert hashed["design_space_exploration"] == {"scopes": ["TS = 1"]} and "edge_case_generation" not in hashed
+    assert [item["source"] for item in hashed["input"]["items"]] == [{"step": "design_space_exploration"}, {"file": "edge_case_generation"}]
+    assert (hashed["name"], hashed["input"]["items"][1]["name"]) == ("edge_case_generation", "edge_case_generation"), "only the names of the step, not a value that reads like it"
+    assert data["steps"] == ["edge_case_generation", "scene_generation"] and "edge_case_generation" in data, "the config itself is left as it is"
+
+
 def test_the_hash_does_not_depend_on_key_order_or_source():
     from_yaml = load_campaign_config(EXIT_CAMPAIGN)
     reordered = {key: value for key, value in reversed(list(from_yaml.to_json().items()))}
@@ -333,7 +351,7 @@ def test_a_format_1_config_is_the_full_chain():
     config = load_campaign_config(EXIT_CAMPAIGN)
     assert config.format == 1 and config.steps == DEFAULT_STEPS and config.first_step == CampaignStep.SCENE_GENERATION
     assert config.input == InputConfig() and config.scene_generation.monitor == MonitorImplementation.EMPTY and config.trajectories.monitor == MonitorImplementation.EMPTY
-    assert all(config.runs_step(step) for step in DEFAULT_STEPS) and not config.runs_step(CampaignStep.DESIGN_SPACE_EXPLORATION)  # the chain it always ran
+    assert all(config.runs_step(step) for step in DEFAULT_STEPS) and not config.runs_step(CampaignStep.EDGE_CASE_GENERATION)  # the chain it always ran
 
 
 @pytest.mark.parametrize(
@@ -405,9 +423,9 @@ def test_a_scope_entry_takes_the_name_of_its_format(data, reason):
 
 def test_the_step_kinds():
     assert [step.step_kind for step in DEFAULT_STEPS] == [StepKind.SCENE, StepKind.TRAJECTORIES, StepKind.SIMULATION]
-    assert CHAIN == (CampaignStep.DESIGN_SPACE_EXPLORATION, *DEFAULT_STEPS)
+    assert CHAIN == (CampaignStep.EDGE_CASE_GENERATION, *DEFAULT_STEPS)
     with pytest.raises(ValueError, match="has no verdict step"):  # its outputs are FECs, which no verdict judges
-        CampaignStep.DESIGN_SPACE_EXPLORATION.step_kind
+        CampaignStep.EDGE_CASE_GENERATION.step_kind
 
 
 def test_input_with_scenarios_and_items():
@@ -430,7 +448,7 @@ def test_input_with_scenarios_and_items():
         (_format2(steps=["scene_generation", "simulation"]), "steps must be consecutive and in chain order"),
         (_format2(steps=["trajectory_generation", "scene_generation"]), "steps must be consecutive and in chain order"),
         (_format2(steps=["simulation", "simulation"]), "steps must be consecutive and in chain order"),
-        (_format2(steps=["planning"]), "steps.0: Input should be 'design_space_exploration', 'scene_generation', 'trajectory_generation' or 'simulation'"),
+        (_format2(steps=["planning"]), "steps.0: Input should be 'edge_case_generation', 'scene_generation', 'trajectory_generation' or 'simulation'"),
         (_format2(scene_generation={"monitor": "live"}), "monitored post_hoc or not at all"),
         (_format2(trajectories={"monitor": "live"}), "monitored post_hoc or not at all"),
         (_format2(input={"functional_scenarios": [{"name": "a/b", "ref": SCENARIO_REF, "quota": 1}]}), "input.functional_scenarios.0.name: String should match pattern"),
@@ -536,9 +554,9 @@ FORMAT_3_ITEMS = {
     "input": {"items": [SCENE_ITEM, {"name": "upload", "ref": {"sha256": SHA, "size_bytes": 5, "kind": "scene", "pointer": "/best_scene"}, "source": {"file": "head_on.json"}}]},
 }
 FORMAT_3_ITEMS_HASH = "28acd0040464c4057d432cb0f04382b209dfe3ad8a02ae597cde48161be7c12d"
-# A format 3 exploring config, as the code before several scopes hashed it
-FORMAT_3_EXPLORING = {"format": 3, "name": "lab", "steps": ["design_space_exploration", "scene_generation"], "design_space_exploration": {"scope": "TS = 2, StaticObstacle = 0"}}
-FORMAT_3_EXPLORING_HASH = "d9476329ea9af994c53a8651cc5c9e25e0f938195cb5aa5de44e08c457ca105f"
+# A format 3 edge case config, as the code before several scopes hashed it
+FORMAT_3_EDGE_CASES = {"format": 3, "name": "lab", "steps": ["edge_case_generation", "scene_generation"], "edge_case_generation": {"scope": "TS = 2, StaticObstacle = 0"}}
+FORMAT_3_EDGE_CASES_HASH = "d9476329ea9af994c53a8651cc5c9e25e0f938195cb5aa5de44e08c457ca105f"
 
 
 def _format4(**sections) -> dict:
@@ -557,7 +575,7 @@ def test_format_4_gives_each_step_the_default_tries_and_timeouts():
     assert (DEFAULT_FAILURE_BUDGET, MAX_FAILURE_BUDGET) == (2, 20)
     assert [config.replicas_of(step) for step in CHAIN] == [1, 2, 1, 1] and config.first_step_replicas == 2  # the quota of STORED_MINIMAL
     with pytest.raises(ValueError, match="no monitor"):
-        config.monitor_timeout_of(CampaignStep.DESIGN_SPACE_EXPLORATION)
+        config.monitor_timeout_of(CampaignStep.EDGE_CASE_GENERATION)
 
 
 def test_format_4_takes_each_steps_own_tries_and_timeouts():
@@ -588,17 +606,24 @@ def test_the_format_4_hash_is_pinned():
     assert campaign_config_from_dict(older).config_hash() != FORMAT_4_HASH
 
 
-def test_the_hashes_of_format_3_items_and_explorations_are_pinned():
-    """The task_id of an item's source and the exploration's scopes, replicas and optional quota leave format 3's JSON as it was."""
+def test_the_hashes_of_format_3_items_and_edge_case_generations_are_pinned():
+    """The task_id of an item's source and the edge case generation's scopes, replicas and optional quota leave format 3's JSON as it was."""
     items = campaign_config_from_dict(FORMAT_3_ITEMS)
     assert items.config_hash() == FORMAT_3_ITEMS_HASH and campaign_config_from_dict(items.to_json()).config_hash() == FORMAT_3_ITEMS_HASH
     assert items.to_json()["input"]["items"][0]["source"] == {"campaign_id": "c-1", "case_id": 12, "step": "scene_generation", "file": None}
-    exploring = campaign_config_from_dict(FORMAT_3_EXPLORING)
-    assert exploring.config_hash() == FORMAT_3_EXPLORING_HASH and campaign_config_from_dict(exploring.to_json()).config_hash() == FORMAT_3_EXPLORING_HASH
-    assert exploring.design_space_exploration.quota == 1 and set(exploring.to_json()["design_space_exploration"]) == {"specification", "scope", "max_fecs", "timeout_s", "quota", "failure_budget"}
+    edge_case_campaign = campaign_config_from_dict(FORMAT_3_EDGE_CASES)
+    assert edge_case_campaign.config_hash() == FORMAT_3_EDGE_CASES_HASH and campaign_config_from_dict(edge_case_campaign.to_json()).config_hash() == FORMAT_3_EDGE_CASES_HASH
+    assert edge_case_campaign.edge_case_generation.quota == 1 and set(edge_case_campaign.to_json()["edge_case_generation"]) == {
+        "specification",
+        "scope",
+        "max_fecs",
+        "timeout_s",
+        "quota",
+        "failure_budget",
+    }
 
 
-EXPLORATION = {"scopes": ["TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1"]}
+EDGE_CASE_GENERATION = {"scopes": ["TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1"]}
 ITEM_BY_TASK = dict(SCENE_ITEM, source={"campaign_id": "c-1", "task_id": 40, "step": "scene_generation"})
 
 
@@ -618,14 +643,14 @@ ITEM_BY_TASK = dict(SCENE_ITEM, source={"campaign_id": "c-1", "task_id": 40, "st
             "scope.1.quota, input.functional_scenarios.0.quota: format 4 has no quota; the replicas of the first step's section set how many tasks each FEC starts",
         ),
         (
-            _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scope": "TS = 2", "quota": 2}),
-            "design_space_exploration.quota: format 4 has no quota",
+            _format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scope": "TS = 2", "quota": 2}),
+            "edge_case_generation.quota: format 4 has no quota",
         ),
         (
-            _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scope": "TS = 2"}),
-            "design_space_exploration.scope: format 4 lists the exploration's scopes under design_space_exploration.scopes",
+            _format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scope": "TS = 2"}),
+            "edge_case_generation.scope: format 4 lists the edge case generation's scopes under edge_case_generation.scopes",
         ),
-        (_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={}), "design_space_exploration.scopes: format 4 explores at least one scope"),
+        (_format4(steps=["edge_case_generation"], scope=[], edge_case_generation={}), "edge_case_generation.scopes: format 4 takes at least one scope"),
         (_format4(policy={"stop": {"max_cases": 3}}), "policy.stop.max_cases: format 4 names it policy.stop.max_tasks"),
         (_format4(steps=["trajectory_generation"], scope=[], input={"items": [SCENE_ITEM]}), "input.items.0.source.case_id: format 4 names an earlier campaign's output by its task_id"),
     ],
@@ -636,43 +661,46 @@ def test_format_4_refuses_the_fields_the_step_fields_replace(data, reason):
 
 def test_format_4_counts_replicas_per_step_and_tasks_of_the_first_step():
     config = campaign_config_from_dict(_format4(**STEP_FIELDS, policy={"stop": {"max_tasks": 12}}))
-    assert [config.replicas_of(step) for step in CHAIN] == [DEFAULT_REPLICAS, 2, 3, 4]  # the exploration it does not run has the default
-    assert config.first_step_replicas == 2 and config.max_tasks == 12 and config.exploration_scopes == ()
+    assert [config.replicas_of(step) for step in CHAIN] == [DEFAULT_REPLICAS, 2, 3, 4]  # the edge case generation it does not run has the default
+    assert config.first_step_replicas == 2 and config.max_tasks == 12 and config.edge_case_generation_scopes == ()
     trajectories_first = campaign_config_from_dict(_format4(steps=["trajectory_generation", "simulation"], scope=[], trajectories={"replicas": 5}, input={"items": [ITEM_BY_TASK]}))
     assert trajectories_first.first_step_replicas == 5 and trajectories_first.input.items[0].source.task_id == 40
     assert trajectories_first.to_json()["input"]["items"][0]["source"] == {"campaign_id": "c-1", "task_id": 40, "step": "scene_generation", "file": None}
     assert campaign_config_from_dict(FORMAT_4_MINIMAL).max_tasks is None
 
 
-def test_format_4_explores_several_scopes_each_with_its_replicas():
-    config = campaign_config_from_dict(_format4(steps=["design_space_exploration", "scene_generation"], scope=[], design_space_exploration=dict(EXPLORATION, replicas=3)))
-    section = config.design_space_exploration
-    assert config.exploration_scopes == section.explored_scopes == ("TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1")
+def test_format_4_generates_several_scopes_each_with_its_replicas():
+    config = campaign_config_from_dict(_format4(steps=["edge_case_generation", "scene_generation"], scope=[], edge_case_generation=dict(EDGE_CASE_GENERATION, replicas=3)))
+    section = config.edge_case_generation
+    assert config.edge_case_generation_scopes == section.scopes_in_order == ("TS = 2, StaticObstacle = 0", "TS = 1..2, StaticObstacle = 1")
     assert (section.scope, section.quota, config.first_step_replicas, config.replicas_of(CampaignStep.SCENE_GENERATION)) == (None, None, 3, 2)
-    stored = config.to_json()["design_space_exploration"]
-    assert stored["scopes"] == list(config.exploration_scopes) and stored["replicas"] == 3 and not {"scope", "quota"} & set(stored)
+    stored = config.to_json()["edge_case_generation"]
+    assert stored["scopes"] == list(config.edge_case_generation_scopes) and stored["replicas"] == 3 and not {"scope", "quota"} & set(stored)
     assert campaign_config_from_dict(config.to_json()) == config
-    padded = campaign_config_from_dict(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": ["  TS = 2  "]}))
-    assert padded.exploration_scopes == ("TS = 2",)
+    padded = campaign_config_from_dict(_format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scopes": ["  TS = 2  "]}))
+    assert padded.edge_case_generation_scopes == ("TS = 2",)
 
 
 @pytest.mark.parametrize(
     "scopes, reason",
     [
-        (["TS = 2", "TS=2"], "scope 1 is scope 0 again: the scopes of an exploration must differ"),
+        (["TS = 2", "TS=2"], "scope 1 is scope 0 again: the scopes of an edge case generation must differ"),
         (["TS = 2, StaticObstacle = 0", "TS = 1", "StaticObstacle = 0, TS = 2"], "scope 2 is scope 0 again"),
         (["TS = 2", "TS = two"], "scope 1: 'TS = two' is not a scope entry"),
-        ([f"TS = {count}" for count in range(MAX_EXPLORATION_SCOPES + 1)], f"an exploration has at most {MAX_EXPLORATION_SCOPES} scopes, not {MAX_EXPLORATION_SCOPES + 1}"),
+        (
+            [f"TS = {count}" for count in range(MAX_EDGE_CASE_GENERATION_SCOPES + 1)],
+            f"an edge case generation has at most {MAX_EDGE_CASE_GENERATION_SCOPES} scopes, not {MAX_EDGE_CASE_GENERATION_SCOPES + 1}",
+        ),
     ],
 )
-def test_the_scopes_of_an_exploration_are_valid_and_distinct(scopes, reason):
-    assert reason in _reasons(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": scopes}))
+def test_the_scopes_of_an_edge_case_generation_are_valid_and_distinct(scopes, reason):
+    assert reason in _reasons(_format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scopes": scopes}))
 
 
-def test_an_exploration_takes_up_to_the_most_scopes():
-    scopes = [f"TS = {count}" for count in range(MAX_EXPLORATION_SCOPES)]
-    config = campaign_config_from_dict(_format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": scopes}))
-    assert len(config.exploration_scopes) == MAX_EXPLORATION_SCOPES == 20
+def test_an_edge_case_generation_takes_up_to_the_most_scopes():
+    scopes = [f"TS = {count}" for count in range(MAX_EDGE_CASE_GENERATION_SCOPES)]
+    config = campaign_config_from_dict(_format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scopes": scopes}))
+    assert len(config.edge_case_generation_scopes) == MAX_EDGE_CASE_GENERATION_SCOPES == 20
 
 
 @pytest.mark.parametrize("value", [0, MAX_REPLICAS + 1, -1, 2.5, True, "many", None])
@@ -686,8 +714,8 @@ def test_a_steps_replicas_take_one_and_the_cap():
     config = campaign_config_from_dict(_format4(scene_generation={"replicas": 1}, trajectories={"replicas": MAX_REPLICAS}))
     assert (config.replicas_of(CampaignStep.SCENE_GENERATION), config.replicas_of(CampaignStep.TRAJECTORY_GENERATION)) == (1, 100)
     assert (MAX_REPLICAS, DEFAULT_REPLICAS) == (100, 1)
-    exploring = _format4(steps=["design_space_exploration"], scope=[], design_space_exploration={"scopes": ["TS = 1"], "replicas": 0})
-    assert "design_space_exploration.replicas: Value error, a step's replicas are a number of tasks from 1 to 100, not 0" in _reasons(exploring)
+    edge_case_campaign = _format4(steps=["edge_case_generation"], scope=[], edge_case_generation={"scopes": ["TS = 1"], "replicas": 0})
+    assert "edge_case_generation.replicas: Value error, a step's replicas are a number of tasks from 1 to 100, not 0" in _reasons(edge_case_campaign)
 
 
 def test_an_item_source_names_its_output_once():
@@ -729,10 +757,10 @@ def test_a_steps_failure_budget_takes_the_cap_and_none():
         (_with(execution={"replicas": 1}), "execution.replicas need format 4"),
         (_with(policy={"stop": {"max_tasks": 3}}), "policy.stop.max_tasks need format 4"),
         (
-            _format2(format=3, steps=["design_space_exploration"], design_space_exploration={"scope": "TS = 1", "scopes": ["TS = 2"], "replicas": 2}),
-            "design_space_exploration.scopes, design_space_exploration.replicas need format 4",
+            _format2(format=3, steps=["edge_case_generation"], edge_case_generation={"scope": "TS = 1", "scopes": ["TS = 2"], "replicas": 2}),
+            "edge_case_generation.scopes, edge_case_generation.replicas need format 4",
         ),
-        (_format2(format=3, steps=["design_space_exploration"], design_space_exploration={"scopes": ["TS = 2"]}), "design_space_exploration.scope: required before format 4"),
+        (_format2(format=3, steps=["edge_case_generation"], edge_case_generation={"scopes": ["TS = 2"]}), "edge_case_generation.scope: required before format 4"),
         (_format2(steps=["trajectory_generation"], input={"items": [ITEM_BY_TASK]}), "input.items.0.source.task_id need format 4"),
         (
             _format2(format=3, scope=[{"fecs": ["a/b"]}], input={"functional_scenarios": [{"name": "mine", "ref": SCENARIO_REF}]}),
@@ -757,7 +785,7 @@ def test_formats_1_to_3_keep_their_json_their_class_budgets_and_the_job_retries(
     assert stored["policy"]["stop"] == {"max_cases": 6, "max_failed_verdicts": None, "max_duration_s": None}
     # a stored campaign reads as a chain: each FEC's quota of first-step tasks, one task of every later step
     assert config.first_step_replicas is None and [config.replicas_of(step) for step in CHAIN] == [DEFAULT_REPLICAS] * 4
-    assert config.max_tasks == 6 and config.exploration_scopes == ()
+    assert config.max_tasks == 6 and config.edge_case_generation_scopes == ()
     assert not config.has_step_tries and config.max_attempts == LEGACY_MAX_ATTEMPTS == JobSubmission.model_fields["max_attempts"].default
     assert [config.failure_budget_of(step) for step in CHAIN] == [0, 0, 0, 0]
     assert (config.scene_timeout_s, config.run_timeout_s, config.calibration_timeout_s) == (90, None, 600.0)
@@ -799,7 +827,7 @@ def test_the_replicas_of_a_fec_and_their_tries_never_share_a_seed():
     "step, index, reason",
     [
         (CampaignStep.SCENE_GENERATION, 1, "replicas of scene_generation are first-step replicas, whose seeds are case seeds"),
-        (CampaignStep.DESIGN_SPACE_EXPLORATION, 0, "replicas of design_space_exploration are first-step replicas"),
+        (CampaignStep.EDGE_CASE_GENERATION, 0, "replicas of edge_case_generation are first-step replicas"),
         (CampaignStep.SIMULATION, MAX_REPLICAS, "replica indexes run from 0 to 99, got 100"),
         (CampaignStep.TRAJECTORY_GENERATION, -1, "replica indexes run from 0 to 99, got -1"),
     ],

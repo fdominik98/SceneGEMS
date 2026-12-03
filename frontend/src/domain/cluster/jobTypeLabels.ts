@@ -3,7 +3,7 @@
  * resources and in the workbench's notices. A job type the console does not know shows as its id.
  */
 const JOB_TYPE_LABELS: Record<string, string> = {
-  design_space_exploration: "Design space exploration",
+  edge_case_generation: "Edge case generation",
   scene_generation: "Scene generation",
   trajectory_generation: "Trajectory generation",
   simulation: "Simulation",

@@ -94,7 +94,7 @@ export const taskRowVerdictSchema = outputVerdictSchema.extend({
 
 /**
  * One task of a step with what it made: a scene or trajectory task's own output, a simulation task's first repeat (the
- * run its verdict judges; `repeats` counts its run records). An exploration task has no output artifact: the FECs it
+ * run its verdict judges; `repeats` counts its run records). An edge case generation task has no output artifact: the FECs it
  * found are among the campaign's FECs (`found_by`). The tries and runtimes are missing from a control node without them.
  */
 export const taskRowSchema = taskViewSchema.extend({
@@ -188,7 +188,7 @@ export function taskLabel(task: Pick<TaskRow, "fec_id" | "path" | "step">): stri
 }
 
 /**
- * A task's path with every number counted from 1: replicas as they are ("3 / 1"), an exploration task as its scope
+ * A task's path with every number counted from 1: replicas as they are ("3 / 1"), an edge case generation task as its scope
  * and replica ("scope 1, replica 2") and a simulation task's last part as its run and replica ("run 1", "run 1, replica 2").
  */
 export function pathLabel(path: string, step: CampaignStep): string {
@@ -199,7 +199,7 @@ export function pathLabel(path: string, step: CampaignStep): string {
       return String(numbers[0]);
     }
     const last = position === segments.length - 1;
-    if (last && step === "design_space_exploration") {
+    if (last && step === "edge_case_generation") {
       return `scope ${numbers[0]}, replica ${numbers[1]}`;
     }
     return numbers[1] === 1 ? `run ${numbers[0]}` : `run ${numbers[0]}, replica ${numbers[1]}`;
@@ -242,7 +242,7 @@ export const findingsSchema = z.object({
 
 export type Findings = z.infer<typeof findingsSchema>;
 
-/** The monitor findings (or, unmonitored, the statistics) of one executed step. The design space exploration has none (the control node answers 422): never ask for it. */
+/** The monitor findings (or, unmonitored, the statistics) of one executed step. The edge case generation has none (the control node answers 422): never ask for it. */
 export async function getFindings(client: OperatorClient, campaignId: string, step: CampaignStep, signal?: AbortSignal): Promise<Findings> {
   return (await client.request("GET", `${campaignPath(campaignId)}/findings`, findingsSchema, { query: { step }, signal })).data;
 }

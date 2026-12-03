@@ -20,7 +20,7 @@ import { ReviewStep } from "./ReviewStep";
 import { RunsStep } from "./RunsStep";
 import { InputStep } from "./InputStep";
 import { PresetBar } from "./PresetBar";
-import { ExplorationStep } from "./ExplorationStep";
+import { EdgeCaseGenerationStep } from "./EdgeCaseGenerationStep";
 import { ScenesStep } from "./ScenesStep";
 import { StepsStep } from "./StepsStep";
 import { inputKindOf, visibleWizardSteps } from "./stepPlan";
@@ -256,8 +256,8 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
     case "domain":
       body = <DomainStep {...stepProps} />;
       break;
-    case "exploration":
-      body = <ExplorationStep {...stepProps} />;
+    case "edgeCaseGeneration":
+      body = <EdgeCaseGenerationStep {...stepProps} />;
       break;
     case "scenes":
       body = <ScenesStep {...stepProps} />;
@@ -298,7 +298,7 @@ export function CampaignWizard({ onClose, onCreated }: CampaignWizardProps) {
           creating={creation.isPending}
           createMessage={createMessage}
           startBlocker={cluster.startBlocker}
-          explored={inputKindOf(draft.steps) === "explored"}
+          generated={inputKindOf(draft.steps) === "generated"}
         />
       );
   }

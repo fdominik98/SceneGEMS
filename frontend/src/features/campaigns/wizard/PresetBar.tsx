@@ -6,9 +6,9 @@ import type { CampaignPreset } from "../../../domain/cluster/presetsApi";
 import { CatalogDialog } from "./CatalogDialog";
 import type { BuilderCatalog } from "./configBuilder";
 import { describeSteps, PRESET_CATALOG, presetFacts, scopeTags, type PresetFacts } from "./presetCatalog";
-import { useDesignSpaceDefault } from "../useCampaignData";
+import { useEdgeCasesDefault } from "../useCampaignData";
 import { Tip } from "./fields";
-import { DEFAULT_SPECIFICATION_LABEL } from "../../workbench/designSpace/DesignSpaceSpecificationEditor";
+import { DEFAULT_SPECIFICATION_LABEL } from "../../workbench/edgeCases/EdgeCasesSpecificationEditor";
 import { draftFromConfig, draftHasEntries, presetConfigOf, withDefaultSpecification } from "./presetDraft";
 import { useCampaignPresets, useDeleteCampaignPreset, useSaveCampaignPreset } from "./useCampaignPresets";
 import type { WizardDraft } from "./wizardState";
@@ -73,8 +73,8 @@ export function PresetBar({ draft, catalog, classes, onLoad }: PresetBarProps) {
   const presets = useCampaignPresets();
   const save = useSaveCampaignPreset();
   const remove = useDeleteCampaignPreset();
-  // A preset that explores the design space may leave the specification to the control node: the draft starts from its default
-  const designSpaceDefault = useDesignSpaceDefault();
+  // A preset that generates edge cases may leave the specification to the control node: the draft starts from its default
+  const edgeCasesDefault = useEdgeCasesDefault();
   const [browsing, setBrowsing] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -90,7 +90,7 @@ export function PresetBar({ draft, catalog, classes, onLoad }: PresetBarProps) {
     if (draftHasEntries(draft) && !window.confirm(`Replace the current draft with the preset "${preset.name}"?`)) {
       return;
     }
-    onLoad(withDefaultSpecification(draftFromConfig(preset.config, catalog), designSpaceDefault.data, DEFAULT_SPECIFICATION_LABEL));
+    onLoad(withDefaultSpecification(draftFromConfig(preset.config, catalog), edgeCasesDefault.data, DEFAULT_SPECIFICATION_LABEL));
     setBrowsing(false);
     setNotice(`Started from the preset "${preset.name}". Adjust it, then create the campaign.`);
   };

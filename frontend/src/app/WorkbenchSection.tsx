@@ -28,18 +28,18 @@ import { placeOfInput } from "../features/workbench/controls/sceneSelection";
 import { TrajectoryGenerationControls } from "../features/workbench/controls/TrajectoryGenerationControls";
 import { TrajectoryMonitorSidebar } from "../features/workbench/controls/TrajectoryMonitorSidebar";
 import { MqttBrokerPanel } from "../features/workbench/connection/MqttBrokerPanel";
-import { DESIGN_SPACE_EXPLORATION_JOB, SCENE_GENERATION_JOB } from "../features/workbench/cluster/workbenchJobs";
-import { DesignSpaceExplorationControls } from "../features/workbench/designSpace/DesignSpaceExplorationControls";
-import { DesignSpaceSidebar } from "../features/workbench/designSpace/DesignSpaceSidebar";
-import { focusDesignSpaceEditor } from "../features/workbench/designSpace/explorationModel";
-import { ExploredFecList } from "../features/workbench/designSpace/ExploredFecList";
-import { downloadExplorationZip } from "../features/workbench/designSpace/explorationExport";
-import { explorationInputOfEntry } from "../features/workbench/designSpace/explorationInputOfEntry";
-import { useExplorationInputStore } from "../features/workbench/designSpace/explorationInputStore";
-import { handoffFec, useExplorationStore } from "../features/workbench/designSpace/explorationStore";
-import { allFecTexts, fecText } from "../features/workbench/designSpace/fecTexts";
+import { EDGE_CASE_GENERATION_JOB, SCENE_GENERATION_JOB } from "../features/workbench/cluster/workbenchJobs";
+import { EdgeCaseGenerationControls } from "../features/workbench/edgeCases/EdgeCaseGenerationControls";
+import { EdgeCasesSidebar } from "../features/workbench/edgeCases/EdgeCasesSidebar";
+import { focusEdgeCasesEditor } from "../features/workbench/edgeCases/edgeCaseGenerationModel";
+import { GeneratedFecList } from "../features/workbench/edgeCases/GeneratedFecList";
+import { downloadEdgeCaseGenerationZip } from "../features/workbench/edgeCases/edgeCaseGenerationExport";
+import { edgeCaseGenerationInputOfEntry } from "../features/workbench/edgeCases/edgeCaseGenerationInputOfEntry";
+import { useEdgeCaseGenerationInputStore } from "../features/workbench/edgeCases/edgeCaseGenerationInputStore";
+import { handoffFec, useEdgeCaseGenerationStore } from "../features/workbench/edgeCases/edgeCaseGenerationStore";
+import { allFecTexts, fecText } from "../features/workbench/edgeCases/fecTexts";
 import { sendToScenePage, useSceneSpecificationHandoff } from "../features/workbench/pages/sceneSpecificationHandoff";
-import { useExplorationPageStore } from "../features/workbench/pages/pageStore";
+import { useEdgeCaseGenerationPageStore } from "../features/workbench/pages/pageStore";
 import { SceneCanvas } from "../features/workbench/scene/SceneCanvas";
 import { WorkbenchEncounterStrip } from "../features/workbench/monitor/WorkbenchEncounterPanels";
 import { sceneSelectionMode, useBatchGenerationStore } from "../domain/sceneGeneration/batchGenerationStore";
@@ -99,12 +99,12 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
   const isSceneGenerationBusy =
     activeSceneGenerationRequestId !== null || batchGenerationRunning || singleFecLoading !== null;
   const latestGeneratedScene = useScenePlaybackStore((s) => s.latestGeneratedScene);
-  const explorationStatus = useExplorationPageStore((s) => s.status);
-  const explorationRunning = useExplorationStore((s) => s.running !== null);
-  const isExplorationBusy = explorationRunning || explorationStatus === "running" || explorationStatus === "following";
-  const exploredFecCount = useExplorationStore((s) => s.fecs.length);
-  const exploredHandoffId = useExplorationStore((s) => handoffFec(s)?.fecId ?? null);
-  const [explorationExporting, setExplorationExporting] = useState(false);
+  const edgeCaseGenerationStatus = useEdgeCaseGenerationPageStore((s) => s.status);
+  const edgeCaseGenerationRunning = useEdgeCaseGenerationStore((s) => s.running !== null);
+  const isEdgeCaseGenerationBusy = edgeCaseGenerationRunning || edgeCaseGenerationStatus === "running" || edgeCaseGenerationStatus === "following";
+  const generatedFecCount = useEdgeCaseGenerationStore((s) => s.fecs.length);
+  const generatedHandoffId = useEdgeCaseGenerationStore((s) => handoffFec(s)?.fecId ?? null);
+  const [edgeCaseGenerationExporting, setEdgeCaseGenerationExporting] = useState(false);
 
   const clearVisualizedScenario = useScenePlaybackStore((s) => s.clearVisualizedScenario);
   const setVisualizedScenario = useScenePlaybackStore((s) => s.setVisualizedScenario);
@@ -238,7 +238,7 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
     [loadIntoEditor, operatorClient]
   );
 
-  // A FEC sent to the scene page (from the exploration page or Campaign History) loads into its editor.
+  // A FEC sent to the scene page (from the edge case generation page or Campaign History) loads into its editor.
   const pendingSceneSpecification = useSceneSpecificationHandoff((s) => s.pending);
   useEffect(() => {
     if (pendingSceneSpecification === null) {
@@ -250,27 +250,27 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
     }
   }, [loadIntoEditor, pendingSceneSpecification]);
 
-  /** The FEC the exploration page has selected (or its first), into the scene page's editor. */
-  const sendExploredFecToScenePage = useCallback(() => {
-    const fec = handoffFec(useExplorationStore.getState());
+  /** The FEC the edge case generation page has selected (or its first), into the scene page's editor. */
+  const sendGeneratedFecToScenePage = useCallback(() => {
+    const fec = handoffFec(useEdgeCaseGenerationStore.getState());
     if (fec === null || operatorClient === null) {
       return;
     }
     sendToScenePage({ label: fec.fecId, text: () => fecText(operatorClient, fec) });
   }, [operatorClient]);
 
-  // An exploration opened from Campaign History brings its specification and scope, so it can run again or change.
-  const loadExplorationInput = useCallback(
+  // An edge case generation opened from Campaign History brings its specification and scope, so it can run again or change.
+  const loadEdgeCaseGenerationInput = useCallback(
     (target: WorkbenchTarget) => {
-      if (target.page !== "designSpaceExploration" || operatorClient === null) {
+      if (target.page !== "edgeCaseGeneration" || operatorClient === null) {
         return;
       }
-      void explorationInputOfEntry(operatorClient, target.campaignId)
+      void edgeCaseGenerationInputOfEntry(operatorClient, target.campaignId)
         .then((section) => {
           if (section === null || section.specification.trim().length === 0) {
             return;
           }
-          const input = useExplorationInputStore.getState();
+          const input = useEdgeCaseGenerationInputStore.getState();
           input.loadSpecification(section.specification, `the specification of entry ${target.campaignId.split("-")[0]}`);
           input.setScope(section.scope);
           if (section.max_fecs !== undefined) {
@@ -291,22 +291,22 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
       if (target.page === "simulation") {
         usePlaybackStore.getState().requestAutoFit();
       }
-      loadExplorationInput(target);
+      loadEdgeCaseGenerationInput(target);
       // A live entry's scenario is known before its scene is: it loads too. A batch row's scene keeps the selection of the batch.
       if (!options.keepInput) {
         loadInputSpecification(target);
       }
       void streamControlsRef.current.openTarget(target, colregsTextRef.current);
     },
-    [loadExplorationInput, loadInputSpecification]
+    [loadEdgeCaseGenerationInput, loadInputSpecification]
   );
   const refreshLoaded = useCallback((target: WorkbenchTarget) => {
     void streamControlsRef.current.refreshLoaded(target, colregsTextRef.current);
   }, []);
   const activePage: WorkbenchPage | null =
-    activeView === "designSpaceExploration" || activeView === "sceneGeneration" || activeView === "trajectoryGeneration" || activeView === "simulation" ? activeView : null;
+    activeView === "edgeCaseGeneration" || activeView === "sceneGeneration" || activeView === "trajectoryGeneration" || activeView === "simulation" ? activeView : null;
   // The pages with a wide specification pane of their own width.
-  const specificationPage = activeView === "sceneGeneration" || activeView === "designSpaceExploration";
+  const specificationPage = activeView === "sceneGeneration" || activeView === "edgeCaseGeneration";
   useTargetConsumer(active ? activePage : null, openTarget);
   useLoadedRefresh(streamControls.operatorUrl, refreshLoaded);
 
@@ -326,7 +326,7 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
       Math.floor(rect.width * RIGHT_PANE_MAX_WIDTH_RATIO) - RIGHT_PANE_RESIZER_WIDTH
     );
     const maxWidth =
-      activeView === "sceneGeneration" || activeView === "designSpaceExploration"
+      activeView === "sceneGeneration" || activeView === "edgeCaseGeneration"
         ? Math.max(RIGHT_PANE_MAX_WIDTH, maxByCenter)
         : Math.min(maxByCenter, maxByRatio);
     return Math.min(maxWidth, Math.max(RIGHT_PANE_MIN_WIDTH, widthFromRight));
@@ -337,7 +337,7 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
       event.preventDefault();
       setIsResizingRightPane(true);
       const applyWidth =
-        activeView === "sceneGeneration" || activeView === "designSpaceExploration" ? setSceneGenPaneWidth : setRightPaneWidth;
+        activeView === "sceneGeneration" || activeView === "edgeCaseGeneration" ? setSceneGenPaneWidth : setRightPaneWidth;
       applyWidth(getClampedPaneWidth(event.clientX));
 
       const onPointerMove = (moveEvent: PointerEvent) => {
@@ -417,7 +417,7 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
 
   const globalErrorMessage = resolveGlobalErrorMessage(sceneGenerationError, errorMessage);
   const sceneGenerationResources = streamControls.clusterResources(SCENE_GENERATION_JOB);
-  const explorationResources = streamControls.clusterResources(DESIGN_SPACE_EXPLORATION_JOB);
+  const edgeCaseGenerationResources = streamControls.clusterResources(EDGE_CASE_GENERATION_JOB);
 
   const showRightPane = rightPaneShown(activeView, rightPaneVisible);
 
@@ -556,30 +556,30 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
             <div className="load-scenario-layout mqtt-broker-view">
               <MqttBrokerPanel />
             </div>
-          ) : activeView === "designSpaceExploration" ? (
+          ) : activeView === "edgeCaseGeneration" ? (
             <div
               ref={simulationCenterRef}
               className={`simulation-center-layout${isResizingBottomPanel ? " is-resizing-bottom" : ""}`}
               style={{ gridTemplateRows: bottomPanelGridRows }}
             >
               <div className="simulation-center-stage">
-                <ExploredFecList client={operatorClient} />
+                <GeneratedFecList client={operatorClient} />
               </div>
               <div
                 className="bottom-pane-resizer"
                 onPointerDown={onBottomPaneResizeStart}
                 role="separator"
                 aria-orientation="horizontal"
-                aria-label="Resize bottom design space exploration panel"
+                aria-label="Resize bottom edge case generation panel"
               />
               <footer className="bottom-toolbar bottom-toolbar-compact bottom-toolbar-single">
                 <div className="bottom-slot bottom-slot-controls">
-                  <DesignSpaceExplorationControls
-                    resources={explorationResources}
-                    busy={isExplorationBusy}
-                    onExplore={() => {
-                      const input = useExplorationInputStore.getState();
-                      streamControls.exploreDesignSpace({
+                  <EdgeCaseGenerationControls
+                    resources={edgeCaseGenerationResources}
+                    busy={isEdgeCaseGenerationBusy}
+                    onGenerate={() => {
+                      const input = useEdgeCaseGenerationInputStore.getState();
+                      streamControls.generateEdgeCases({
                         specification: input.specification,
                         label: input.specificationLabel ?? "written specification",
                         scope: input.scope,
@@ -587,21 +587,21 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
                         timeoutSeconds: input.timeoutSeconds,
                       });
                     }}
-                    onStop={() => streamControls.stopDesignSpaceExploration()}
-                    onShowSpecification={focusDesignSpaceEditor}
-                    exporting={explorationExporting}
+                    onStop={() => streamControls.stopEdgeCaseGeneration()}
+                    onShowSpecification={focusEdgeCasesEditor}
+                    exporting={edgeCaseGenerationExporting}
                     onExport={() => {
-                      const campaignId = useExplorationStore.getState().campaignId;
+                      const campaignId = useEdgeCaseGenerationStore.getState().campaignId;
                       if (operatorClient === null || campaignId === null) {
                         return;
                       }
-                      setExplorationExporting(true);
+                      setEdgeCaseGenerationExporting(true);
                       void allFecTexts(operatorClient)
-                        .then((entries) => downloadExplorationZip(entries, campaignId))
+                        .then((entries) => downloadEdgeCaseGenerationZip(entries, campaignId))
                         .catch((error: unknown) => setSceneGenerationError(`The FECs could not be exported: ${error instanceof Error ? error.message : String(error)}`))
-                        .finally(() => setExplorationExporting(false));
+                        .finally(() => setEdgeCaseGenerationExporting(false));
                     }}
-                    onNext={sendExploredFecToScenePage}
+                    onNext={sendGeneratedFecToScenePage}
                   />
                 </div>
               </footer>
@@ -700,8 +700,8 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
                       );
                     }}
                     onNext={loadForTrajectoryGeneration}
-                    explorationFec={exploredFecCount > 0 ? exploredHandoffId : null}
-                    onTakeExploration={sendExploredFecToScenePage}
+                    edgeCaseGenerationFec={generatedFecCount > 0 ? generatedHandoffId : null}
+                    onTakeEdgeCaseGeneration={sendGeneratedFecToScenePage}
                   />
                 </div>
               </footer>
@@ -775,8 +775,8 @@ export function WorkbenchSection({ active, errorSlot }: WorkbenchSectionProps) {
               aria-orientation="vertical"
               aria-label="Resize right panel"
             />
-            {activeView === "designSpaceExploration" ? (
-              <DesignSpaceSidebar disabled={isExplorationBusy} />
+            {activeView === "edgeCaseGeneration" ? (
+              <EdgeCasesSidebar disabled={isEdgeCaseGenerationBusy} />
             ) : activeView === "simulation" || activeView === "trajectoryGeneration" ? (
               // One panel per page: its stream choice starts from that page's frames.
               <TrajectoryMonitorSidebar key={activeView} previewOnly={activeView === "trajectoryGeneration"} />

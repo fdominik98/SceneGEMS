@@ -1,9 +1,9 @@
 """How a task moves: one job event at a time, in the engine's transaction, with optimistic versions.
 
 A root task starts active at the first stage of its step, from its FEC's input: a catalog class's
-content, a functional scenario given as content or an explored FEC (generate_scene), an item's
+content, a functional scenario given as content or a generated FEC (generate_scene), an item's
 scene (generate_trajectories) or an item's trajectories (simulate, one root per run config and
-replica); an exploration task at explore_design_space over its scope. A root task records its
+replica); an edge case generation task at generate_edge_cases over its scope. A root task records its
 FEC's input hash and source (input_artifact, input_source). Its seed is the FEC's case seed of its
 replica index (CampaignConfig.case_seed).
 
@@ -16,21 +16,21 @@ replica 0 keeps its parent's seed. A monitor is a job of the task it judges, bes
 which need only the output; a calibration is a job of its simulation task. Every move goes through
 TaskStore.move_task with the version the task was read at.
 
-An exploration task that succeeds records the FECs it found (progress explored) and holds their
+An edge case generation task that succeeds records the FECs it found (progress generated_fecs) and holds their
 functional scenario artifacts; it is then ready. Once it is complete its FECs join the campaign, a
-class each (add_explored, explored_fecs.py), and run through the later steps while the other
-exploration tasks still run. A FEC several exploration tasks found is a class of each.
+class each (add_generated_fecs, generated_fecs.py), and run through the later steps while the other
+edge case generation tasks still run. A FEC several edge case generation tasks found is a class of each.
 
 Tries (config format 4). Each job is one try. A try fails when its job fails or expires (a timeout,
 a lost worker node, an error that is retryable), or when the job succeeds without a usable result: a
-scene that is not valid, trajectories that are not valid or not complete, an exploration that found
+scene that is not valid, trajectories that are not valid or not complete, an edge case generation that found
 no FEC because its time ran out or it was stopped. While the failure budget of the task's step
 (CampaignConfig.failure_budget_of, a monitor and a calibration under the step they judge) allows
 another, the job starts over in the same task: a new pipeline job and job
 (PayloadBuilder.retry_submission, key: the first try's key with :try:<t>), with a new seed for a
 generation job. A failure a new try cannot change starts no new try: a failure that is not
 retryable (a refused payload, a missing artifact, an attended run nobody started), a cancel, an
-exploration that ended exhausted or unsatisfiable. The engine judges every try when its job ends
+edge case generation that ended exhausted or unsatisfiable. The engine judges every try when its job ends
 (pipeline_job.outcome). The outputs of a try another follows are kept only under retention all
 (held by the task as try:<t>:<role>). Before format 4 every budget is 0: a job has three attempts
 with the same seed instead, and no job starts over.
@@ -39,7 +39,7 @@ A task leaves the pipeline early, on its job's last try (from format 4 on its re
 with "on try n of m: "), as
 
     dropped    the scene is invalid, the trajectory generator found no trajectory or no complete one
-               while a simulation follows (output_complete says which), or the exploration found no
+               while a simulation follows (output_complete says which), or the edge case generation found no
                FEC; when trajectory generation is the last step, a valid but incomplete trajectory
                set (the best path found) completes the task with output_complete false
     failed     a job ended failed (out of attempts or tries, or a failure that is not retryable), was
@@ -64,14 +64,14 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from scenegems_tool.assurance.campaign.campaign_config import CampaignStep, InputItem, RetentionPolicy, replica_seed
-from scenegems_tool.assurance.campaign.campaign_inputs import explored_class_spec, explored_replicas
+from scenegems_tool.assurance.campaign.campaign_inputs import generated_class_spec, generated_replicas
 from scenegems_tool.assurance.pipeline import retention
 from scenegems_tool.assurance.pipeline.campaign_context import CampaignContext, CampaignContexts
-from scenegems_tool.assurance.pipeline.explored_fecs import ExplorationResult, FoundFec, explored_fecs_of
+from scenegems_tool.assurance.pipeline.generated_fecs import EdgeCaseGenerationResult, FoundFec, generated_fecs_of
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadError, run_seed
 from scenegems_tool.assurance.pipeline.pipeline_queries import job_facts, job_record, unfinished_jobs_of_tasks
 from scenegems_tool.assurance.pipeline.stage_graph import (
-    EXPLORATION_STEP,
+    EDGE_CASE_GENERATION_STEP,
     FIRST_STAGE_OF_STEP,
     GENERATION_MONITORS,
     SCENE_MONITOR_STEP,
@@ -102,21 +102,21 @@ from scenegems_tool.assurance.pipeline.verdicts import (
 from scenegems_tool.cluster.protocol.artifacts import ArtifactRef, is_reference
 from scenegems_tool.cluster.protocol.jobs import JobState
 from scenegems_tool.persistence.schema import ArtifactHolderKind, CampaignEventKind, JobEventKind, MonitorImplementation, PipelineStage, StepKind, TaskState, TryOutcome, VerdictState
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, UNSET, AssuranceStores, NewTask, PipelineJobEvent, TaskConflict, TaskRecord
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, UNSET, AssuranceStores, NewTask, PipelineJobEvent, TaskConflict, TaskRecord
 
 logger = logging.getLogger(__name__)
 
 SUCCEEDED, FAILED, CANCELLED = "succeeded", "failed", "cancelled"
-NO_LATER_STEP = "the campaign runs no step after the exploration"  # why the explored FECs of such a campaign are complete at once
-# What an exploration's stop reason says about the FECs it returned
+NO_LATER_STEP = "the campaign runs no step after the edge case generation"  # why the generated FECs of such a campaign are complete at once
+# What an edge case generation's stop reason says about the FECs it returned
 STOP_REASONS = {
-    "exhausted": "every FEC of the design space",
+    "exhausted": "every FEC within the scope",
     "unsatisfiable": "the specification has no model",
     "cap_reached": "the cap was reached, there may be more",
-    "timeout": "the time limit ended the exploration, there may be more",
-    "stopped": "the exploration was stopped, there may be more",
+    "timeout": "the time limit ended the edge case generation, there may be more",
+    "stopped": "the edge case generation was stopped, there may be more",
 }
-# Stop reasons of an exploration that found no FEC for which a new try, with a new seed, may find one: it was cut short
+# Stop reasons of an edge case generation that found no FEC for which a new try, with a new seed, may find one: it was cut short
 RETRIED_STOP_REASONS = ("timeout", "stopped")
 TRY_OUTCOMES = {SUCCEEDED: TryOutcome.SUCCEEDED, FAILED: TryOutcome.FAILED, CANCELLED: TryOutcome.CANCELLED}
 VERDICT_STEPS = {CampaignStep.SCENE_GENERATION: StepKind.SCENE, CampaignStep.TRAJECTORY_GENERATION: StepKind.TRAJECTORIES}
@@ -204,12 +204,12 @@ class TaskMachine:
         )
 
     def _root_jobs(self, context: CampaignContext, task: TaskRecord) -> List[Tuple[Step, Dict[str, Any]]]:
-        """The jobs a root task starts with, from its FEC's input: the exploration of its scope, a scene of the FEC, or an item's trajectories or runs."""
+        """The jobs a root task starts with, from its FEC's input: the edge case generation of its scope, a scene of the FEC, or an item's trajectories or runs."""
         builder, graph, step = context.builder, context.graph, campaign_step(task.step)
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
-            return [(EXPLORATION_STEP, builder.design_space_exploration(task.seed, task.scope_index or 0))]
+        if step == CampaignStep.EDGE_CASE_GENERATION:
+            return [(EDGE_CASE_GENERATION_STEP, builder.edge_case_generation(task.seed, task.scope_index or 0))]
         if step == CampaignStep.SCENE_GENERATION:
-            return [(SCENE_STEP, builder.scene_generation(task.class_id, context.content_hashes[task.class_id], task.seed, context.explored.get(task.class_id)))]
+            return [(SCENE_STEP, builder.scene_generation(task.class_id, context.content_hashes[task.class_id], task.seed, context.generated_fecs.get(task.class_id)))]
         item = context.input_of(task.class_id)
         if not isinstance(item, InputItem):
             raise PayloadError(f"FEC {task.class_id} has no input item")
@@ -279,7 +279,7 @@ class TaskMachine:
         result = event.job_result or {}
         try:
             handler = {
-                PipelineStage.EXPLORE_DESIGN_SPACE: self._design_space_explored,
+                PipelineStage.GENERATE_EDGE_CASES: self._edge_cases_generated,
                 PipelineStage.GENERATE_SCENE: self._scene_generated,
                 PipelineStage.MONITOR_SCENE: self._generation_monitored,
                 PipelineStage.GENERATE_TRAJECTORIES: self._trajectories_generated,
@@ -384,38 +384,38 @@ class TaskMachine:
 
     # Handlers
 
-    def _design_space_explored(self, context: CampaignContext, task: TaskRecord, progress: TaskProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
-        """An exploration task's result: the FECs it found, held as its artifacts (roles functional_scenarios:<index>); the task is then ready, and its FECs join the campaign once it is complete (add_explored)."""
-        if context.config.design_space_exploration is None:
-            raise ResultError("the campaign has no design_space_exploration section")
+    def _edge_cases_generated(self, context: CampaignContext, task: TaskRecord, progress: TaskProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
+        """An edge case generation task's result: the FECs it found, held as its artifacts (roles functional_scenarios:<index>); the task is then ready, and its FECs join the campaign once it is complete (add_generated_fecs)."""
+        if context.config.edge_case_generation is None:
+            raise ResultError("the campaign has no edge_case_generation section")
         scenarios, fecs = result.get("functional_scenarios"), result.get("fecs")
         if not isinstance(scenarios, list) or not isinstance(fecs, list) or len(scenarios) != len(fecs):
-            raise ResultError("the exploration returned no list of FECs with their functional scenarios")
+            raise ResultError("the edge case generation returned no list of FECs with their functional scenarios")
         stop_reason = str(result.get("stop_reason") or "")
         outcome = STOP_REASONS.get(stop_reason, stop_reason or "no stop reason given")
         if not scenarios:
             message = f": {result['message']}" if result.get("message") else ""
-            reason = f"the exploration found no FEC ({outcome}){message}"
+            reason = f"the edge case generation found no FEC ({outcome}){message}"
             if stop_reason in RETRIED_STOP_REASONS:
                 if self._no_usable_result(context, task, progress, step, event, reason, result):
                     return
             else:
-                self._judge(event, TryOutcome.NO_USABLE_RESULT, reason)  # the same specification and scope explore the same: no new try
+                self._judge(event, TryOutcome.NO_USABLE_RESULT, reason)  # the same specification and scope give the same: no new try
             self.end(context, task, TaskState.DROPPED, self._on_try(context, step, event.pipeline_job.try_index) + reason, progress)
             return
         found = []
         for index, (scenario, counts) in enumerate(zip(scenarios, fecs)):
             if not is_reference(scenario):
-                raise ResultError("the exploration's FECs were not stored as artifacts (the worker node has no artifact transport)")
+                raise ResultError("the edge case generation's FECs were not stored as artifacts (the worker node has no artifact transport)")
             reference = scenario if isinstance(scenario, ArtifactRef) else ArtifactRef.model_validate(scenario)
             vessels, obstacles = int(counts.get("vessel_count", 0)), int(counts.get("obstacle_count", 0))
             if vessels < 1:
-                raise ResultError(f"FEC {index} of the exploration declares no vessel (OS or TS), so no scene can be generated for it")
+                raise ResultError(f"FEC {index} of the edge case generation declares no vessel (OS or TS), so no scene can be generated for it")
             found.append(FoundFec(sha256=reference.sha256, vessel_count=vessels, obstacle_count=obstacles, index=index).to_json())
         self._hold(context, task, event, result)
-        progress.explored = found
+        progress.generated_fecs = found
         detail = {
-            "explored": {
+            "generated_fecs": {
                 "task_id": task.task_id,
                 "scope_index": task.scope_index,
                 "replica_index": task.replica_index,
@@ -427,7 +427,7 @@ class TaskMachine:
         }
         self.stores.campaigns.append_event(context.campaign_id, CampaignEventKind.NOTE, detail, class_id=task.class_id, session=self.session)
         self._save(context, task, progress)
-        logger.info("Campaign %s: exploration task %s (scope %s, replica %s) found %d FECs (%s)", context.campaign_id, task.task_id, task.scope_index, task.replica_index, len(found), outcome)
+        logger.info("Campaign %s: edge case generation task %s (scope %s, replica %s) found %d FECs (%s)", context.campaign_id, task.task_id, task.scope_index, task.replica_index, len(found), outcome)
 
     def _scene_generated(self, context: CampaignContext, task: TaskRecord, progress: TaskProgress, step: Step, event: PipelineJobEvent, result: Mapping[str, Any]) -> None:
         if not result.get("valid") or result.get("evaluation_data") is None:
@@ -561,36 +561,38 @@ class TaskMachine:
             results.append(result)
         return results
 
-    # Explored FECs
+    # Generated FECs
 
-    def add_explored(self, context: CampaignContext) -> int:
-        """Adds the FECs of the complete exploration tasks that have no class yet, a class each with found_by; returns how many.
+    def add_generated_fecs(self, context: CampaignContext) -> int:
+        """Adds the FECs of the complete edge case generation tasks that have no class yet, a class each with found_by; returns how many.
 
         The classes are open when later steps run their tasks and complete at once otherwise. Called
-        whenever the exploration class is decided, so the FECs of a task join as it completes, and
+        whenever the edge case generation class is decided, so the FECs of a task join as it completes, and
         those of a task that completed under an engine that still waited for all of them join too.
         """
         classes = self.stores.tasks.list_classes(context.campaign_id, session=self.session)
         joined = {finder["task_id"] for record in classes for finder in record.found_by or ()}
-        replicas = explored_replicas(context.config)
+        replicas = generated_replicas(context.config)
         specs = []
-        for task in self.stores.tasks.list_tasks(context.campaign_id, EXPLORATION_CLASS_ID, [TaskState.COMPLETE], session=self.session):
+        for task in self.stores.tasks.list_tasks(context.campaign_id, EDGE_CASE_GENERATION_CLASS_ID, [TaskState.COMPLETE], session=self.session):
             if task.task_id in joined:
                 continue
-            result = ExplorationResult(
+            result = EdgeCaseGenerationResult(
                 task_id=task.task_id,
                 path=task.path,
                 scope_index=task.scope_index or 0,
                 replica_index=task.replica_index,
-                fecs=tuple(FoundFec.from_json(fec) for fec in task.progress.get("explored") or ()),
+                fecs=tuple(FoundFec.from_json(fec) for fec in task.progress.get("generated_fecs") or ()),
             )
-            specs += [explored_class_spec(fec.scope_index, fec.replica_index, fec.index, fec.sha256, fec.vessel_count, fec.obstacle_count, replicas, fec.found_by) for fec in explored_fecs_of(result)]
+            specs += [
+                generated_class_spec(fec.scope_index, fec.replica_index, fec.index, fec.sha256, fec.vessel_count, fec.obstacle_count, replicas, fec.found_by) for fec in generated_fecs_of(result)
+            ]
         if not specs:
             return 0
         runs_on = context.graph.first_task_step is not None
         self.stores.tasks.add_classes(context.campaign_id, specs, closed_reason=None if runs_on else NO_LATER_STEP, session=self.session)
         self.contexts.forget_classes(context.campaign_id)
-        logger.info("Campaign %s: %d explored FECs join", context.campaign_id, len(specs))
+        logger.info("Campaign %s: %d generated FECs join", context.campaign_id, len(specs))
         return len(specs)
 
     # Ends
@@ -598,10 +600,10 @@ class TaskMachine:
     def complete(self, context: CampaignContext, task: TaskRecord) -> TaskRecord:
         """Writes the ready task's verdict (when its step is judged), applies retention and completes it.
 
-        An exploration task has no verdict and keeps its artifacts: the FECs it found become the campaign's classes.
+        An edge case generation task has no verdict and keeps its artifacts: the FECs it found become the campaign's classes.
         """
         step = campaign_step(task.step)
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
+        if step == CampaignStep.EDGE_CASE_GENERATION:
             return self._finish(context, task, state=TaskState.COMPLETE, stage=PipelineStage.VERDICT, reason=None)
         progress = TaskProgress(task.progress)
         verdict_state: Optional[VerdictState] = None

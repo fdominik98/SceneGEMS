@@ -17,10 +17,10 @@ import type { EvaluationData, SimulationFrame } from "../../../domain/simulation
 import type { TrajectoryGenerationParamsWire } from "../../../domain/simulation/wireTypes";
 import { useTrajectoryGenerationStore } from "../../../domain/trajectoryGeneration/trajectoryGenerationStore";
 import { useUiStore } from "../../../app/uiStore";
-import { EXPLORATION_FEC_ID } from "../../../domain/designSpace/explorationResult";
-import { useExplorationStore } from "../designSpace/explorationStore";
+import { EDGE_CASE_GENERATION_FEC_ID } from "../../../domain/edgeCases/edgeCaseGenerationResult";
+import { useEdgeCaseGenerationStore } from "../edgeCases/edgeCaseGenerationStore";
 import {
-  designSpaceEntryConfig,
+  edgeCasesEntryConfig,
   entryName,
   scenarioClassId,
   scenarioInputName,
@@ -35,13 +35,13 @@ import { taskEndMessage, createTaskWaiter, isGone, pollTask, waitForTask, waitFo
 import { framesOfRun, loadEntryOutput, type LoadedOutput, type LoadedRun } from "../pages/entryLoader";
 import { resolveInputItem, uploadedRef } from "../pages/pageInputs";
 import { PAGE_STORES, type PageInput } from "../pages/pageStore";
-import { clearPageOutput, showLoadedExploration, showLoadedScene, showLoadedTrajectories } from "../pages/showEntryOutput";
+import { clearPageOutput, showLoadedEdgeCaseGeneration, showLoadedScene, showLoadedTrajectories } from "../pages/showEntryOutput";
 import type { WorkbenchPage, WorkbenchTarget } from "../pages/workbenchTarget";
 import type { ReferenceGeofence } from "../connection/referenceGeofence";
 import type { ClusterRunPlan } from "./simulationJobs";
 import type { JobTypeResources } from "./workbenchResources";
 import {
-  DESIGN_SPACE_EXPLORATION_JOB,
+  EDGE_CASE_GENERATION_JOB,
   MONITORING_JOB,
   monitoredFrames,
   monitoringSubmission,
@@ -98,7 +98,7 @@ export interface BatchSceneRow {
   functionalScenarioContent: string;
 }
 
-export interface ExplorationEntryRequest {
+export interface EdgeCaseGenerationEntryRequest {
   /** The metamodel and the well-formedness constraints. */
   specification: string;
   /** What the page calls them, for the entry's name. */
@@ -205,7 +205,7 @@ export class WorkbenchJobDriver {
   private dispatch: (message: ParsedServerMessage) => void;
   private hooks: SimulationPageHooks = NO_HOOKS;
   private readonly sceneJobs = new Map<string, PageTask>();
-  private explorationJob: PageTask | null = null;
+  private edgeCaseGenerationJob: PageTask | null = null;
   private trajectoryJob: PageTask | null = null;
   private previewMonitorJob: AbortController | null = null;
   private simulationJob: PageTask | null = null;
@@ -282,77 +282,77 @@ export class WorkbenchJobDriver {
     return { controller: new AbortController(), entryId, ownEntry, workbenchEntry: false };
   }
 
-  // Design space exploration
+  // Edge case generation
 
   /**
-   * Explores the design space as a one-step workbench entry: the exploration task's job reports its
-   * status on the page while it runs, then the page loads the explored FECs from the entry.
+   * Generates edge cases as a one-step workbench entry: the edge case generation task's job reports its
+   * status on the page while it runs, then the page loads the generated FECs from the entry.
    */
-  async exploreDesignSpace(request: ExplorationEntryRequest): Promise<void> {
-    this.abortTask(this.explorationJob);
-    this.cancelLoad("designSpaceExploration");
-    const page = PAGE_STORES.designSpaceExploration;
+  async generateEdgeCases(request: EdgeCaseGenerationEntryRequest): Promise<void> {
+    this.abortTask(this.edgeCaseGenerationJob);
+    this.cancelLoad("edgeCaseGeneration");
+    const page = PAGE_STORES.edgeCaseGeneration;
     const cluster = this.access().cluster;
-    const blocker = this.blocker(DESIGN_SPACE_EXPLORATION_JOB);
+    const blocker = this.blocker(EDGE_CASE_GENERATION_JOB);
     if (cluster === null || blocker !== null) {
       page.getState().setStatus("failed", blocker ?? "No cluster is selected.", null);
       return;
     }
     const task = this.newTask(true);
-    this.explorationJob = task;
-    clearPageOutput("designSpaceExploration");
-    useExplorationStore.getState().setRunning({ message: null, progress: null });
+    this.edgeCaseGenerationJob = task;
+    clearPageOutput("edgeCaseGeneration");
+    useEdgeCaseGenerationStore.getState().setRunning({ message: null, progress: null });
     page.getState().setStatus("running", "Creating the workbench entry...", null);
     try {
       const signal = task.controller.signal;
-      const config = designSpaceEntryConfig({
-        name: entryName("Design space exploration", `${request.label}, ${request.scope.trim()}`),
+      const config = edgeCasesEntryConfig({
+        name: entryName("Edge case generation", `${request.label}, ${request.scope.trim()}`),
         specification: request.specification,
         scope: request.scope,
         maxFecs: request.maxFecs,
         timeoutSeconds: request.timeoutSeconds,
         seed: takeEntrySeed(),
       });
-      const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.designSpaceExploration, task);
+      const entryId = await this.createEntry(cluster, toConfigYaml(config), config.name, WORKBENCH_ORIGIN.edgeCaseGeneration, task);
       if (signal.aborted) {
         // Stopped while the entry was made: createEntry stopped it, and the page already says so
         return;
       }
-      page.getState().setStatus("running", "Waiting for the entry's exploration job...", entryId);
-      const taskView = await waitForTask(cluster.client, entryId, { fecId: EXPLORATION_FEC_ID, step: "design_space_exploration" }, this.follow(signal));
-      await this.followExplorationTask(cluster, { campaignId: entryId, taskId: taskView.task_id }, task);
+      page.getState().setStatus("running", "Waiting for the entry's edge case generation job...", entryId);
+      const taskView = await waitForTask(cluster.client, entryId, { fecId: EDGE_CASE_GENERATION_FEC_ID, step: "edge_case_generation" }, this.follow(signal));
+      await this.followEdgeCaseGenerationTask(cluster, { campaignId: entryId, taskId: taskView.task_id }, task);
     } catch (error) {
-      this.explorationFailure(error, task);
+      this.edgeCaseGenerationFailure(error, task);
     } finally {
-      if (this.explorationJob === task) {
-        this.explorationJob = null;
-        useExplorationStore.getState().setRunning(null);
+      if (this.edgeCaseGenerationJob === task) {
+        this.edgeCaseGenerationJob = null;
+        useEdgeCaseGenerationStore.getState().setRunning(null);
       }
     }
   }
 
-  private explorationFailure(error: unknown, task: PageTask): void {
-    if (this.explorationJob !== task) {
+  private edgeCaseGenerationFailure(error: unknown, task: PageTask): void {
+    if (this.edgeCaseGenerationJob !== task) {
       return;
     }
-    const page = PAGE_STORES.designSpaceExploration.getState();
-    useExplorationStore.getState().setRunning(null);
+    const page = PAGE_STORES.edgeCaseGeneration.getState();
+    useEdgeCaseGenerationStore.getState().setRunning(null);
     if (isAbort(error) || task.controller.signal.aborted) {
       page.setStatus("idle", null, null);
       return;
     }
     if (isGone(error)) {
-      this.clearPage("designSpaceExploration", "The entry was deleted.");
+      this.clearPage("edgeCaseGeneration", "The entry was deleted.");
       return;
     }
-    page.setStatus("failed", `The design space exploration on the cluster failed: ${describe(error)}`, null);
+    page.setStatus("failed", `The edge case generation on the cluster failed: ${describe(error)}`, null);
   }
 
-  /** Follows the exploration job of an entry's exploration task, then loads the explored FECs once the task ended. */
-  private async followExplorationTask(cluster: WorkbenchCluster, entry: { campaignId: string; taskId: number }, task: PageTask): Promise<void> {
+  /** Follows the edge case generation job of an entry's edge case generation task, then loads the generated FECs once the task ended. */
+  private async followEdgeCaseGenerationTask(cluster: WorkbenchCluster, entry: { campaignId: string; taskId: number }, task: PageTask): Promise<void> {
     const signal = task.controller.signal;
-    const page = PAGE_STORES.designSpaceExploration;
-    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "explore_design_space", this.follow(signal));
+    const page = PAGE_STORES.edgeCaseGeneration;
+    const { jobId, detail } = await waitForStageJob(cluster.client, entry.campaignId, entry.taskId, "generate_edge_cases", this.follow(signal));
     if (jobId === null) {
       throw new Error(taskEndMessage(detail));
     }
@@ -361,32 +361,32 @@ export class WorkbenchJobDriver {
       channel: cluster.channel,
       signal,
       onProgress: ({ job: view, status }) => {
-        if (this.explorationJob !== task) {
+        if (this.edgeCaseGenerationJob !== task) {
           return;
         }
         const running = view.state === "leased" || view.state === "running";
-        useExplorationStore.getState().setRunning({ message: running ? (status?.message ?? null) : null, progress: running ? (status?.progress ?? null) : null });
-        page.getState().setStatus("running", view.state === "queued" ? "Waiting for a free slot on the cluster..." : "Exploring the design space...", entry.campaignId);
+        useEdgeCaseGenerationStore.getState().setRunning({ message: running ? (status?.message ?? null) : null, progress: running ? (status?.progress ?? null) : null });
+        page.getState().setStatus("running", view.state === "queued" ? "Waiting for a free slot on the cluster..." : "Generating edge cases...", entry.campaignId);
       },
     });
     if (job.state === "cancelled") {
-      throw new DOMException("The exploration was stopped.", "AbortError");
+      throw new DOMException("The edge case generation was stopped.", "AbortError");
     }
     if (job.state !== "succeeded") {
       throw new Error(jobFailureMessage(job));
     }
-    useExplorationStore.getState().setRunning(null);
-    const target: WorkbenchTarget = { page: "designSpaceExploration", campaignId: entry.campaignId, taskId: entry.taskId, step: "design_space_exploration" };
-    await this.finishEntry(target, task, "Loading the explored FECs...");
+    useEdgeCaseGenerationStore.getState().setRunning(null);
+    const target: WorkbenchTarget = { page: "edgeCaseGeneration", campaignId: entry.campaignId, taskId: entry.taskId, step: "edge_case_generation" };
+    await this.finishEntry(target, task, "Loading the generated FECs...");
   }
 
-  /** Stops the page's exploration (and its entry when the page made it, or on the user's Stop a followed workbench entry). */
-  stopExploration(byUser = false): void {
-    if (this.explorationJob !== null) {
-      this.abortTask(this.explorationJob, byUser);
-      this.explorationJob = null;
-      useExplorationStore.getState().setRunning(null);
-      PAGE_STORES.designSpaceExploration.getState().setStatus("idle", null, null);
+  /** Stops the page's edge case generation (and its entry when the page made it, or on the user's Stop a followed workbench entry). */
+  stopEdgeCaseGeneration(byUser = false): void {
+    if (this.edgeCaseGenerationJob !== null) {
+      this.abortTask(this.edgeCaseGenerationJob, byUser);
+      this.edgeCaseGenerationJob = null;
+      useEdgeCaseGenerationStore.getState().setRunning(null);
+      PAGE_STORES.edgeCaseGeneration.getState().setStatus("idle", null, null);
     }
   }
 
@@ -1073,19 +1073,19 @@ export class WorkbenchJobDriver {
       .catch(() => undefined);
     page.setStatus("following", "Following the running entry...", target.campaignId);
     switch (target.page) {
-      case "designSpaceExploration": {
-        this.abortTask(this.explorationJob);
-        this.explorationJob = task;
-        clearPageOutput("designSpaceExploration");
-        useExplorationStore.getState().setRunning({ message: null, progress: null });
+      case "edgeCaseGeneration": {
+        this.abortTask(this.edgeCaseGenerationJob);
+        this.edgeCaseGenerationJob = task;
+        clearPageOutput("edgeCaseGeneration");
+        useEdgeCaseGenerationStore.getState().setRunning({ message: null, progress: null });
         try {
-          await this.followExplorationTask(cluster, entry, task);
+          await this.followEdgeCaseGenerationTask(cluster, entry, task);
         } catch (error) {
-          this.explorationFailure(error, task);
+          this.edgeCaseGenerationFailure(error, task);
         } finally {
-          if (this.explorationJob === task) {
-            this.explorationJob = null;
-            useExplorationStore.getState().setRunning(null);
+          if (this.edgeCaseGenerationJob === task) {
+            this.edgeCaseGenerationJob = null;
+            useEdgeCaseGenerationStore.getState().setRunning(null);
           }
         }
         return;
@@ -1197,8 +1197,8 @@ export class WorkbenchJobDriver {
 
   private async showLoaded(target: WorkbenchTarget, loaded: LoadedOutput): Promise<void> {
     switch (loaded.step) {
-      case "design_space_exploration":
-        showLoadedExploration(target, loaded);
+      case "edge_case_generation":
+        showLoadedEdgeCaseGeneration(target, loaded);
         return;
       case "scene_generation":
         showLoadedScene(target, loaded);
@@ -1265,10 +1265,10 @@ export class WorkbenchJobDriver {
 
   /** The page stops following its own trajectory planning or simulation run, so what it loads next is not overwritten. */
   private releasePage(page: WorkbenchPage): void {
-    if (page === "designSpaceExploration" && this.explorationJob !== null) {
-      this.abortTask(this.explorationJob);
-      this.explorationJob = null;
-      useExplorationStore.getState().setRunning(null);
+    if (page === "edgeCaseGeneration" && this.edgeCaseGenerationJob !== null) {
+      this.abortTask(this.edgeCaseGenerationJob);
+      this.edgeCaseGenerationJob = null;
+      useEdgeCaseGenerationStore.getState().setRunning(null);
     } else if (page === "trajectoryGeneration" && this.trajectoryJob !== null) {
       this.abortTask(this.trajectoryJob);
       this.trajectoryJob = null;
@@ -1289,8 +1289,8 @@ export class WorkbenchJobDriver {
 
   /** Stops everything this driver follows (the workbench is closed or switched to another cluster). */
   stopAll(): void {
-    this.abortTask(this.explorationJob);
-    this.explorationJob = null;
+    this.abortTask(this.edgeCaseGenerationJob);
+    this.edgeCaseGenerationJob = null;
     this.stopScenes();
     this.abortTask(this.trajectoryJob);
     this.trajectoryJob = null;

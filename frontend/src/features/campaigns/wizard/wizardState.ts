@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import type { ConfigArtifactRef, InputItemSource, StepMonitor } from "../../../domain/cluster/campaignApi";
 import { IMPLIED_STEPS, type CampaignStep } from "../../../domain/cluster/schemas";
-import { DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS } from "../../../domain/designSpace/designSpaceConfig";
+import { DEFAULT_EDGE_CASE_GENERATION_TIMEOUT_S, DEFAULT_MAX_FECS } from "../../../domain/edgeCases/edgeCasesConfig";
 import { quotasThatCount, replicasOfQuotas } from "./quotaReplicas";
 import { normalizeSteps } from "./stepPlan";
 
@@ -12,14 +12,14 @@ import { normalizeSteps } from "./stepPlan";
  * stored draft survives a reload (one per browser).
  */
 
-export const WIZARD_STEPS = ["steps", "input", "domain", "exploration", "scenes", "trajectories", "runs", "resources", "policy", "review"] as const;
+export const WIZARD_STEPS = ["steps", "input", "domain", "edgeCaseGeneration", "scenes", "trajectories", "runs", "resources", "policy", "review"] as const;
 export type WizardStepId = (typeof WIZARD_STEPS)[number];
 
 export const WIZARD_STEP_LABELS: Record<WizardStepId, string> = {
   steps: "Steps",
   input: "Input",
   domain: "Domain",
-  exploration: "Design space exploration",
+  edgeCaseGeneration: "Edge case generation",
   scenes: "Scene generation",
   trajectories: "Trajectory generation",
   runs: "Simulation",
@@ -39,8 +39,8 @@ export const DEFAULT_FAILURE_BUDGET = 2;
 export const MAX_REPLICAS = 100;
 /** A step's replicas unless set otherwise. */
 export const DEFAULT_REPLICAS = 1;
-/** The most independent scopes of a campaign's design space exploration (`MAX_EXPLORATION_SCOPES` of the config). */
-export const MAX_EXPLORATION_SCOPES = 20;
+/** The most independent scopes of a campaign's edge case generation (`MAX_EDGE_CASE_GENERATION_SCOPES` of the config). */
+export const MAX_EDGE_CASE_GENERATION_SCOPES = 20;
 
 export interface ScopeEntryDraft {
   id: string;
@@ -54,14 +54,14 @@ export interface ScopeEntryDraft {
 export const UPLOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Where a functional scenario taken from Campaign History came from: a FEC a design space exploration found. The
+ * Where a functional scenario taken from Campaign History came from: a FEC an edge case generation found. The
  * config's `input.functional_scenarios` has no source, so this stays in the draft (the page shows it).
  */
 export interface ScenarioSource {
   campaign_id: string;
   /** The entry's name when it was picked. */
   entry: string;
-  /** The explored FEC, `explored/0.0/00012`. */
+  /** The generated FEC, `generated/0.0/00012`. */
   fec_id: string;
 }
 
@@ -70,7 +70,7 @@ export interface ScenarioFileDraft {
   id: string;
   /** The file's name as it was picked; for a FEC of Campaign History, the FEC and its entry. */
   fileName: string;
-  /** Set for a FEC a design space exploration of Campaign History found; absent for a file. */
+  /** Set for a FEC an edge case generation of Campaign History found; absent for a file. */
   source?: ScenarioSource;
   /** The scenario's name in the campaign (the class id is `scenario/<name>`). */
   name: string;
@@ -94,21 +94,21 @@ export interface InputDraft {
   items: InputItemDraft[];
 }
 
-/** The design space exploration of a campaign that starts with it: its specification, scopes, replicas and limits. */
-export interface ExplorationDraft {
+/** The edge case generation of a campaign that starts with it: its specification, scopes, replicas and limits. */
+export interface EdgeCaseGenerationDraft {
   /** The metamodel and the well-formedness constraints (the first part of a FEC specification). */
   specification: string;
   /** Where the text came from (the control node's default, a file), null for one written here. Not written to the config. */
   specificationLabel: string | null;
-  /** The independent scopes, each explored on its own (1 to `MAX_EXPLORATION_SCOPES`). */
+  /** The independent scopes, each run on its own (1 to `MAX_EDGE_CASE_GENERATION_SCOPES`). */
   scopes: string[];
-  /** Each scope's exploration stops at this many FECs; null for every FEC. */
+  /** Each scope's edge case generation stops at this many FECs; null for every FEC. */
   maxFecs: number | null;
-  /** The time limit of each scope's exploration, each try. */
+  /** The time limit of each scope's edge case generation, each try. */
   timeoutS: number | null;
-  /** How often each scope is explored, each time with another seed; null while the box is empty. */
+  /** How often each scope is generated, each time with another seed; null while the box is empty. */
   replicas: number | null;
-  /** New tries of a failed exploration; null while the box is empty. */
+  /** New tries of a failed edge case generation; null while the box is empty. */
   failureBudget: number | null;
 }
 
@@ -189,8 +189,8 @@ export interface WizardDraft {
   scope: ScopeEntryDraft[];
   /** Uploaded scenario files and the items of earlier outputs or uploaded files. */
   input: InputDraft;
-  /** Only used when the campaign starts with the design space exploration. */
-  exploration: ExplorationDraft;
+  /** Only used when the campaign starts with the edge case generation. */
+  edgeCaseGeneration: EdgeCaseGenerationDraft;
   domain: DomainDraft;
   /** Only used when the campaign generates scenes. */
   scenes: StepLimitsDraft;
@@ -238,13 +238,13 @@ export function defaultStepLimits(timeoutS: number | null): StepLimitsDraft {
   return { replicas: DEFAULT_REPLICAS, timeoutS, failureBudget: DEFAULT_FAILURE_BUDGET, monitorTimeoutS: DEFAULT_MONITOR_TIMEOUT_S };
 }
 
-export function emptyExploration(): ExplorationDraft {
+export function emptyEdgeCaseGeneration(): EdgeCaseGenerationDraft {
   return {
     specification: "",
     specificationLabel: null,
     scopes: [""],
     maxFecs: DEFAULT_MAX_FECS,
-    timeoutS: DEFAULT_EXPLORATION_TIMEOUT_S,
+    timeoutS: DEFAULT_EDGE_CASE_GENERATION_TIMEOUT_S,
     replicas: DEFAULT_REPLICAS,
     failureBudget: DEFAULT_FAILURE_BUDGET,
   };
@@ -270,13 +270,13 @@ export function emptyDraft(): WizardDraft {
   return {
     name: "",
     description: "",
-    // The chain without the design space exploration, which a campaign runs only when asked to
+    // The chain without the edge case generation, which a campaign runs only when asked to
     steps: [...IMPLIED_STEPS],
     sceneMonitor: "empty",
     trajectoryMonitor: "empty",
     scope: [emptyScopeEntry()],
     input: { scenarios: [], items: [] },
-    exploration: emptyExploration(),
+    edgeCaseGeneration: emptyEdgeCaseGeneration(),
     domain: {
       custom: false,
       colregsConstants: "",
@@ -336,13 +336,13 @@ function withoutEntryLimits<T extends object>(entry: T): T {
 interface StoredCasesDraft {
   scope?: { classes?: unknown[]; patterns?: unknown[]; quota?: unknown }[];
   input?: { scenarios?: { quota?: unknown }[] };
-  exploration?: { quota?: unknown };
+  edgeCaseGeneration?: { quota?: unknown };
 }
 
-/** The exploration of a stored draft with its scopes (a draft of before holds one scope as text) and without a quota. */
-function storedExploration(stored: unknown): ExplorationDraft {
-  const base = emptyExploration();
-  const { scope, quota: _quota, ...rest } = (stored ?? {}) as Partial<ExplorationDraft> & { scope?: unknown; quota?: unknown };
+/** The edge case generation of a stored draft with its scopes (a draft of before holds one scope as text) and without a quota. */
+function storedEdgeCaseGeneration(stored: unknown): EdgeCaseGenerationDraft {
+  const base = emptyEdgeCaseGeneration();
+  const { scope, quota: _quota, ...rest } = (stored ?? {}) as Partial<EdgeCaseGenerationDraft> & { scope?: unknown; quota?: unknown };
   void _quota;
   const given: unknown[] = Array.isArray(rest.scopes) ? rest.scopes : [scope];
   const scopes = given.filter((text): text is string => typeof text === "string");
@@ -357,7 +357,7 @@ function storedPolicy(stored: unknown): PolicyDraft {
 
 /**
  * A draft stored before each step had its own limits (it has no `scenes`) with them: the scene generation
- * timeout moves out of the domain, and the exploration's failure budget (which was every explored FEC's)
+ * timeout moves out of the domain, and the edge case generation's failure budget (which was every generated FEC's)
  * starts from the default.
  */
 function withStepLimits(draft: Partial<WizardDraft>): Partial<WizardDraft> {
@@ -366,8 +366,8 @@ function withStepLimits(draft: Partial<WizardDraft>): Partial<WizardDraft> {
   }
   const { sceneGenerationTimeoutS, ...domain } = (draft.domain ?? {}) as Partial<DomainDraft> & { sceneGenerationTimeoutS?: number | null };
   const scenes = defaultStepLimits(sceneGenerationTimeoutS === undefined ? DEFAULT_SCENE_GENERATION_TIMEOUT_S : sceneGenerationTimeoutS);
-  const exploration = draft.exploration ? { ...draft.exploration, failureBudget: DEFAULT_FAILURE_BUDGET } : draft.exploration;
-  return { ...draft, domain: domain as DomainDraft, scenes, exploration };
+  const edgeCaseGeneration = draft.edgeCaseGeneration ? { ...draft.edgeCaseGeneration, failureBudget: DEFAULT_FAILURE_BUDGET } : draft.edgeCaseGeneration;
+  return { ...draft, domain: domain as DomainDraft, scenes, edgeCaseGeneration };
 }
 
 /** The persisted draft with every section present (a draft stored by an older build may lack newer fields). */
@@ -385,7 +385,7 @@ export function normalizeDraft(stored: unknown): WizardDraft {
     quotasThatCount(steps, {
       scope: (before.scope ?? []).map((entry) => ({ named: (entry.classes?.length ?? 0) + (entry.patterns?.length ?? 0) > 0, quota: entry.quota })),
       scenarios: (before.input?.scenarios ?? []).map((scenario) => scenario.quota),
-      exploration: before.exploration?.quota,
+      edgeCaseGeneration: before.edgeCaseGeneration?.quota,
     })
   );
   const trajectories = { ...base.trajectories, ...(draft.trajectories ?? {}) };
@@ -400,7 +400,7 @@ export function normalizeDraft(stored: unknown): WizardDraft {
       scenarios: Array.isArray(draft.input?.scenarios) ? draft.input.scenarios.map(withoutEntryLimits) : base.input.scenarios,
       items: Array.isArray(draft.input?.items) ? draft.input.items : base.input.items,
     },
-    exploration: storedExploration(draft.exploration),
+    edgeCaseGeneration: storedEdgeCaseGeneration(draft.edgeCaseGeneration),
     domain: { ...base.domain, ...(draft.domain ?? {}) },
     scenes: { ...base.scenes, ...(draft.scenes ?? {}), ...(quotas.replicas === undefined ? {} : { replicas: quotas.replicas }) },
     trajectories: { ...trajectories, parameters: withoutHiddenParameters(trajectories.parameters ?? {}) },
@@ -431,7 +431,7 @@ export interface StoredWizard {
 
 /**
  * A stored wizard (version 1: the scope page and no steps, the full chain implied; version 2: a failure
- * budget per FEC and no limits per step; version 3: a quota of cases per FEC, one exploration scope and a
+ * budget per FEC and no limits per step; version 3: a quota of cases per FEC, one edge case generation scope and a
  * case limit; version 4: this shape) as the current one: legacy step ids renamed, unknown ones dropped,
  * the draft with every field present, each step's limits and replicas instead of quotas. The scope page of
  * a version 1 draft is the input page now and its new first page is not marked as visited, so the stepper

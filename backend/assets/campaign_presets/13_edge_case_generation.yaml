@@ -1,0 +1,37 @@
+# Shipped with the control node image: a campaign preset (scenegems_tool/assurance/campaign/campaign_presets.py).
+format: 4
+name: "Edge case generation: every three-vessel FEC, one scene each"
+description: >-
+  The edge case generation finds every FEC of the default specification with two target
+  ships and no static obstacle (28 FECs, the three-vessel family of the catalog). One scene of each
+  runs through scene generation, trajectory generation and a kinematic replay, judged by the post
+  hoc monitor. Change the scope to generate another family; the campaign's FECs are whatever the
+  edge case generation finds.
+steps: [edge_case_generation, scene_generation, trajectory_generation, simulation]
+edge_case_generation:
+  # The specification is left out: the control node's default (backend/assets/edge_cases/) is taken.
+  scopes: ["TS = 2, StaticObstacle = 0"]
+  max_fecs: 1000
+  timeout_s: 600
+  replicas: 1
+  failure_budget: 2
+domain:
+  enforce_low_tcpa: false
+scene_generation:
+  timeout_s: 60
+  failure_budget: 2
+trajectories:
+  generator: monitor_driven_rrt
+  timeout_s: 1800
+  failure_budget: 2
+execution:
+  runs:
+    - name: kinematic replay
+      stack: {simulation_layer: kinematic, mode: replay}
+      repeats: 1
+      monitor: post_hoc
+  failure_budget: 2
+  monitor_timeout_s: 600
+policy:
+  retention: all
+  seed: 20261110

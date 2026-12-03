@@ -88,9 +88,9 @@ export interface ReviewStepProps {
   yaml: string;
   /** The campaign's steps with their replicas, planned tasks, tries and timeouts. */
   steps: readonly StepTasks[];
-  /** What the tasks are planned per: a FEC, an explored FEC or an item. */
+  /** What the tasks are planned per: a FEC, a generated FEC or an item. */
   unit: string;
-  /** The tasks planned per unit in words ("2 scene generation and 6 trajectory generation tasks per FEC"); null for an exploration alone. */
+  /** The tasks planned per unit in words ("2 scene generation and 6 trajectory generation tasks per FEC"); null for an edge case generation alone. */
   planned: string | null;
   /** The differing quotas of a loaded config or stored draft, which became the replicas of scene generation; null otherwise. */
   mergedQuotas: readonly number[] | null;
@@ -111,14 +111,14 @@ export interface ReviewStepProps {
   /** The base seed the tasks' seeds count up from. */
   baseSeed: number | null;
   /**
-   * Whether the campaign starts with the design space exploration: its FECs are known only once the exploration ran,
-   * so the review says what each explored FEC gets instead of counting them.
+   * Whether the campaign starts with the edge case generation: its FECs are known only once the edge case generation ran,
+   * so the review says what each generated FEC gets instead of counting them.
    */
-  explored?: boolean;
+  generated?: boolean;
 }
 
 /** Review: the tasks and tries of each step, the generated YAML, the control node's check of it (reasons attached to their steps) and the way to create the campaign. */
-export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, explored = false }: ReviewStepProps) {
+export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validation, current, localReasons, serverReasons, onGoTo, onCheck, onCreate, creating, createMessage, startBlocker, baseSeed, generated = false }: ReviewStepProps) {
   const [copied, setCopied] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const all = [...localReasons, ...serverReasons];
@@ -147,15 +147,15 @@ export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validatio
         )}
         {!blocked && validation.status === "idle" && <p>The config has not been checked on the control node yet.</p>}
         {!blocked && validation.status === "checking" && <p role="status">Checking the config on the control node...</p>}
-        {!blocked && validation.status === "valid" && result && explored && (
+        {!blocked && validation.status === "valid" && result && generated && (
           <p>
-            <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> Its FECs come from the design space exploration, so how many
+            <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> Its FECs come from the edge case generation, so how many
             there are is known only once it ran: {planned ?? "the campaign ends with the list of FECs"}
             {result.runs.length > 0 ? `, ${plural(result.runs.length, "run config")}` : ""}, base seed <code>{baseSeed ?? 0}</code>. Config hash{" "}
             <code title={result.config_hash}>{shortHash(result.config_hash, 12)}</code>.
           </p>
         )}
-        {!blocked && validation.status === "valid" && result && !explored && (
+        {!blocked && validation.status === "valid" && result && !generated && (
           <p>
             <strong>The control node accepts this config{current ? "" : " (an earlier version of it)"}.</strong> {plural(result.fecs.length, "FEC")} selected,{" "}
             <strong>{planned}</strong>
@@ -195,10 +195,10 @@ export function ReviewStep({ yaml, steps, unit, planned, mergedQuotas, validatio
         </div>
       )}
 
-      {result && validation.status === "valid" && (!explored || result.runs.length > 0) && (
+      {result && validation.status === "valid" && (!generated || result.runs.length > 0) && (
         <div className="wiz-result">
           <h4>What the control node resolved</h4>
-          {!explored && (
+          {!generated && (
             <>
           <div className="camp-table-wrap wiz-class-scroll">
             <table className="camp-table camp-table--dense">

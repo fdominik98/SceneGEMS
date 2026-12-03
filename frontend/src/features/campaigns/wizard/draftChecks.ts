@@ -1,14 +1,14 @@
 import { parseDocument } from "yaml";
-import { parseDesignSpaceScope, scopeProblem } from "../../../domain/designSpace/designSpaceScope";
+import { parseEdgeCasesScope, scopeProblem } from "../../../domain/edgeCases/edgeCasesScope";
 import { findGenerator, findStack, isEmptyScopeEntry, isSet, supportsEnvironment, type BuilderCatalog } from "./configBuilder";
 import type { EntryList, Reason } from "./reasons";
 import { firstStep, inputKindOf, itemKindsFor, normalizeSteps, runsStep } from "./stepPlan";
 import { calibrates, monitorsRuns, monitorsScenes, monitorsTrajectories } from "./stepTries";
-import { MAX_EXPLORATION_SCOPES, MAX_FAILURE_BUDGET, MAX_REPLICAS, UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
+import { MAX_EDGE_CASE_GENERATION_SCOPES, MAX_FAILURE_BUDGET, MAX_REPLICAS, UPLOAD_LIFETIME_MS, type WizardDraft, type WizardStepId } from "./wizardState";
 
 /**
  * Problems of a draft the browser can see without the control node: a missing name, an empty scope entry, two
- * exploration scopes that are the same, a run without an available stack, a parameter the stack requires, domain
+ * edge case generation scopes that are the same, a run without an available stack, a parameter the stack requires, domain
  * text that is not YAML, a step's replicas, timeout or failure budget out of range. They come in the shape of the
  * server's reasons so the steps show both the same way. The control node still validates everything (the catalog,
  * the resolver, every range, the most tasks a FEC may plan).
@@ -62,14 +62,14 @@ function checkReplicas(step: WizardStepId, value: number | null, reasons: Reason
 
 /** What a scope says whatever order its entries are in, as the control node compares the scopes; null for one that is not valid. */
 function scopeKey(text: string): string | null {
-  const check = parseDesignSpaceScope(text);
+  const check = parseEdgeCasesScope(text);
   return check.ok ? JSON.stringify(check.entries.map((entry) => `${entry.type}=${entry.min}..${entry.max}`).sort()) : null;
 }
 
-/** The exploration's scopes: 1 to the most the config takes, each valid and no two the same. A scope's field is `scopes.<index>`. */
+/** The edge case generation's scopes: 1 to the most the config takes, each valid and no two the same. A scope's field is `scopes.<index>`. */
 function checkScopes(scopes: readonly string[], reasons: Reason[]): void {
-  if (scopes.length === 0 || scopes.length > MAX_EXPLORATION_SCOPES) {
-    reasons.push(local("exploration", null, "scopes", `The exploration takes 1 to ${MAX_EXPLORATION_SCOPES} scopes.`));
+  if (scopes.length === 0 || scopes.length > MAX_EDGE_CASE_GENERATION_SCOPES) {
+    reasons.push(local("edgeCaseGeneration", null, "scopes", `The edge case generation takes 1 to ${MAX_EDGE_CASE_GENERATION_SCOPES} scopes.`));
   }
   const keys = scopes.map(scopeKey);
   scopes.forEach((scope, index) => {
@@ -77,32 +77,32 @@ function checkScopes(scopes: readonly string[], reasons: Reason[]): void {
     const problem = scopeProblem(scope);
     const first = keys.indexOf(keys[index]);
     if (problem !== null) {
-      reasons.push(local("exploration", null, field, problem));
+      reasons.push(local("edgeCaseGeneration", null, field, problem));
     } else if (first !== index) {
-      reasons.push(local("exploration", null, field, `Scope ${index + 1} is the same as scope ${first + 1}: the scopes have to differ.`));
+      reasons.push(local("edgeCaseGeneration", null, field, `Scope ${index + 1} is the same as scope ${first + 1}: the scopes have to differ.`));
     }
   });
 }
 
-/** The design space exploration's own fields: a specification, valid scopes, and limits in range. */
-function checkExploration(draft: WizardDraft, reasons: Reason[]): void {
-  const exploration = draft.exploration;
-  if (exploration.specification.trim().length === 0) {
-    reasons.push(local("exploration", null, "specification", "Write or load the metamodel and the well-formedness constraints."));
+/** The edge case generation's own fields: a specification, valid scopes, and limits in range. */
+function checkEdgeCaseGeneration(draft: WizardDraft, reasons: Reason[]): void {
+  const edgeCaseGeneration = draft.edgeCaseGeneration;
+  if (edgeCaseGeneration.specification.trim().length === 0) {
+    reasons.push(local("edgeCaseGeneration", null, "specification", "Write or load the metamodel and the well-formedness constraints."));
   }
-  checkScopes(exploration.scopes, reasons);
-  if (exploration.maxFecs !== null && exploration.maxFecs < 1) {
-    reasons.push(local("exploration", null, "max_fecs", "Max FECs is at least 1, or empty for every FEC."));
+  checkScopes(edgeCaseGeneration.scopes, reasons);
+  if (edgeCaseGeneration.maxFecs !== null && edgeCaseGeneration.maxFecs < 1) {
+    reasons.push(local("edgeCaseGeneration", null, "max_fecs", "Max FECs is at least 1, or empty for every FEC."));
   }
-  checkReplicas("exploration", exploration.replicas, reasons);
-  checkTimeout("exploration", "timeout_s", exploration.timeoutS, reasons);
-  checkFailureBudget("exploration", exploration.failureBudget, reasons);
+  checkReplicas("edgeCaseGeneration", edgeCaseGeneration.replicas, reasons);
+  checkTimeout("edgeCaseGeneration", "timeout_s", edgeCaseGeneration.timeoutS, reasons);
+  checkFailureBudget("edgeCaseGeneration", edgeCaseGeneration.failureBudget, reasons);
 }
 
 function checkInput(draft: WizardDraft, reasons: Reason[], now: number): void {
   const steps = normalizeSteps(draft.steps);
-  if (inputKindOf(steps) === "explored") {
-    // The FECs come from the exploration: nothing to pick
+  if (inputKindOf(steps) === "generated") {
+    // The FECs come from the edge case generation: nothing to pick
     return;
   }
   if (inputKindOf(steps) === "catalog_or_scenarios") {
@@ -155,8 +155,8 @@ export function checkDraft(draft: WizardDraft, catalog: BuilderCatalog | null, n
     reasons.push(local("steps", null, "name", "Give the campaign a name."));
   }
   checkInput(draft, reasons, now);
-  if (runsStep(steps, "design_space_exploration")) {
-    checkExploration(draft, reasons);
+  if (runsStep(steps, "edge_case_generation")) {
+    checkEdgeCaseGeneration(draft, reasons);
   }
   if (draft.domain.custom) {
     const texts: [string, string][] = [

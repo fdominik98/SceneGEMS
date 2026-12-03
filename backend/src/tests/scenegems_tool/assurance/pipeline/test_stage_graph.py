@@ -5,7 +5,7 @@ import pytest
 from scenegems_tool.assurance.campaign import campaign_config_from_dict
 from scenegems_tool.assurance.campaign.campaign_config import DEFAULT_STEPS, CampaignStep
 from scenegems_tool.assurance.pipeline.stage_graph import (
-    EXPLORATION_STEP,
+    EDGE_CASE_GENERATION_STEP,
     FIRST_STAGE_OF_STEP,
     JOB_STAGES,
     SCENE_MONITOR_STEP,
@@ -26,16 +26,16 @@ from scenegems_tool.assurance.pipeline.stage_graph import (
 )
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.persistence.schema import PipelineStage, StepKind, TaskStep
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
-from tests.scenegems_tool.assurance.campaign.test_exploring_config import FORMAT_4_SECTION, exploring
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID
+from tests.scenegems_tool.assurance.campaign.test_edge_case_config import FORMAT_4_SECTION, edge_case_campaign
 from tests.scenegems_tool.assurance.pipeline.conftest import CLASS_A, config_dict, format2_dict, format4_dict
 
 SIMULATE, MONITOR, CALIBRATE = PipelineStage.SIMULATE, PipelineStage.MONITOR, PipelineStage.CALIBRATE
-SCENE, TRAJECTORIES, SIMULATION, EXPLORATION = (
+SCENE, TRAJECTORIES, SIMULATION, EDGE_CASE_GENERATION = (
     CampaignStep.SCENE_GENERATION,
     CampaignStep.TRAJECTORY_GENERATION,
     CampaignStep.SIMULATION,
-    CampaignStep.DESIGN_SPACE_EXPLORATION,
+    CampaignStep.EDGE_CASE_GENERATION,
 )
 
 
@@ -48,7 +48,7 @@ def test_steps_name_their_stage_run_and_repeat():
     assert step.name == "simulate:1:2" and step.job_type == JobType.SIMULATION
     assert step.idempotency_key("c1", 42) == "campaign:c1:task:42:simulate:1:2"
     assert SCENE_STEP.idempotency_key("c1", 42) == "campaign:c1:task:42:generate_scene"
-    assert EXPLORATION_STEP.idempotency_key("c1", 3) == "campaign:c1:task:3:explore_design_space"
+    assert EDGE_CASE_GENERATION_STEP.idempotency_key("c1", 3) == "campaign:c1:task:3:generate_edge_cases"
     assert Step(MONITOR, 0).name == "monitor:0" and Step(CALIBRATE, 3).job_type == JobType.CALIBRATION_DEVIATION
     with pytest.raises(ValueError):
         Step(SIMULATE, 0)
@@ -131,16 +131,16 @@ def test_progress_round_trips_through_json():
     progress.set_run_record(0, 0, 16)
     again = TaskProgress(progress.to_json())
     assert again.handled(SCENE_STEP) and again.run_record_id(0, 1) == 17 and sorted(again.run_record_ids()) == [16, 17]
-    assert again.pending_verdict(0) is None and again.explored is None
+    assert again.pending_verdict(0) is None and again.generated_fecs is None
 
 
-def test_an_exploration_task_keeps_the_fecs_it_found_in_its_progress():
+def test_an_edge_case_generation_task_keeps_the_fecs_it_found_in_its_progress():
     progress = TaskProgress()
-    assert "explored" not in progress.to_json(), "a task that explored nothing keeps its progress's shape"
-    progress.explored = [{"sha256": "a" * 64, "vessel_count": 2, "obstacle_count": 0, "index": 0}]
+    assert "generated_fecs" not in progress.to_json(), "a task that generated nothing keeps its progress's shape"
+    progress.generated_fecs = [{"sha256": "a" * 64, "vessel_count": 2, "obstacle_count": 0, "index": 0}]
     stored = TaskProgress(progress.to_json())
-    assert stored.explored == progress.explored and stored.explored is not progress.explored
-    assert TaskProgress({"explored": []}).to_json()["explored"] == [], "an exploration that found nothing says so"
+    assert stored.generated_fecs == progress.generated_fecs and stored.generated_fecs is not progress.generated_fecs
+    assert TaskProgress({"generated_fecs": []}).to_json()["generated_fecs"] == [], "an edge case generation that found nothing says so"
 
 
 # Partial campaigns
@@ -247,13 +247,13 @@ def _format4(**sections) -> StageGraph:
     return StageGraph(campaign_config_from_dict(format4_dict(**sections)))
 
 
-def _exploring(steps=("design_space_exploration", "scene_generation"), **section) -> StageGraph:
-    return StageGraph(campaign_config_from_dict(exploring(steps=steps, format=4, section={**FORMAT_4_SECTION, **section})))
+def _edge_case_campaign(steps=("edge_case_generation", "scene_generation"), **section) -> StageGraph:
+    return StageGraph(campaign_config_from_dict(edge_case_campaign(steps=steps, format=4, section={**FORMAT_4_SECTION, **section})))
 
 
 def test_each_step_has_its_first_stage_and_the_task_step_of_its_name():
     assert FIRST_STAGE_OF_STEP == {
-        EXPLORATION: PipelineStage.EXPLORE_DESIGN_SPACE,
+        EDGE_CASE_GENERATION: PipelineStage.GENERATE_EDGE_CASES,
         SCENE: PipelineStage.GENERATE_SCENE,
         TRAJECTORIES: PipelineStage.GENERATE_TRAJECTORIES,
         SIMULATION: SIMULATE,
@@ -295,27 +295,27 @@ def test_an_item_campaign_that_simulates_first_has_a_root_per_replica_and_run_co
     assert graph.children(SIMULATION) == []
 
 
-def test_the_exploration_has_a_root_per_scope_and_replica():
-    graph = _exploring(scopes=["A = 1", "A = 2", "B = 1"], replicas=2)
-    assert graph.explores and graph.task_steps == (SCENE,) and graph.first_task_step == SCENE
-    assert graph.root_step(EXPLORATION_CLASS_ID) == EXPLORATION and graph.first_stage(EXPLORATION_CLASS_ID) == PipelineStage.EXPLORE_DESIGN_SPACE
-    assert graph.roots(EXPLORATION_CLASS_ID, 2) == [TaskSpec(EXPLORATION, replica, scope_index=scope) for scope in range(3) for replica in range(2)]
-    assert graph.planned(EXPLORATION_CLASS_ID, 2) == {EXPLORATION: 6}
-    assert graph.next_step(EXPLORATION) is None and graph.children(EXPLORATION) == [], "the exploration's FECs become classes, not children"
-    assert not graph.needs_verdict(EXPLORATION)
+def test_the_edge_case_generation_has_a_root_per_scope_and_replica():
+    graph = _edge_case_campaign(scopes=["A = 1", "A = 2", "B = 1"], replicas=2)
+    assert graph.generates_edge_cases and graph.task_steps == (SCENE,) and graph.first_task_step == SCENE
+    assert graph.root_step(EDGE_CASE_GENERATION_CLASS_ID) == EDGE_CASE_GENERATION and graph.first_stage(EDGE_CASE_GENERATION_CLASS_ID) == PipelineStage.GENERATE_EDGE_CASES
+    assert graph.roots(EDGE_CASE_GENERATION_CLASS_ID, 2) == [TaskSpec(EDGE_CASE_GENERATION, replica, scope_index=scope) for scope in range(3) for replica in range(2)]
+    assert graph.planned(EDGE_CASE_GENERATION_CLASS_ID, 2) == {EDGE_CASE_GENERATION: 6}
+    assert graph.next_step(EDGE_CASE_GENERATION) is None and graph.children(EDGE_CASE_GENERATION) == [], "the edge case generation's FECs become classes, not children"
+    assert not graph.needs_verdict(EDGE_CASE_GENERATION)
 
 
-def test_an_explored_fec_starts_at_the_step_after_the_exploration():
-    graph = _exploring(steps=("design_space_exploration", "scene_generation", "trajectory_generation"))
-    assert graph.root_step("explored/00000") == SCENE and graph.roots("explored/00000", 2) == [TaskSpec(SCENE, 0), TaskSpec(SCENE, 1)]
-    assert graph.planned("explored/00000", 2) == {SCENE: 2, TRAJECTORIES: 2}
+def test_a_generated_fec_starts_at_the_step_after_the_edge_case_generation():
+    graph = _edge_case_campaign(steps=("edge_case_generation", "scene_generation", "trajectory_generation"))
+    assert graph.root_step("generated/00000") == SCENE and graph.roots("generated/00000", 2) == [TaskSpec(SCENE, 0), TaskSpec(SCENE, 1)]
+    assert graph.planned("generated/00000", 2) == {SCENE: 2, TRAJECTORIES: 2}
 
 
-def test_a_campaign_that_only_explores_has_no_tasks_but_the_explorations():
-    graph = _exploring(steps=("design_space_exploration",))
-    assert graph.first_task_step is None and graph.root_step("explored/00000") is None and graph.first_stage("explored/00000") is None
-    assert graph.roots("explored/00000", 1) == [] and graph.planned("explored/00000", 1) == {}
-    assert graph.roots(EXPLORATION_CLASS_ID, 1) == [TaskSpec(EXPLORATION, 0, scope_index=0)]
+def test_a_campaign_that_only_generates_edge_cases_has_no_tasks_but_the_edge_case_generations():
+    graph = _edge_case_campaign(steps=("edge_case_generation",))
+    assert graph.first_task_step is None and graph.root_step("generated/00000") is None and graph.first_stage("generated/00000") is None
+    assert graph.roots("generated/00000", 1) == [] and graph.planned("generated/00000", 1) == {}
+    assert graph.roots(EDGE_CASE_GENERATION_CLASS_ID, 1) == [TaskSpec(EDGE_CASE_GENERATION, 0, scope_index=0)]
 
 
 def test_a_fec_plans_its_roots_and_per_task_the_next_steps_replicas():
@@ -337,10 +337,10 @@ def test_a_stored_campaign_plans_one_task_of_each_later_step_per_parent():
 
 def test_a_stage_of_each_step():
     graph = _graph({"monitor": "post_hoc"})
-    assert graph.stage_of(EXPLORATION, TaskProgress()) == PipelineStage.EXPLORE_DESIGN_SPACE
-    explored = TaskProgress()
-    explored.mark(EXPLORATION_STEP, "succeeded")
-    assert graph.stage_of(EXPLORATION, explored) == PipelineStage.VERDICT and graph.ready(EXPLORATION, explored)
+    assert graph.stage_of(EDGE_CASE_GENERATION, TaskProgress()) == PipelineStage.GENERATE_EDGE_CASES
+    generated_fecs = TaskProgress()
+    generated_fecs.mark(EDGE_CASE_GENERATION_STEP, "succeeded")
+    assert graph.stage_of(EDGE_CASE_GENERATION, generated_fecs) == PipelineStage.VERDICT and graph.ready(EDGE_CASE_GENERATION, generated_fecs)
     assert graph.stage_of(SCENE, TaskProgress()) == PipelineStage.GENERATE_SCENE
     assert graph.stage_of(TRAJECTORIES, TaskProgress()) == PipelineStage.GENERATE_TRAJECTORIES
     assert graph.stage_of(SIMULATION, TaskProgress(), 0) == SIMULATE
@@ -372,11 +372,11 @@ def test_monitors_and_calibrations_use_the_budget_of_the_step_they_judge():
     assert STEP_OF_STAGE[PipelineStage.MONITOR_SCENE] == SCENE_MONITOR_STEP.campaign_step == SCENE
     assert TRAJECTORIES_MONITOR_STEP.campaign_step == TRAJECTORIES_STEP.campaign_step == TRAJECTORIES
     assert {Step(MONITOR, 0).campaign_step, Step(CALIBRATE, 0).campaign_step, Step(SIMULATE, 0, 0).campaign_step} == {SIMULATION}
-    assert EXPLORATION_STEP.campaign_step == EXPLORATION
+    assert EDGE_CASE_GENERATION_STEP.campaign_step == EDGE_CASE_GENERATION
 
 
 def test_only_the_generation_stages_change_their_seed_on_a_new_try():
-    assert SEED_FIELDS == {PipelineStage.EXPLORE_DESIGN_SPACE: "random_seed", PipelineStage.GENERATE_SCENE: "seed", PipelineStage.GENERATE_TRAJECTORIES: "seed"}
+    assert SEED_FIELDS == {PipelineStage.GENERATE_EDGE_CASES: "random_seed", PipelineStage.GENERATE_SCENE: "seed", PipelineStage.GENERATE_TRAJECTORIES: "seed"}
 
 
 def test_a_task_that_starts_over_is_not_handled_and_its_try_is_kept_in_the_progress():

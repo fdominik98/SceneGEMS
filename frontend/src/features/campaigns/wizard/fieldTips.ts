@@ -17,12 +17,12 @@ export function sentence(text: string | null | undefined): string {
 }
 
 /** The steps whose tasks have replicas, a timeout and a failure budget, as the wizard's pages are named. */
-export type LimitedStep = "exploration" | "scenes" | "trajectories" | "runs";
+export type LimitedStep = "edgeCaseGeneration" | "scenes" | "trajectories" | "runs";
 
 /** What the replicas of a step do. */
 export const REPLICA_TIPS: Record<LimitedStep, string> = {
-  exploration:
-    "The replicas of the design space exploration task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs; a FEC found twice is a FEC of each, and its later tasks run twice. The later steps start for the FECs of a replica as soon as it ends. Replicas may run on different machines.",
+  edgeCaseGeneration:
+    "The replicas of the edge case generation task of each scope: the same task again, each with a different seed. They help when the FEC cap or the timeout cuts an edge case generation short, as another seed can find other FECs; a FEC found twice is a FEC of each, and its later tasks run twice. The later steps start for the FECs of a replica as soon as it ends. Replicas may run on different machines.",
   scenes:
     "The replicas of the scene generation task of each FEC: the same task again, each with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, and none waits for another. Replicas may run on different machines.",
   trajectories:
@@ -38,7 +38,7 @@ export const REPEATS_TIP =
 
 /** What the timeout of a step does. */
 export const TIMEOUT_TIPS: Record<LimitedStep, string> = {
-  exploration: "How long one try of the exploration of one scope may take, in seconds. It then ends with the FECs found so far, which counts as a success; only a try without any FEC fails.",
+  edgeCaseGeneration: "How long one try of the edge case generation of one scope may take, in seconds. It then ends with the FECs found so far, which counts as a success; only a try without any FEC fails.",
   scenes: "How long one try of the scene generator may sample for one scene, in seconds. A scene that does not satisfy its FEC when the time is up is not valid, and the try fails.",
   trajectories: "How long one try of the trajectory generation may take, in seconds. The search then stops and returns its best plan; a plan cut short is not complete, and the try fails.",
   runs: "How long one try of each run may take, in seconds. Empty: each stack's own default, 600 s on the kinematic layer and 1800 s on ArduPilot SITL and Gazebo.",
@@ -46,8 +46,8 @@ export const TIMEOUT_TIPS: Record<LimitedStep, string> = {
 
 /** What the failure budget of a step does: which tasks start over, how often, and what happens when the last try fails. */
 export const FAILURE_BUDGET_TIPS: Record<LimitedStep, string> = {
-  exploration:
-    "How many new tries an exploration that fails or finds no FEC in time gets, each with the same timeout and a new seed; every scope and replica has its own. One that ends because there is nothing to find is not tried again.",
+  edgeCaseGeneration:
+    "How many new tries an edge case generation that fails or finds no FEC in time gets, each with the same timeout and a new seed; every scope and replica has its own. One that ends because there is nothing to find is not tried again.",
   scenes:
     "How many new tries a scene generation that fails, times out or gives no valid scene gets, each with the same timeout and a new seed; every replica has its own. The scene monitor gets as many and keeps its seed. A scene whose last try fails goes no further and is not replaced; the other replicas go on.",
   trajectories:

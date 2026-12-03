@@ -1,7 +1,7 @@
 import { buildCampaignConfig, findGenerator, type BuilderCatalog, type ConfigObject } from "./configBuilder";
 import { normalizeNewlines } from "../../../domain/cluster/presetsApi";
 import { IMPLIED_STEPS } from "../../../domain/cluster/schemas";
-import { DEFAULT_EXPLORATION_TIMEOUT_S, DEFAULT_MAX_FECS, designSpaceSectionOf, explorationScopesOf } from "../../../domain/designSpace/designSpaceConfig";
+import { DEFAULT_EDGE_CASE_GENERATION_TIMEOUT_S, DEFAULT_MAX_FECS, edgeCasesSectionOf, edgeCaseScopesOf } from "../../../domain/edgeCases/edgeCasesConfig";
 import { quotasThatCount, replicasOfQuotas, type QuotaReplicas } from "./quotaReplicas";
 import { normalizeSteps } from "./stepPlan";
 import {
@@ -13,7 +13,7 @@ import {
   DEFAULT_SCENE_GENERATION_TIMEOUT_S,
   DEFAULT_TRAJECTORY_TIMEOUT_S,
   emptyDraft,
-  emptyExploration,
+  emptyEdgeCaseGeneration,
   emptyRun,
   emptyScopeEntry,
   newEntryId,
@@ -85,7 +85,7 @@ function quotasOf(config: ConfigObject, steps: WizardDraft["steps"]): QuotaRepli
         return { named: list(entry.fecs ?? entry.classes).length + list(entry.patterns).length > 0, quota: entry.quota };
       }),
       scenarios: list(record(config.input).functional_scenarios).map((scenario) => record(scenario).quota),
-      exploration: record(config.design_space_exploration).quota,
+      edgeCaseGeneration: record(config.edge_case_generation).quota,
     })
   );
 }
@@ -132,20 +132,20 @@ function domainOf(config: ConfigObject): WizardDraft["domain"] {
   };
 }
 
-/** The design space exploration section; a config without one keeps the draft's defaults. */
-function explorationOf(config: ConfigObject): WizardDraft["exploration"] {
-  const section = designSpaceSectionOf(config);
+/** The edge case generation section; a config without one keeps the draft's defaults. */
+function edgeCaseGenerationOf(config: ConfigObject): WizardDraft["edgeCaseGeneration"] {
+  const section = edgeCasesSectionOf(config);
   if (section === null) {
-    return emptyExploration();
+    return emptyEdgeCaseGeneration();
   }
-  const scopes = explorationScopesOf(section);
-  const limits = limitsSection(config, "design_space_exploration");
+  const scopes = edgeCaseScopesOf(section);
+  const limits = limitsSection(config, "edge_case_generation");
   return {
     specification: section.specification,
     specificationLabel: null,
-    scopes: scopes.length > 0 ? scopes : emptyExploration().scopes,
+    scopes: scopes.length > 0 ? scopes : emptyEdgeCaseGeneration().scopes,
     maxFecs: section.max_fecs === undefined ? DEFAULT_MAX_FECS : section.max_fecs,
-    timeoutS: section.timeout_s ?? DEFAULT_EXPLORATION_TIMEOUT_S,
+    timeoutS: section.timeout_s ?? DEFAULT_EDGE_CASE_GENERATION_TIMEOUT_S,
     replicas: numberOr(limits.replicas, DEFAULT_REPLICAS),
     failureBudget: stepBudgetOf(limits),
   };
@@ -243,7 +243,7 @@ export function draftFromConfig(source: Record<string, unknown>, catalog: Builde
     sceneMonitor: record(config.scene_generation).monitor === "post_hoc" ? "post_hoc" : "empty",
     trajectoryMonitor: record(config.trajectories).monitor === "post_hoc" ? "post_hoc" : "empty",
     scope: scopeOf(config),
-    exploration: explorationOf(config),
+    edgeCaseGeneration: edgeCaseGenerationOf(config),
     domain: domainOf(config),
     scenes,
     trajectories: trajectoriesOf(config, catalog),
@@ -266,18 +266,18 @@ export function presetConfigOf(draft: WizardDraft, catalog: BuilderCatalog): Con
 }
 
 /**
- * A draft whose design space exploration names no specification (a preset that leaves it to the control node)
+ * A draft whose edge case generation names no specification (a preset that leaves it to the control node)
  * starts from the control node's default, so the wizard shows and sends what will run; without a default the
- * editor stays empty and the exploration page reports it.
+ * editor stays empty and the edge case generation page reports it.
  */
 export function withDefaultSpecification(draft: WizardDraft, shipped: { specification: string } | null | undefined, label: string): WizardDraft {
-  if (!draft.steps.includes("design_space_exploration") || draft.exploration.specification.trim() !== "" || !shipped) {
+  if (!draft.steps.includes("edge_case_generation") || draft.edgeCaseGeneration.specification.trim() !== "" || !shipped) {
     return draft;
   }
-  return { ...draft, exploration: { ...draft.exploration, specification: normalizeNewlines(shipped.specification), specificationLabel: label } };
+  return { ...draft, edgeCaseGeneration: { ...draft.edgeCaseGeneration, specification: normalizeNewlines(shipped.specification), specificationLabel: label } };
 }
 
-/** Whether the draft holds entries a preset would replace (the operator is asked first): a name, a description, classes, input or an explored specification. */
+/** Whether the draft holds entries a preset would replace (the operator is asked first): a name, a description, classes, input or a generated specification. */
 export function draftHasEntries(draft: WizardDraft): boolean {
   return (
     draft.name.trim() !== "" ||
@@ -285,6 +285,6 @@ export function draftHasEntries(draft: WizardDraft): boolean {
     draft.scope.some((entry) => entry.classes.length > 0 || entry.patterns.length > 0) ||
     draft.input.scenarios.length > 0 ||
     draft.input.items.length > 0 ||
-    (draft.steps.includes("design_space_exploration") && draft.exploration.specification.trim() !== "")
+    (draft.steps.includes("edge_case_generation") && draft.edgeCaseGeneration.specification.trim() !== "")
   );
 }

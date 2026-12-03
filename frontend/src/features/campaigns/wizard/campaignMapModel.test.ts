@@ -33,8 +33,8 @@ describe("the chain of the map", () => {
   it("draws the whole chain left to right with arrows from the input to the review", () => {
     const map = buildCampaignMap(draftOf(), context());
     expect(map.cards.map((card) => [card.id, card.kind, card.page])).toEqual([
-      // The default draft does not explore the design space: the first step of the chain is drawn as not run
-      ["skipped:design_space_exploration", "skipped", "steps"],
+      // The default draft does not generate edge cases: the first step of the chain is drawn as not run
+      ["skipped:edge_case_generation", "skipped", "steps"],
       ["input", "input", "input"],
       ["scene_generation", "stage", "scenes"],
       ["trajectory_generation", "stage", "trajectories"],
@@ -76,7 +76,7 @@ describe("the chain of the map", () => {
 
   it("draws the steps a later start skips before the input and the steps an early stop leaves after the review", () => {
     const later = buildCampaignMap(draftOf((draft) => void (draft.steps = ["trajectory_generation"])), context());
-    expect(later.cards.map((card) => card.id)).toEqual(["skipped:design_space_exploration", "skipped:scene_generation", "input", "trajectory_generation", "review", "skipped:simulation"]);
+    expect(later.cards.map((card) => card.id)).toEqual(["skipped:edge_case_generation", "skipped:scene_generation", "input", "trajectory_generation", "review", "skipped:simulation"]);
     expect(later.edges.map((edge) => edge.id)).toEqual(["input->trajectory_generation", "trajectory_generation->review"]);
     const skipped = later.cards.filter((card) => card.kind === "skipped");
     expect(skipped.map((card) => [card.page, texts(card.facts)])).toEqual([
@@ -317,63 +317,63 @@ describe("card sizes", () => {
   });
 });
 
-describe("a campaign that explores the design space", () => {
-  const explores = (change: (draft: WizardDraft) => void = () => undefined) =>
+describe("a campaign that generates edge cases", () => {
+  const generatesEdgeCases = (change: (draft: WizardDraft) => void = () => undefined) =>
     draftOf((draft) => {
-      draft.steps = ["design_space_exploration", "scene_generation"];
-      draft.exploration.specification = "class OS.";
-      draft.exploration.scopes = ["TS = 2, StaticObstacle = 0"];
+      draft.steps = ["edge_case_generation", "scene_generation"];
+      draft.edgeCaseGeneration.specification = "class OS.";
+      draft.edgeCaseGeneration.scopes = ["TS = 2, StaticObstacle = 0"];
       draft.scenes.replicas = 2;
       change(draft);
     });
 
-  it("draws the exploration first, after the input, opening its page", () => {
-    const map = buildCampaignMap(explores(), context());
+  it("draws the edge case generation first, after the input, opening its page", () => {
+    const map = buildCampaignMap(generatesEdgeCases(), context());
     expect(map.cards.map((card) => [card.id, card.kind, card.page])).toEqual([
       ["input", "input", "input"],
-      ["design_space_exploration", "stage", "exploration"],
+      ["edge_case_generation", "stage", "edgeCaseGeneration"],
       ["scene_generation", "stage", "scenes"],
       ["review", "review", "review"],
       ["skipped:trajectory_generation", "skipped", "steps"],
       ["skipped:simulation", "skipped", "steps"],
     ]);
-    expect(map.edges.map((edge) => edge.id)).toEqual(["input->design_space_exploration", "design_space_exploration->scene_generation", "scene_generation->review"]);
+    expect(map.edges.map((edge) => edge.id)).toEqual(["input->edge_case_generation", "edge_case_generation->scene_generation", "scene_generation->review"]);
   });
 
-  it("says the scope and the cap, that the input comes from the exploration and the tasks per explored FEC", () => {
-    const map = buildCampaignMap(explores(), context());
+  it("says the scope and the cap, that the input comes from the edge case generation and the tasks per generated FEC", () => {
+    const map = buildCampaignMap(generatesEdgeCases(), context());
     const card = (id: string) => map.cards.find((entry) => entry.id === id) as (typeof map.cards)[number];
-    expect(texts(card("design_space_exploration").facts)).toEqual(["Scope TS = 2, StaticObstacle = 0", "At most 1000 FECs"]);
-    expect(texts(card("input").facts)).toEqual(["None: the FECs come from the exploration"]);
-    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "Tasks per explored FEC:", "2 scene generation"]);
-    expect(inputFecs(explores(), classes)).toBeNull();
-    const alone = buildCampaignMap(explores((draft) => void (draft.steps = ["design_space_exploration"])), context());
-    expect(texts(alone.cards.find((entry) => entry.id === "review")?.facts ?? [])).toEqual(["Not checked on the control node", "The FECs are counted by the exploration"]);
+    expect(texts(card("edge_case_generation").facts)).toEqual(["Scope TS = 2, StaticObstacle = 0", "At most 1000 FECs"]);
+    expect(texts(card("input").facts)).toEqual(["None: the FECs come from the edge case generation"]);
+    expect(texts(card("review").facts)).toEqual(["Not checked on the control node", "Tasks per generated FEC:", "2 scene generation"]);
+    expect(inputFecs(generatesEdgeCases(), classes)).toBeNull();
+    const alone = buildCampaignMap(generatesEdgeCases((draft) => void (draft.steps = ["edge_case_generation"])), context());
+    expect(texts(alone.cards.find((entry) => entry.id === "review")?.facts ?? [])).toEqual(["Not checked on the control node", "The FECs are counted by the edge case generation"]);
   });
 
   it("counts several scopes, the cap and the replicas of each", () => {
     const map = buildCampaignMap(
-      explores((draft) => {
-        draft.exploration.scopes = ["TS = 2", "TS = 3"];
-        draft.exploration.replicas = 3;
+      generatesEdgeCases((draft) => {
+        draft.edgeCaseGeneration.scopes = ["TS = 2", "TS = 3"];
+        draft.edgeCaseGeneration.replicas = 3;
       }),
       context()
     );
-    expect(texts(map.cards.find((entry) => entry.id === "design_space_exploration")?.facts ?? [])).toEqual(["2 scopes", "At most 1000 FECs per scope", "3 replicas per scope"]);
-    const bad = buildCampaignMap(explores((draft) => void (draft.exploration.scopes = ["TS = 2", ""])), context());
-    expect(bad.cards.find((entry) => entry.id === "design_space_exploration")?.facts[0]).toEqual({ text: "1 of 2 scopes not valid", tone: "warn" });
+    expect(texts(map.cards.find((entry) => entry.id === "edge_case_generation")?.facts ?? [])).toEqual(["2 scopes", "At most 1000 FECs per scope", "3 replicas per scope"]);
+    const bad = buildCampaignMap(generatesEdgeCases((draft) => void (draft.edgeCaseGeneration.scopes = ["TS = 2", ""])), context());
+    expect(bad.cards.find((entry) => entry.id === "edge_case_generation")?.facts[0]).toEqual({ text: "1 of 2 scopes not valid", tone: "warn" });
   });
 
   it("warns about a missing specification and an invalid scope, and says every FEC without a cap", () => {
     const map = buildCampaignMap(
-      explores((draft) => {
-        draft.exploration.specification = " ";
-        draft.exploration.scopes = ["TS = 3..1"];
-        draft.exploration.maxFecs = null;
+      generatesEdgeCases((draft) => {
+        draft.edgeCaseGeneration.specification = " ";
+        draft.edgeCaseGeneration.scopes = ["TS = 3..1"];
+        draft.edgeCaseGeneration.maxFecs = null;
       }),
       context()
     );
-    const facts = map.cards.find((entry) => entry.id === "design_space_exploration")?.facts ?? [];
+    const facts = map.cards.find((entry) => entry.id === "edge_case_generation")?.facts ?? [];
     expect(facts).toEqual([
       { text: "No specification yet", tone: "warn" },
       { text: "The scope is not valid", tone: "warn" },

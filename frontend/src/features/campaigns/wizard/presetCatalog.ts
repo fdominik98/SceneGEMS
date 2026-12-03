@@ -23,10 +23,10 @@ export interface PresetFacts {
   obstacles: number[];
   /** It has no scope: the campaign's input, picked in the wizard, says what the scenes hold. */
   fromInput: boolean;
-  /** It starts with the design space exploration: its FECs come from it (no scope, no input). */
-  explores: boolean;
-  /** The scopes it explores, when it explores. */
-  exploredScopes: string[];
+  /** It starts with the edge case generation: its FECs come from it (no scope, no input). */
+  generatesEdgeCases: boolean;
+  /** The scopes it generates, when it generates. */
+  edgeCaseScopes: string[];
   /** FECs of its scope; null when it has no scope or the FEC catalog is not read yet. */
   fecs: number | null;
   /** The replicas of its scene generation task. */
@@ -46,8 +46,8 @@ function ascending(values: Iterable<number>): number[] {
 /** What a preset's config says, read against the control node's catalogs; while one of them loads its part stays empty. */
 export function presetFacts(preset: CampaignPreset, catalog: BuilderCatalog | null, classes: readonly CatalogClass[] | undefined): PresetFacts {
   const draft = draftFromConfig(preset.config, catalog ?? NO_STACKS);
-  const explores = preset.steps[0] === "design_space_exploration";
-  const fromInput = !explores && draft.scope.every(isEmptyScopeEntry);
+  const generatesEdgeCases = preset.steps[0] === "edge_case_generation";
+  const fromInput = !generatesEdgeCases && draft.scope.every(isEmptyScopeEntry);
   const plan = classes && !fromInput ? planScope(draft.scope, classes) : null;
   const selected = plan?.entries.flatMap((entry) => entry.classes) ?? [];
   const runs = preset.steps.includes("simulation") ? draft.runs : [];
@@ -57,8 +57,8 @@ export function presetFacts(preset: CampaignPreset, catalog: BuilderCatalog | nu
     vessels: ascending(selected.map((entry) => entry.vessel_count)),
     obstacles: ascending(selected.map((entry) => entry.obstacle_count)),
     fromInput,
-    explores,
-    exploredScopes: explores ? draft.exploration.scopes.map((scope) => scope.trim()).filter((scope) => scope !== "") : [],
+    generatesEdgeCases,
+    edgeCaseScopes: generatesEdgeCases ? draft.edgeCaseGeneration.scopes.map((scope) => scope.trim()).filter((scope) => scope !== "") : [],
     fecs: plan?.classes ?? null,
     sceneReplicas: replicasOf(draft.scenes.replicas),
     stacks: catalog?.stacks.filter((stack) => used.has(stack.id)) ?? [],
@@ -67,18 +67,18 @@ export function presetFacts(preset: CampaignPreset, catalog: BuilderCatalog | nu
 }
 
 const INPUT_VALUE: CatalogValue = { value: "input", label: "Set by the input", rank: Number.MAX_SAFE_INTEGER };
-const EXPLORED_VALUE: CatalogValue = { value: "explored", label: "Set by the exploration", rank: Number.MAX_SAFE_INTEGER - 1 };
+const GENERATED_VALUE: CatalogValue = { value: "generated", label: "Set by the edge case generation", rank: Number.MAX_SAFE_INTEGER - 1 };
 
 function vesselValues(facts: PresetFacts): CatalogValue[] {
-  if (facts.explores) {
-    return [EXPLORED_VALUE];
+  if (facts.generatesEdgeCases) {
+    return [GENERATED_VALUE];
   }
   return facts.fromInput ? [INPUT_VALUE] : facts.vessels.map((count) => ({ value: String(count), label: plural(count, "vessel"), rank: count }));
 }
 
 function obstacleValues(facts: PresetFacts): CatalogValue[] {
-  if (facts.explores) {
-    return [EXPLORED_VALUE];
+  if (facts.generatesEdgeCases) {
+    return [GENERATED_VALUE];
   }
   return facts.fromInput ? [INPUT_VALUE] : facts.obstacles.map((count) => ({ value: String(count), label: count === 0 ? "No obstacles" : plural(count, "obstacle"), rank: count }));
 }
@@ -99,7 +99,7 @@ function stepValues(facts: PresetFacts): CatalogValue[] {
 export function describeSteps(steps: readonly CampaignStep[]): string {
   const whole = IMPLIED_STEPS.every((step) => steps.includes(step));
   if (whole) {
-    return steps.includes("design_space_exploration") ? "Design space exploration and the whole chain" : "Whole chain";
+    return steps.includes("edge_case_generation") ? "Edge case generation and the whole chain" : "Whole chain";
   }
   return steps.map((step) => CAMPAIGN_STEP_LABELS[step]).join(", ");
 }
@@ -141,10 +141,10 @@ function countRange(values: readonly number[], one: string): string {
 
 /** What a preset's card says about its scope, in the order the card shows it. */
 export function scopeTags(facts: PresetFacts): string[] {
-  if (facts.explores) {
-    const scopes = facts.exploredScopes;
+  if (facts.generatesEdgeCases) {
+    const scopes = facts.edgeCaseScopes;
     const named = scopes.length === 0 ? "" : scopes.length === 1 ? `, scope ${scopes[0]}` : `, ${scopes.length} scopes`;
-    return [`Explores the design space${named}`];
+    return [`Generates edge cases${named}`];
   }
   if (facts.fromInput) {
     return ["Input picked in the wizard"];

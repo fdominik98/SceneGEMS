@@ -49,13 +49,13 @@ Desired and actual states:
              no new root task
     complete every class complete, partial or abandoned: actual completed
 
-A campaign that explores the design space starts with the class exploration alone: one task per
-scope and replica, under the exploration's cap, which follows the cluster's slots. When one of
+A campaign that generates edge cases starts with the class edge_case_generation alone: one task per
+scope and replica, under the edge case generation's cap, which follows the cluster's slots. When one of
 them completes, its FECs join the campaign in the same tick, a class each
-(explored/<scope>.<replica>/<index>, found_by), and their root tasks start like any other class's
-while the other explorations still run. Exploration tasks start before any other root task, and
-max_tasks keeps room for those that have not started. The class exploration closes once every
-exploration task has ended.
+(generated/<scope>.<replica>/<index>, found_by), and their root tasks start like any other class's
+while the other edge case generations still run. Edge case generation tasks start before any other root task, and
+max_tasks keeps room for those that have not started. The class edge_case_generation closes once every
+edge case generation task has ended.
 
 Stop conditions of the config (max tasks of the first step, max failed verdicts, max duration) set
 the desired state to draining, with a note event giving the reason. max_tasks counts the root
@@ -108,7 +108,7 @@ from scenegems_tool.persistence.schema import (
     VerdictState,
     WorkerNodeStatus,
 )
-from scenegems_tool.persistence.stores import ENGINE_CURSOR, EXPLORATION_CLASS_ID, AssuranceStores, CampaignRecord, JobStore, PipelineJobEvent, SubmitOutcome, WorkerNodeRecord
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, ENGINE_CURSOR, AssuranceStores, CampaignRecord, JobStore, PipelineJobEvent, SubmitOutcome, WorkerNodeRecord
 
 logger = logging.getLogger(__name__)
 
@@ -518,15 +518,15 @@ class PipelineEngine:
         by_id = {task.task_id: task for task in ready}
         if not all(self._complete(machine, session, by_id[task_id]) for task_id in decision.complete):
             return False
-        explores = class_id == EXPLORATION_CLASS_ID and context.graph.explores
-        if explores:
-            machine.add_explored(context)
+        generates_edge_cases = class_id == EDGE_CASE_GENERATION_CLASS_ID and context.graph.generates_edge_cases
+        if generates_edge_cases:
+            machine.add_generated_fecs(context)
         if decision.close is not None:
             self.stores.tasks.set_class_state(campaign_id, class_id, decision.close, decision.reason, session=session)
             kind = CLASS_EVENT_KINDS[decision.close]
             detail: Dict[str, Any] = {"reason": decision.reason}
-            if explores:
-                detail["fecs"] = self.stores.tasks.count_explored(campaign_id, session=session)
+            if generates_edge_cases:
+                detail["fecs"] = self.stores.tasks.count_generated_fecs(campaign_id, session=session)
             self._event(session, campaign_id, kind, detail, class_id)
         return True
 
@@ -622,11 +622,11 @@ class PipelineEngine:
         return slots
 
     def _start_tasks(self, machine: TaskMachine, session: Session, context: CampaignContext, queued, worker_nodes: Sequence[WorkerNodeAvailability] = ()) -> None:
-        """Starts the next root tasks of the open classes under backpressure, max_tasks and the per-tick limit: the exploration's first, then those of the FECs."""
+        """Starts the next root tasks of the open classes under backpressure, max_tasks and the per-tick limit: the edge case generation's first, then those of the FECs."""
         graph = context.graph
         classes = self.stores.tasks.list_classes(context.campaign_id, [CampaignClassState.OPEN], session=session)
-        exploring = [record for record in classes if record.class_id == EXPLORATION_CLASS_ID] if graph.explores else []
-        fecs = [record for record in classes if record not in exploring]
+        edge_case_classes = [record for record in classes if record.class_id == EDGE_CASE_GENERATION_CLASS_ID] if graph.generates_edge_cases else []
+        fecs = [record for record in classes if record not in edge_case_classes]
         # The caps follow the cluster as it is now: a config's numbers are from when it was written, and worker nodes join and leave
         caps = ClusterCaps(context.config.resources.queue_depth, self._stage_slots(context, worker_nodes))
         started = self.stores.tasks.started_roots(context.campaign_id, session=session)
@@ -634,7 +634,7 @@ class PipelineEngine:
         max_tasks = context.config.max_tasks  # root tasks; max_cases before format 4, where each was a case
         left = None if max_tasks is None else max_tasks - sum(started.values())
         planned: List[Tuple[str, TaskSpec]] = []
-        for group, stage in ((exploring, graph.first_stage(EXPLORATION_CLASS_ID)), (fecs, graph.first_stage())):
+        for group, stage in ((edge_case_classes, graph.first_stage(EDGE_CASE_GENERATION_CLASS_ID)), (fecs, graph.first_stage())):
             if not group or stage is None:
                 continue
             room = min(Backpressure(caps, dict(queued), stage).room_for_new_tasks(), limit - len(planned))
@@ -642,9 +642,9 @@ class PipelineEngine:
                 room = min(room, left - len(planned))
             if room > 0:
                 planned += plan_root_tasks(group, lambda record: graph.roots(record.class_id, record.replicas), started, room)
-            if left is not None and group is exploring:
-                # max_tasks keeps room for the explorations that wait for a slot: the FECs found so far do not take it
-                waiting = sum(len(graph.roots(record.class_id, record.replicas)) - started.get(record.class_id, 0) for record in exploring)
+            if left is not None and group is edge_case_classes:
+                # max_tasks keeps room for the edge case generations that wait for a slot: the FECs found so far do not take it
+                waiting = sum(len(graph.roots(record.class_id, record.replicas)) - started.get(record.class_id, 0) for record in edge_case_classes)
                 left -= max(0, waiting - len(planned))
         machine.start_roots(context, planned)
 

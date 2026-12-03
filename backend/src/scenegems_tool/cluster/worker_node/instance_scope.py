@@ -12,8 +12,8 @@ never share even when their short names do) and the worker node (WORKER_NODE_LAB
 earlier process of its own left by the two together.
 
 Names in Kubernetes are at most 63 characters (KUBERNETES_NAME_MAX). The bound is set once, on the worker node's
-name: at most scope_names.WORKER_NODE_NAME_MAX characters (28), so that its daemon's Deployment (worker-node-<name>) and the
-Deployment of its pool with the longest subsystem name fit whole. The daemon's configuration refuses a longer
+name: at most scope_names.WORKER_NODE_NAME_MAX characters (28), so that its daemon's Deployment (worker-node-<name>), the
+Deployment of every pool and the Pod of a run up to its 9999th attempt fit whole. The daemon's configuration refuses a longer
 name. A name that is still too long (a run's attempt past 9999, an id that did not pass the daemon's check) is
 cut and ends in a hash of the whole name (kubernetes_name), so it stays valid and unique.
 
@@ -83,7 +83,7 @@ def subsystem_name(subsystem: str) -> str:
     return f"{docker_word(_require_id('subsystem', subsystem))}{SUBSYSTEM_SUFFIX}"
 
 
-# WORKER_NODE_NAME_MAX (cluster/scope_names.py) is 63 - 1 - len("design-space-exploration-subsystem"): every pool's Deployment fits whole
+# WORKER_NODE_NAME_MAX (cluster/scope_names.py) is 63 - len("-simulation-subsystem-265ca868-9999"): a run fits whole up to its 9999th attempt, and every pool's Deployment does
 
 
 def daemon_deployment_name(worker_node_id: str) -> str:

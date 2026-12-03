@@ -21,7 +21,7 @@ A mark at the right of an item tells what it holds now:
 
 **Workbench**
 
-- **Design Space Exploration**: Find the FECs of a specification ([Design Space Exploration](./design-space-exploration.md)).
+- **Edge Case Generation**: Find the FECs of a specification ([Edge Case Generation](./edge-case-generation.md)).
 - **Scene Generation**: Author FEC specifications and generate scenes ([Scene Generation](./scene-generation.md)).
 - **Trajectory Generation**: Plan the vessel routes ([Trajectory Generation](./trajectory-generation.md)).
 - **Simulation**: Run a scenario, watch it play and monitor it ([Simulation view](./simulation.md)).

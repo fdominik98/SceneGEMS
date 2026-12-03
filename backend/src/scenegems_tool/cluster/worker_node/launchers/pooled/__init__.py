@@ -1,7 +1,7 @@
 """Pooled services: one long-lived Deployment per subsystem and worker node, with a worker pool sized by slots.
 
 pooled_service.py              the shared lifecycle and the Deployment
-design_space_exploration_pool.py  design space exploration service
+edge_case_generation_pool.py      edge case generation service
 scene_generation_pool.py       scene generation service
 trajectory_generation_pool.py  trajectory generation service
 monitoring_pool.py             monitoring service

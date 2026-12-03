@@ -121,7 +121,7 @@ describe("the figure as a whole", () => {
   });
 
   it("wraps a legend wider than the figure", () => {
-    const names = ["Design space exploration", "Scene generation", "Trajectory generation", "Simulation", "Post hoc monitoring"];
+    const names = ["Edge case generation", "Scene generation", "Trajectory generation", "Simulation", "Post hoc monitoring"];
     const scene = layoutFigure(figureOf([linePanel()], names), 480);
     const rows = new Set(textsOf(scene).filter((shape) => names.includes(shape.text)).map((shape) => shape.y));
     expect(rows.size).toBeGreaterThan(1);

@@ -3,14 +3,14 @@ import { useUiStore } from "../../../app/uiStore";
 import { useBatchGenerationStore } from "../../../domain/sceneGeneration/batchGenerationStore";
 
 /**
- * A FEC specification on its way into the scene page's editor: an explored FEC from the design
- * space exploration page or from Campaign History. The scene page's editor state lives in the
+ * A FEC specification on its way into the scene page's editor: a generated FEC from the edge
+ * case generation page or from Campaign History. The scene page's editor state lives in the
  * workbench section, so the sender queues the text here and shows the page; the workbench takes it
  * and loads it into the editor (the latest load wins, as with any other load). Not persisted.
  */
 
 export interface SceneSpecificationLoad {
-  /** What the scene page calls the specification (`explored/0.1/00003`). */
+  /** What the scene page calls the specification (`generated/0.1/00003`). */
   label: string;
   /** The text, fetched when the scene page takes it. */
   text: () => Promise<string>;

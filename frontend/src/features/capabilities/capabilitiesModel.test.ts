@@ -149,7 +149,7 @@ describe("text helpers", () => {
 describe("the chain of parts", () => {
   const part = (id: string, overrides: Partial<ReturnType<typeof sampleStackDocument>> = {}) => ({ ...sampleStackDocument(), id, title: id, ...overrides });
   const documents = [
-    part("Exploration", { step: "Design space exploration", takes: "a specification and a scope", gives: "FECs" }),
+    part("Edge case generation", { step: "Edge case generation", takes: "a specification and a scope", gives: "FECs" }),
     part("Scene generation", { step: "Scene generation", takes: "a FEC", gives: "a scene" }),
     part("Vessel stack", { step: "Simulation", takes: "trajectories", gives: "a simulated run" }),
     part("Monitoring", { role: "support" as const, step: "", takes: "scenes, trajectories and runs", gives: "rule outcomes" }),
@@ -158,7 +158,7 @@ describe("the chain of parts", () => {
   it("numbers the step parts in the order the control node lists them and keeps the supporting parts apart", () => {
     const chain = chainOf(documents);
     expect(chain.steps.map((step) => [step.number, step.name, step.partName])).toEqual([
-      [1, "Design space exploration", "Exploration"],
+      [1, "Edge case generation", null],
       [2, "Scene generation", null],
       [3, "Simulation", "Vessel stack"],
     ]);
@@ -170,7 +170,7 @@ describe("the chain of parts", () => {
     const older = documents.map((document) => ({ ...document, role: "step" as const, step: "", takes: "", gives: "" }));
     const chain = chainOf(older);
     expect(chain.described).toBe(false);
-    expect(chain.steps.map((step) => step.name)).toEqual(["Exploration", "Scene generation", "Vessel stack", "Monitoring"]);
+    expect(chain.steps.map((step) => step.name)).toEqual(["Edge case generation", "Scene generation", "Vessel stack", "Monitoring"]);
     expect(chain.steps.every((step) => step.partName === null)).toBe(true);
     expect(chain.support).toEqual([]);
   });
@@ -191,7 +191,7 @@ describe("what the cluster offers of a part", () => {
   });
 
   it("warns when no machine offers the job", () => {
-    expect(describePartOffer(ready, [offer("design_space_exploration", 0, 0)])).toMatchObject({ known: true, text: "no machine offers it", tone: "warn" });
+    expect(describePartOffer(ready, [offer("edge_case_generation", 0, 0)])).toMatchObject({ known: true, text: "no machine offers it", tone: "warn" });
   });
 
   it("says why nothing is known instead of claiming that nothing is offered", () => {

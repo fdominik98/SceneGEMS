@@ -1,7 +1,7 @@
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { pathLabel } from "../../../domain/cluster/historyApi";
 import type { ArtifactRef, CampaignStep } from "../../../domain/cluster/schemas";
-import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
+import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import type { PickableOutput } from "./historyOutputs";
 import { newEntryId, UPLOAD_LIFETIME_MS, type InputItemDraft, type ScenarioFileDraft } from "./wizardState";
 
@@ -10,7 +10,7 @@ const SCENARIO_NAME_MAX = 200;
 
 /**
  * The input of a campaign as the wizard collects it: items made from outputs of Campaign History or
- * from uploaded files, and functional scenarios from files or from the FECs a design space exploration
+ * from uploaded files, and functional scenarios from files or from the FECs an edge case generation
  * of Campaign History found. Pure, so the pickers and the tests share the rules.
  */
 
@@ -80,7 +80,7 @@ export function itemFromOutput(entryName: string, campaignId: string, step: Camp
     return null;
   }
   if (output.task_id === null || output.path === null) {
-    return null; // an explored FEC is a functional scenario, not an item
+    return null; // a generated FEC is a functional scenario, not an item
   }
   const name = uniqueName(`${entryName} task ${pathLabel(output.path, output.step)}`, taken);
   return {
@@ -93,16 +93,16 @@ export function itemFromOutput(entryName: string, campaignId: string, step: Camp
 }
 
 /**
- * A functional scenario for a FEC a design space exploration of an entry found; null when the output cannot be used.
+ * A functional scenario for a FEC an edge case generation of an entry found; null when the output cannot be used.
  * The name has no slash and is unique among `taken`.
  */
 export function scenarioFromOutput(entryName: string, campaignId: string, output: PickableOutput, taken: Iterable<string>): ScenarioFileDraft | null {
   if (!outputUsable(output, ["functional_scenario"]) || output.artifact === null) {
     return null;
   }
-  const label = exploredFecLabel(output.fec_id);
+  const label = generatedFecLabel(output.fec_id);
   const suffix = ` ${label}`;
-  const base = `${entryName.replace(/\//g, "_").trim().slice(0, SCENARIO_NAME_MAX - suffix.length - 4) || "exploration"}${suffix}`;
+  const base = `${entryName.replace(/\//g, "_").trim().slice(0, SCENARIO_NAME_MAX - suffix.length - 4) || "edge_case_generation"}${suffix}`;
   return {
     id: newEntryId("scenario"),
     fileName: `${label} of ${entryName}`,
@@ -113,7 +113,7 @@ export function scenarioFromOutput(entryName: string, campaignId: string, output
   };
 }
 
-/** Whether a functional scenario already stands for this explored FEC (the same entry and FEC, or the same content). */
+/** Whether a functional scenario already stands for this generated FEC (the same entry and FEC, or the same content). */
 export function sameScenario(scenario: ScenarioFileDraft, campaignId: string, output: PickableOutput): boolean {
   if (scenario.source && scenario.source.campaign_id === campaignId && scenario.source.fec_id === output.fec_id) {
     return true;
@@ -145,7 +145,7 @@ export function itemsFromOutputs(existing: readonly InputItemDraft[], entryName:
   return made;
 }
 
-/** Functional scenarios for the explored FECs the draft does not hold yet (each FEC once), named apart from the scenarios there are. */
+/** Functional scenarios for the generated FECs the draft does not hold yet (each FEC once), named apart from the scenarios there are. */
 export function scenariosFromOutputs(existing: readonly ScenarioFileDraft[], entryName: string, campaignId: string, outputs: readonly PickableOutput[]): ScenarioFileDraft[] {
   const made: ScenarioFileDraft[] = [];
   for (const output of outputs) {

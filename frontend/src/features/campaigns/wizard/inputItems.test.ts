@@ -173,13 +173,13 @@ describe("fileProblem", () => {
   });
 });
 
-describe("functional scenarios from the FECs an exploration found", () => {
-  const fec = (overrides: Record<string, unknown> = {}) => pickableOfFec(classViewSchema.parse(sampleClass({ fec_id: "explored/00012", content_hash: "a".repeat(64), state: "complete", ...overrides })));
+describe("functional scenarios from the FECs an edge case generation found", () => {
+  const fec = (overrides: Record<string, unknown> = {}) => pickableOfFec(classViewSchema.parse(sampleClass({ fec_id: "generated/00012", content_hash: "a".repeat(64), state: "complete", ...overrides })));
   const FEC = fec();
 
-  it("names a scenario by the exploration that found its FEC, so two explorations' FECs stay apart", () => {
-    const scenario = scenarioFromOutput("Two vessels", "x1", fec({ fec_id: "explored/0.1/00012" }), []);
-    expect(scenario).toMatchObject({ name: "Two vessels FEC 12 of scope 1, replica 2", source: { fec_id: "explored/0.1/00012" } });
+  it("names a scenario by the edge case generation that found its FEC, so two edge case generations' FECs stay apart", () => {
+    const scenario = scenarioFromOutput("Two vessels", "x1", fec({ fec_id: "generated/0.1/00012" }), []);
+    expect(scenario).toMatchObject({ name: "Two vessels FEC 12 of scope 1, replica 2", source: { fec_id: "generated/0.1/00012" } });
   });
 
   it("makes a scenario with the entry's name and its source", () => {
@@ -187,7 +187,7 @@ describe("functional scenarios from the FECs an exploration found", () => {
     expect(scenario).toMatchObject({
       name: "Two vessels FEC 12",
       fileName: "FEC 12 of Two vessels",
-      source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00012" },
+      source: { campaign_id: "x1", entry: "Two vessels", fec_id: "generated/00012" },
       uploadedAt: null,
     });
     // The entry's FECs name a FEC's text by its hash alone; the control node fills in the size and the media type
@@ -207,8 +207,8 @@ describe("functional scenarios from the FECs an exploration found", () => {
   it("takes only a functional scenario that exists", () => {
     expect(scenarioFromOutput("X", "x1", SCENE, [])).toBeNull();
     expect(scenarioFromOutput("X", "x1", { ...FEC, artifact: null }, [])).toBeNull();
-    // An explored FEC is a functional scenario, never an item
-    expect(itemFromOutput("X", "x1", "design_space_exploration", FEC, ["functional_scenario"], [])).toBeNull();
+    // A generated FEC is a functional scenario, never an item
+    expect(itemFromOutput("X", "x1", "edge_case_generation", FEC, ["functional_scenario"], [])).toBeNull();
   });
 
   it("adds each FEC once: not again for the same entry and FEC, nor for the same content", () => {

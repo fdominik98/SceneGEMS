@@ -21,7 +21,7 @@ describe("wizard store", () => {
       scenes: { replicas: 1, timeoutS: 60, failureBudget: 2, monitorTimeoutS: 600 },
       trajectories: { replicas: 1, timeoutS: 1800, failureBudget: 2, monitorTimeoutS: 600 },
       execution: { replicas: 1, timeoutS: null, failureBudget: 2, monitorTimeoutS: 600, calibrationTimeoutS: 600 },
-      exploration: { scopes: [""], replicas: 1, timeoutS: 600, failureBudget: 2 },
+      edgeCaseGeneration: { scopes: [""], replicas: 1, timeoutS: 600, failureBudget: 2 },
       policy: { maxTasks: null },
       mergedQuotas: null,
     });
@@ -134,10 +134,10 @@ describe("wizard store", () => {
     const storage = new MemoryStorage();
     const draft = {
       name: "budgets per FEC",
-      steps: ["design_space_exploration", "scene_generation", "trajectory_generation"],
+      steps: ["edge_case_generation", "scene_generation", "trajectory_generation"],
       scope: [{ id: "s", classes: ["a/b"], patterns: [], quota: 3, failureBudget: "unlimited" }],
       input: { scenarios: [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "ab", kind: "functional_scenario" }, quota: 2, failureBudget: 4, uploadedAt: null }], items: [] },
-      exploration: { specification: "class A.", specificationLabel: null, scope: "A = 1", maxFecs: 20, timeoutS: 90, quota: 2, failureBudget: 7 },
+      edgeCaseGeneration: { specification: "class A.", specificationLabel: null, scope: "A = 1", maxFecs: 20, timeoutS: 90, quota: 2, failureBudget: 7 },
       domain: { custom: false, colregsConstants: "", vesselTypes: "", obstacleTypes: "", sceneGenerationTimeoutS: 240, enforceLowTcpa: true },
       trajectories: { generator: "monitor_driven_rrt", parameters: { timeout: 60, maxIterations: 500 }, timeoutS: 900 },
     };
@@ -145,20 +145,20 @@ describe("wizard store", () => {
     const { store } = storeWith(storage);
     const migrated = store.getState().draft;
     expect(store.getState().step).toBe("scenes");
-    // The quota of every explored FEC is the replicas of the scene generation task now
+    // The quota of every generated FEC is the replicas of the scene generation task now
     expect(migrated.scenes).toEqual({ replicas: 2, timeoutS: 240, failureBudget: 2, monitorTimeoutS: 600 });
     expect(migrated.domain).toEqual({ custom: false, colregsConstants: "", vesselTypes: "", obstacleTypes: "", enforceLowTcpa: true });
     expect(migrated.trajectories).toEqual({ replicas: 1, generator: "monitor_driven_rrt", parameters: { maxIterations: 500 }, timeoutS: 900, failureBudget: 2, monitorTimeoutS: 600 });
     expect(migrated.execution).toEqual({ replicas: 1, timeoutS: null, failureBudget: 2, monitorTimeoutS: 600, calibrationTimeoutS: 600 });
-    // The exploration's budget was every explored FEC's: its own starts from the default
-    expect(migrated.exploration).toEqual({ specification: "class A.", specificationLabel: null, scopes: ["A = 1"], maxFecs: 20, timeoutS: 90, replicas: 1, failureBudget: 2 });
+    // The edge case generation's budget was every generated FEC's: its own starts from the default
+    expect(migrated.edgeCaseGeneration).toEqual({ specification: "class A.", specificationLabel: null, scopes: ["A = 1"], maxFecs: 20, timeoutS: 90, replicas: 1, failureBudget: 2 });
     expect(migrated.scope).toEqual([{ id: "s", classes: ["a/b"], patterns: [] }]);
     expect(migrated.input.scenarios[0]).toEqual({ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "ab", kind: "functional_scenario" }, uploadedAt: null });
     expect(migrated.mergedQuotas).toBeNull();
     // Stored again in the current version, which a later start reads as it is
-    store.getState().update((next) => void (next.exploration.failureBudget = 5));
+    store.getState().update((next) => void (next.edgeCaseGeneration.failureBudget = 5));
     expect(JSON.parse(storage.getItem(WIZARD_STORAGE_KEY) as string).version).toBe(4);
-    expect(storeWith(storage).store.getState().draft.exploration.failureBudget).toBe(5);
+    expect(storeWith(storage).store.getState().draft.edgeCaseGeneration.failureBudget).toBe(5);
   });
 
   it("gives a version 3 draft the largest quota as its scene generation replicas, its one scope as a list and its case limit as the task limit", () => {
@@ -173,7 +173,7 @@ describe("wizard store", () => {
       ],
       input: { scenarios: [{ id: "f", fileName: "a.problem", name: "a", ref: { sha256: "ab", kind: "functional_scenario" }, quota: 3, uploadedAt: null }], items: [] },
       scenes: { timeoutS: 90, failureBudget: 1, monitorTimeoutS: 600 },
-      exploration: { specification: "", specificationLabel: null, scope: "TS = 2", maxFecs: 1000, timeoutS: 600, quota: 4, failureBudget: 2 },
+      edgeCaseGeneration: { specification: "", specificationLabel: null, scope: "TS = 2", maxFecs: 1000, timeoutS: 600, quota: 4, failureBudget: 2 },
       policy: { retention: "all", keepFrames: false, seed: 0, maxCases: 100, maxFailedVerdicts: null, maxDurationS: null },
       mergedQuotas: undefined,
     };
@@ -182,8 +182,8 @@ describe("wizard store", () => {
     expect(migrated.scenes).toEqual({ replicas: 5, timeoutS: 90, failureBudget: 1, monitorTimeoutS: 600 });
     expect(migrated.mergedQuotas).toEqual([2, 3, 5]);
     expect(migrated.scope.map((entry) => Object.keys(entry))).toEqual([["id", "classes", "patterns"], ["id", "classes", "patterns"], ["id", "classes", "patterns"]]);
-    expect(migrated.exploration.scopes).toEqual(["TS = 2"]);
-    expect(Object.keys(migrated.exploration)).not.toContain("quota");
+    expect(migrated.edgeCaseGeneration.scopes).toEqual(["TS = 2"]);
+    expect(Object.keys(migrated.edgeCaseGeneration)).not.toContain("quota");
     expect(migrated.policy).toMatchObject({ maxTasks: 100 });
     expect(Object.keys(migrated.policy)).not.toContain("maxCases");
     // Reading the migrated draft again changes nothing, and the note stays with it
@@ -194,7 +194,7 @@ describe("wizard store", () => {
     const scope = [{ id: "s", classes: ["a/b"], patterns: [], quota: 7 }];
     expect(normalizeDraft({ steps: ["trajectory_generation"], scope }).scenes.replicas).toBe(1);
     expect(normalizeDraft({ steps: ["scene_generation"], scope: [{ ...scope[0], quota: null }] }).scenes.replicas).toBeNull();
-    expect(normalizeDraft({ steps: ["design_space_exploration"], exploration: { scope: "TS = 2", quota: 7 } }).scenes.replicas).toBe(1);
+    expect(normalizeDraft({ steps: ["edge_case_generation"], edgeCaseGeneration: { scope: "TS = 2", quota: 7 } }).scenes.replicas).toBe(1);
     // A fresh draft of before with a quota on its still empty entry keeps what was entered
     expect(normalizeDraft({ steps: ["scene_generation"], scope: [{ id: "e", classes: [], patterns: [], quota: 4 }] }).scenes.replicas).toBe(4);
   });

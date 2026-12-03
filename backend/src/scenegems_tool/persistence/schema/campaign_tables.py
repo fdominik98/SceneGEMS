@@ -3,7 +3,7 @@
 A campaign runs one immutable, versioned config over a set of classes (functional
 scenarios). Each class holds a tree of tasks (campaign_task): a task is one replica of one
 step for one FEC, with its own seed and its own tries. The first step's tasks are the roots
-(the class's replicas; the exploration's, one per scope and replica); a task that succeeds
+(the class's replicas; the edge case generation's, one per scope and replica); a task that succeeds
 spawns the next step's replicas as its children, and the simulation has one child per run
 config and replica. A task's path names it within its FEC (2/1/0.3: scene replica 2,
 trajectories replica 1, run 0 replica 3). The pipeline engine moves each task through its
@@ -12,7 +12,7 @@ config format 4 on a failed or timed-out task starts over as a new try), and pip
 is how far the engine has read the job events. Run records (one per repeat of a simulation
 task) and verdicts (one per judged task) are the results.
 
-A campaign runs a consecutive part of the chain design space exploration, scene generation,
+A campaign runs a consecutive part of the chain edge case generation, scene generation,
 trajectory generation, simulation. Its kind says whether it is a campaign or a workbench entry
 (a run of one step) and its origin who made it. A root task's input is the content its step
 takes (a functional scenario, a scene or trajectories); verdicts carry the step they judge.
@@ -40,7 +40,7 @@ class CampaignOrigin(str, Enum):
 
     WIZARD = "wizard"
     CLI = "cli"
-    DESIGN_SPACE_EXPLORATION = "design_space_exploration"
+    EDGE_CASE_GENERATION = "edge_case_generation"
     SCENE_GENERATION = "scene_generation"
     TRAJECTORY_GENERATION = "trajectory_generation"
     SIMULATION = "simulation"
@@ -97,7 +97,7 @@ class CampaignClassState(str, Enum):
 class TaskStep(str, Enum):
     """The step a task runs, as the config names it (assurance.campaign.campaign_config.CampaignStep has the same values)."""
 
-    DESIGN_SPACE_EXPLORATION = "design_space_exploration"
+    EDGE_CASE_GENERATION = "edge_case_generation"
     SCENE_GENERATION = "scene_generation"
     TRAJECTORY_GENERATION = "trajectory_generation"
     SIMULATION = "simulation"
@@ -106,7 +106,7 @@ class TaskStep(str, Enum):
 class PipelineStage(str, Enum):
     """The stages of a task. Every stage but verdict runs as a job; verdict is written by the engine."""
 
-    EXPLORE_DESIGN_SPACE = "explore_design_space"  # an exploration task: the design_space_exploration job that finds FECs within one scope
+    GENERATE_EDGE_CASES = "generate_edge_cases"  # an edge case generation task: the edge_case_generation job that finds FECs within one scope
     GENERATE_SCENE = "generate_scene"
     MONITOR_SCENE = "monitor_scene"  # post_hoc monitor over the scene as a one-scene log
     GENERATE_TRAJECTORIES = "generate_trajectories"
@@ -225,12 +225,12 @@ class CampaignConfigVersionRow(Base):
 class CampaignClassRow(Base):
     """One class (FEC) of a campaign, its content pinned by hash, with the replicas of its first step and its counts.
 
-    A campaign that explores the design space has the class exploration (the exploration itself: one
+    A campaign that generates edge cases has the class edge_case_generation (the edge case generation itself: one
     task per scope and replica, no vessels) from its creation and gets a class
-    explored/<scope>.<replica>/<index> per FEC a task found as that task completes; found_by names the
-    exploration task that found it.
+    generated/<scope>.<replica>/<index> per FEC a task found as that task completes; found_by names the
+    edge case generation task that found it.
 
-    replicas is the number of root tasks the class starts (per scope, for the exploration class). The
+    replicas is the number of root tasks the class starts (per scope, for the edge case generation class). The
     counts follow the states of the class's tasks of every step (the task store updates them with every
     change): complete counts complete tasks, dropped counts dropped and failed ones, in flight counts
     active ones. A class replaces no task: it is complete when every planned task of every step
@@ -241,7 +241,7 @@ class CampaignClassRow(Base):
     __table_args__ = (
         CheckConstraint(sha256_hex_check("content_hash"), name="content_hash_is_sha256_hex"),
         CheckConstraint("replicas >= 1", name="replicas_positive"),
-        CheckConstraint("vessel_count >= 0 AND obstacle_count >= 0", name="counts_of_the_scenario"),  # 0 vessels: the class of a design space exploration itself
+        CheckConstraint("vessel_count >= 0 AND obstacle_count >= 0", name="counts_of_the_scenario"),  # 0 vessels: the class of an edge case generation itself
         CheckConstraint("complete_count >= 0 AND dropped_count >= 0 AND in_flight_count >= 0", name="task_counts_not_negative"),
         CheckConstraint("state = 'open' OR finished_at IS NOT NULL", name="finished_when_closed"),
         Index("ix_campaign_class_campaign_id_state", "campaign_id", "state"),
@@ -252,13 +252,13 @@ class CampaignClassRow(Base):
     content_hash: Mapped[str] = mapped_column(String(SHA256_HEX_LENGTH))
     vessel_count: Mapped[int] = mapped_column(Integer)
     obstacle_count: Mapped[int] = mapped_column(Integer)
-    replicas: Mapped[int] = mapped_column(Integer)  # the root tasks it starts (per scope, for the exploration class)
+    replicas: Mapped[int] = mapped_column(Integer)  # the root tasks it starts (per scope, for the edge case generation class)
     complete_count: Mapped[int] = mapped_column(Integer)
     dropped_count: Mapped[int] = mapped_column(Integer)
     in_flight_count: Mapped[int] = mapped_column(Integer)
     state: Mapped[CampaignClassState] = mapped_column(enum_column(CampaignClassState, "state"))
     state_reason: Mapped[Optional[str]] = mapped_column(Text)
-    # An explored FEC: the exploration task that found it, in a list of one ({task_id, path, scope_index, replica_index, index}); campaigns explored before 2026-12 list every task that found it
+    # A generated FEC: the edge case generation task that found it, in a list of one ({task_id, path, scope_index, replica_index, index}); campaigns from before 2026-12 list every task that found it
     found_by: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(utc_timestamp())
     updated_at: Mapped[datetime] = mapped_column(utc_timestamp())
@@ -269,10 +269,10 @@ class CampaignTaskRow(Base):
     """One task: one replica of one step for one FEC, a node of the FEC's tree of tasks.
 
     path names it in its FEC, one segment per step from the root: the replica index, <scope>.<replica>
-    for an exploration, <run>.<replica> for a simulation (2/1/0.3). path_key holds the same numbers,
+    for an edge case generation, <run>.<replica> for a simulation (2/1/0.3). path_key holds the same numbers,
     so tasks sort in tree order. A root task (parent_id NULL) records its input; a task's output is
     what its step made: the scene or the trajectory data (output_complete: whether the trajectories
-    are complete); an exploration's FECs and a simulation's run records are not outputs of this row.
+    are complete); an edge case generation's FECs and a simulation's run records are not outputs of this row.
     """
 
     __tablename__ = "campaign_task"
@@ -282,7 +282,7 @@ class CampaignTaskRow(Base):
         CheckConstraint("replica_index >= 0", name="replica_index_not_negative"),
         CheckConstraint("seed >= 0", name="seed_not_negative"),
         CheckConstraint("version >= 1", name="version_positive"),
-        CheckConstraint("(step = 'design_space_exploration') = (scope_index IS NOT NULL)", name="scope_of_an_exploration"),
+        CheckConstraint("(step = 'edge_case_generation') = (scope_index IS NOT NULL)", name="scope_of_edge_cases"),
         CheckConstraint("(step = 'simulation') = (run_index IS NOT NULL)", name="run_of_a_simulation"),
         CheckConstraint("(scope_index IS NULL OR scope_index >= 0) AND (run_index IS NULL OR run_index >= 0)", name="indexes_not_negative"),
         CheckConstraint(sha256_hex_check("output_artifact", nullable=True), name="output_artifact_is_sha256_hex"),
@@ -301,7 +301,7 @@ class CampaignTaskRow(Base):
     path: Mapped[str] = mapped_column(String(256))  # 2/1/0.3
     path_key: Mapped[List[int]] = mapped_column(ARRAY(Integer))  # [2, 1, 0, 3]: the path's numbers, for tree order
     replica_index: Mapped[int] = mapped_column(Integer)  # 0, 1, ... among its siblings of the same step (and scope or run)
-    scope_index: Mapped[Optional[int]] = mapped_column(Integer)  # an exploration's scope
+    scope_index: Mapped[Optional[int]] = mapped_column(Integer)  # an edge case generation's scope
     run_index: Mapped[Optional[int]] = mapped_column(Integer)  # a simulation's run config
     seed: Mapped[int] = mapped_column(BigInteger)  # case_seed for a root, replica_seed from its parent's otherwise
     config_version: Mapped[int] = mapped_column(Integer)  # the config version the task started under

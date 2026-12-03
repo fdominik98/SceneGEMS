@@ -122,7 +122,7 @@ describe("the tasks of a step", () => {
     expect(pathLabel("2/1/0.0", "simulation")).toBe("3 / 2 / run 1");
     expect(pathLabel("2/1/1.3", "simulation")).toBe("3 / 2 / run 2, replica 4");
     expect(pathLabel("1.0", "simulation")).toBe("run 2");
-    expect(pathLabel("0.1", "design_space_exploration")).toBe("scope 1, replica 2");
+    expect(pathLabel("0.1", "edge_case_generation")).toBe("scope 1, replica 2");
     expect(taskLabel({ fec_id: "class-a", path: "2/1", step: "trajectory_generation" })).toBe("class-a, 3 / 2");
   });
 
@@ -140,7 +140,7 @@ describe("FECs, totals and findings of a control node with campaign tasks", () =
   void [_quota, _budget, _left];
   const fec = {
     ...withoutQuota,
-    fec_id: "explored/00003",
+    fec_id: "generated/00003",
     replicas: 2,
     tasks: { scene_generation: { complete: 2 }, trajectory_generation: { complete: 2, dropped: 1, active: 1 } },
     steps: { scene_generation: { ...coverage, planned: 2, lost: 0, in_flight: 0 }, trajectory_generation: coverage },

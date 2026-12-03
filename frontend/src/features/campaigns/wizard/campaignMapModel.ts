@@ -2,7 +2,7 @@ import type { CatalogClass, CatalogStacks, StepMonitor } from "../../../domain/c
 import type { CampaignStep } from "../../../domain/cluster/schemas";
 import { plural } from "../campaignFormat";
 import { needLabel, type ResourcePlan } from "../resourcePlan";
-import { parseDesignSpaceScope } from "../../../domain/designSpace/designSpaceScope";
+import { parseEdgeCasesScope } from "../../../domain/edgeCases/edgeCasesScope";
 import { isEmptyScopeEntry } from "./configBuilder";
 import { planScope } from "./scopePlan";
 import { CAMPAIGN_STEP_LABELS, CHAIN, inputKindOf, normalizeSteps } from "./stepPlan";
@@ -158,12 +158,12 @@ function monitorFact(monitor: StepMonitor): MapFact {
 
 /**
  * The FECs the input brings (those of the scope and the functional scenarios, or one per item); null while the catalog
- * a pattern needs is not loaded, and for a campaign that explores the design space: its FECs are known only once the
- * exploration ran.
+ * a pattern needs is not loaded, and for a campaign that generates edge cases: its FECs are known only once the
+ * edge case generation ran.
  */
 export function inputFecs(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): number | null {
   const kind = inputKindOf(draft.steps);
-  if (kind === "explored") {
+  if (kind === "generated") {
     return null;
   }
   if (kind !== "catalog_or_scenarios") {
@@ -177,8 +177,8 @@ export function inputFecs(draft: WizardDraft, classes: readonly CatalogClass[] |
 
 function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undefined): MapFact[] {
   const kind = inputKindOf(draft.steps);
-  if (kind === "explored") {
-    return [fact("None: the FECs come from the exploration", "muted")];
+  if (kind === "generated") {
+    return [fact("None: the FECs come from the edge case generation", "muted")];
   }
   if (kind !== "catalog_or_scenarios") {
     const items = draft.input.items;
@@ -211,14 +211,14 @@ function inputFacts(draft: WizardDraft, classes: readonly CatalogClass[] | undef
   return facts;
 }
 
-function explorationFacts(draft: WizardDraft): MapFact[] {
-  const { exploration } = draft;
+function edgeCaseGenerationFacts(draft: WizardDraft): MapFact[] {
+  const { edgeCaseGeneration } = draft;
   const facts: MapFact[] = [];
-  if (exploration.specification.trim().length === 0) {
+  if (edgeCaseGeneration.specification.trim().length === 0) {
     facts.push(fact("No specification yet", "warn"));
   }
-  const { scopes } = exploration;
-  const invalid = scopes.filter((scope) => !parseDesignSpaceScope(scope).ok);
+  const { scopes } = edgeCaseGeneration;
+  const invalid = scopes.filter((scope) => !parseEdgeCasesScope(scope).ok);
   if (invalid.length === 0) {
     facts.push(fact(scopes.length === 1 ? `Scope ${scopes[0].trim()}` : plural(scopes.length, "scope")));
   } else if (scopes.length === 1) {
@@ -226,9 +226,9 @@ function explorationFacts(draft: WizardDraft): MapFact[] {
   } else {
     facts.push(fact(`${invalid.length} of ${scopes.length} scopes not valid`, "warn"));
   }
-  const cap = exploration.maxFecs === null ? "Every FEC" : `At most ${plural(exploration.maxFecs, "FEC")}`;
+  const cap = edgeCaseGeneration.maxFecs === null ? "Every FEC" : `At most ${plural(edgeCaseGeneration.maxFecs, "FEC")}`;
   facts.push(fact(scopes.length > 1 ? `${cap} per scope` : cap, "muted"));
-  const replicas = exploration.replicas ?? 1;
+  const replicas = edgeCaseGeneration.replicas ?? 1;
   if (replicas > 1) {
     facts.push(fact(`${replicas} replicas per scope`));
   }
@@ -273,14 +273,14 @@ function runFacts(run: RunDraft, stacks: CatalogStacks | undefined): MapFact[] {
 
 function reviewFacts(draft: WizardDraft, context: MapContext, steps: readonly CampaignStep[]): MapFact[] {
   const facts = [REVIEW_FACTS[context.review]];
-  // Nothing to plan while the input brings no FEC; an exploration's FECs are counted only once it ran
+  // Nothing to plan while the input brings no FEC; an edge case generation's FECs are counted only once it ran
   if (inputFecs(draft, context.classes) === 0) {
     return facts;
   }
   const campaign = { ...draft, steps: [...steps] };
   const planned = stepTasks(campaign).filter((row) => row.perFec !== null);
   if (planned.length === 0) {
-    facts.push(fact("The FECs are counted by the exploration", "muted"));
+    facts.push(fact("The FECs are counted by the edge case generation", "muted"));
   } else {
     facts.push(fact(`Tasks per ${plannedUnit(campaign)}:`, "muted"), ...planned.map((row) => fact(`${row.perFec} ${row.label.toLowerCase()}`, "muted")));
   }
@@ -358,7 +358,7 @@ function columnsOf(steps: readonly CampaignStep[]): Column[] {
 }
 
 const STAGE_PAGES: Record<Exclude<CampaignStep, "simulation">, WizardStepId> = {
-  design_space_exploration: "exploration",
+  edge_case_generation: "edgeCaseGeneration",
   scene_generation: "scenes",
   trajectory_generation: "trajectories",
 };
@@ -410,7 +410,7 @@ export function buildCampaignMap(draft: WizardDraft, context: MapContext): Campa
       case "stage": {
         const page = STAGE_PAGES[column.step as Exclude<CampaignStep, "simulation">];
         const facts =
-          column.step === "design_space_exploration" ? explorationFacts(draft) : column.step === "scene_generation" ? sceneFacts(draft) : trajectoryFacts(draft, context.stacks);
+          column.step === "edge_case_generation" ? edgeCaseGenerationFacts(draft) : column.step === "scene_generation" ? sceneFacts(draft) : trajectoryFacts(draft, context.stacks);
         cards.push({ id: column.step, kind: "stage", title: CAMPAIGN_STEP_LABELS[column.step], facts, page, problems: context.problems[page], x, y: middle(STAGE_HEIGHT), width: CARD_WIDTH, height: STAGE_HEIGHT });
         connect(column.step);
         feeding = [column.step];

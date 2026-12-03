@@ -37,7 +37,7 @@ function DomainConfigIcon(props: IconProps) {
   );
 }
 
-function DesignSpaceExplorationIcon(props: IconProps) {
+function EdgeCaseGenerationIcon(props: IconProps) {
   return (
     <svg {...iconBaseProps(props)}>
       <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -173,9 +173,9 @@ interface NavEntry<T> {
   Icon: (props: IconProps) => ReactElement;
 }
 
-/** The workbench views in the order of the workflow: explore the design space, generate a scene, plan trajectories, simulate. */
+/** The workbench views in the order of the workflow: generate edge cases, generate a scene, plan trajectories, simulate. */
 const WORKBENCH_ITEMS: NavEntry<WorkbenchView>[] = [
-  { id: "designSpaceExploration", label: "Design Space Exploration", hint: "Find the FECs", Icon: DesignSpaceExplorationIcon },
+  { id: "edgeCaseGeneration", label: "Edge Case Generation", hint: "Find the FECs", Icon: EdgeCaseGenerationIcon },
   { id: "sceneGeneration", label: "Scene Generation", hint: "Create a starting scene", Icon: SceneGenerationIcon },
   { id: "trajectoryGeneration", label: "Trajectory Generation", hint: "Plan the vessel routes", Icon: TrajectoryGenerationIcon },
   { id: "simulation", label: "Simulation", hint: "Watch the scenario play", Icon: SimulationIcon },

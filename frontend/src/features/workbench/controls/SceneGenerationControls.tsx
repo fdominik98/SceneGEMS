@@ -47,10 +47,10 @@ interface SceneGenerationControlsProps {
   onOpenFile: (file: File) => void;
   onExport: () => void;
   onNext: () => void;
-  /** The FEC the design space exploration page would hand over (its selected one, or its first), null when it shows none. */
-  explorationFec?: string | null;
+  /** The FEC the edge case generation page would hand over (its selected one, or its first), null when it shows none. */
+  edgeCaseGenerationFec?: string | null;
   /** Puts that FEC into the specification editor (which clears the selection). */
-  onTakeExploration?: () => void;
+  onTakeEdgeCaseGeneration?: () => void;
 }
 
 /** Why the run waits for its input, for the disabled button's tooltip; null when it has one. */
@@ -163,18 +163,18 @@ export function SceneGenerationControls(props: SceneGenerationControlsProps) {
             Show the specification
           </button>
         ) : null}
-        {props.onTakeExploration ? (
+        {props.onTakeEdgeCaseGeneration ? (
           <button
             type="button"
-            disabled={busy || !props.explorationFec}
+            disabled={busy || !props.edgeCaseGenerationFec}
             title={
-              props.explorationFec
-                ? `Put ${props.explorationFec} of the Design Space Exploration page into the editor${mode === "editor" ? "" : " (this clears the FECs selected)"}`
-                : "The Design Space Exploration page shows no FEC"
+              props.edgeCaseGenerationFec
+                ? `Put ${props.edgeCaseGenerationFec} of the Edge Case Generation page into the editor${mode === "editor" ? "" : " (this clears the FECs selected)"}`
+                : "The Edge Case Generation page shows no FEC"
             }
-            onClick={props.onTakeExploration}
+            onClick={props.onTakeEdgeCaseGeneration}
           >
-            Exploration page
+            Edge case generation page
           </button>
         ) : null}
       </StepRow>

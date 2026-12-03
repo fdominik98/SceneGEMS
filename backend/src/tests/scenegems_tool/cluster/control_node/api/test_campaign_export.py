@@ -115,7 +115,7 @@ def test_a_cell_is_empty_for_none_iso_for_a_time_and_the_wire_string_of_an_enum(
 def test_a_fec_row_has_the_counts_of_each_step_it_plans_and_none_for_the_others():
     coverage = {"planned": 4, "complete": 2, "lost": 1, "in_flight": 1, "cancelled": 0, "not_reached": 0}
     view = {
-        "fec_id": "explored/00003",
+        "fec_id": "generated/00003",
         "state": "partial",
         "state_reason": "2 of 4 planned tasks complete",
         "content_hash": "ab" * 32,
@@ -129,7 +129,7 @@ def test_a_fec_row_has_the_counts_of_each_step_it_plans_and_none_for_the_others(
         "steps": {"trajectory_generation": coverage},
     }
     row = dict(zip(FEC_COLUMNS, fec_row(view)))
-    assert (row["fec_id"], row["state"], row["replicas"], row["found_by"]) == ("explored/00003", "partial", 2, '[{"path":"0.1","task_id":9}]')
+    assert (row["fec_id"], row["state"], row["replicas"], row["found_by"]) == ("generated/00003", "partial", 2, '[{"path":"0.1","task_id":9}]')
     assert [row[f"trajectory_generation_{column}"] for column in ("planned", "complete", "lost", "in_flight", "cancelled", "not_reached")] == [4, 2, 1, 1, 0, 0]
     assert row["scene_generation_planned"] == "" and row["simulation_not_reached"] == ""
     assert dict(zip(FEC_COLUMNS, fec_row({**view, "found_by": None})))["found_by"] == ""
@@ -225,7 +225,7 @@ def test_rule_outcomes_are_one_row_per_relation_rule_and_outcome():
 def test_an_output_is_filed_under_its_fec_path_and_role():
     assert output_file_name("2vessel_0obstacle_scenarios/fec0", "2/1", "trajectory_data", "application/json") == "outputs/2vessel_0obstacle_scenarios/fec0/2/1/trajectory_data.json.gz"
     assert output_file_name("class-a", "2/1/0.3", "state_log", "application/json", repeat_index=1) == "outputs/class-a/2/1/0.3/repeat_1/state_log.json.gz"
-    assert output_file_name("exploration", "0.0", "functional_scenarios:2", "text/plain; charset=utf-8") == "outputs/exploration/0.0/functional_scenarios_2.txt.gz"
+    assert output_file_name("edge_case_generation", "0.0", "functional_scenarios:2", "text/plain; charset=utf-8") == "outputs/edge_case_generation/0.0/functional_scenarios_2.txt.gz"
     assert output_file_name("class-a", "0", "try:0:scene", None) == "outputs/class-a/0/try_0_scene.json.gz"
 
 

@@ -11,7 +11,7 @@ const sidebars: SidebarsConfig = {
       collapsed: false,
       items: [
         'workbench-pages',
-        'design-space-exploration',
+        'edge-case-generation',
         'scene-generation',
         'trajectory-generation',
         'simulation',
@@ -63,7 +63,7 @@ const sidebars: SidebarsConfig = {
       label: 'Subsystems',
       collapsed: false,
       items: [
-        'mqtt-api/design-space-exploration',
+        'mqtt-api/edge-case-generation',
         'mqtt-api/scene-generation',
         'mqtt-api/trajectory-generation',
         'mqtt-api/monitoring',

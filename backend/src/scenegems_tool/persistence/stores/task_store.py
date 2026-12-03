@@ -10,14 +10,14 @@ move_task raises TaskConflict and changes nothing. A final task (complete, dropp
 cancelled) keeps its state; its other fields (progress, the output after retention) may still
 change.
 
-Tasks of a FEC form a tree: a root task (the first step's replica; the exploration's, per scope
+Tasks of a FEC form a tree: a root task (the first step's replica; the edge case generation's, per scope
 and replica) has no parent, every other task the task of the step before that spawned it. The
 path names a task within its FEC (2/1/0.3), so its ancestors are the tasks whose paths are
 prefixes of its path and its descendants those whose paths start with its path and a slash.
 
-A campaign that explores the design space gets classes as each of its exploration tasks completes:
+A campaign that generates edge cases gets classes as each of its edge case generation tasks completes:
 add_classes writes one class per FEC the task found (open when later steps run them, closed at once
-otherwise), each with the exploration task that found it (found_by), and list_explored lists them.
+otherwise), each with the edge case generation task that found it (found_by), and list_generated_fecs lists them.
 
 The outputs of a step (list_task_outputs) are its tasks with what they made and their verdict: a
 scene or trajectory task's own output, a simulation task's first repeat (the run its verdict
@@ -35,12 +35,12 @@ from scenegems_tool.persistence.clock import Clock, utc_now
 from scenegems_tool.persistence.schema import ArtifactRow, CampaignClassRow, CampaignClassState, CampaignTaskRow, PipelineJobRow, PipelineStage, RunRecordRow, TaskState, TaskStep, VerdictRow
 from scenegems_tool.persistence.schema.artifact_tables import require_sha256_hex
 from scenegems_tool.persistence.stores.campaign_records import (
-    EXPLORED_CLASS_PREFIX,
+    GENERATED_CLASS_PREFIX,
     PATH_SEPARATOR,
     ClassCounts,
     ClassRecord,
     ClassSpec,
-    ExploredRecord,
+    GeneratedFecRecord,
     NewTask,
     OutputArtifact,
     TaskOutputRecord,
@@ -57,7 +57,7 @@ COUNT_COLUMN_OF_STATE = {
     TaskState.DROPPED: "dropped_count",
     TaskState.FAILED: "dropped_count",
 }
-STEP_ORDER = tuple(TaskStep)  # the chain: design space exploration, scene generation, trajectory generation, simulation
+STEP_ORDER = tuple(TaskStep)  # the chain: edge case generation, scene generation, trajectory generation, simulation
 TRAJECTORIES_POINTER = "/trajectories"  # where the trajectories are in a trajectory generation's trajectory data
 STATE_LOG_ROLE = "state_log"  # the run record's artifact role of the simulated states
 FIRST_REPEAT = 0  # the repeat of a simulation task its verdict judges
@@ -231,10 +231,10 @@ class TaskStore:
             return [ClassRecord.from_row(row) for row in corrected]
 
     def add_classes(self, campaign_id: str, classes: Sequence[ClassSpec], *, closed_reason: Optional[str] = None, session: Optional[Session] = None) -> List[ClassRecord]:
-        """Adds classes to a campaign that exists: the FECs its design space exploration found.
+        """Adds classes to a campaign that exists: the FECs its edge case generation found.
 
         They are open and take tasks; with closed_reason they are complete at once, for a
-        campaign that runs no step after the exploration. A class id the campaign has
+        campaign that runs no step after the edge case generation. A class id the campaign has
         already violates the primary key.
         """
         for spec in classes:
@@ -522,27 +522,27 @@ class TaskStore:
             query = select(CampaignTaskRow.id, CampaignTaskRow.class_id, CampaignTaskRow.path, CampaignTaskRow.step).where(CampaignTaskRow.campaign_id == campaign_id)
             return {task_id: (class_id, path, step) for task_id, class_id, path, step in scope.execute(query)}
 
-    def list_explored(self, campaign_id: str, limit: Optional[int] = 100, offset: int = 0, *, session: Optional[Session] = None) -> List[ExploredRecord]:
-        """The FECs a design space exploration found, ordered by class id: one row per explored class, with its functional scenario's artifact and found_by."""
+    def list_generated_fecs(self, campaign_id: str, limit: Optional[int] = 100, offset: int = 0, *, session: Optional[Session] = None) -> List[GeneratedFecRecord]:
+        """The FECs an edge case generation found, ordered by class id: one row per generated class, with its functional scenario's artifact and found_by."""
         with session_scope(self._sessions, session) as scope:
             query = (
-                self._explored(select(CampaignClassRow, ArtifactRow.size_bytes, ArtifactRow.kind, ArtifactRow.media_type), campaign_id)
+                self._generated(select(CampaignClassRow, ArtifactRow.size_bytes, ArtifactRow.kind, ArtifactRow.media_type), campaign_id)
                 .outerjoin(ArtifactRow, ArtifactRow.hash == CampaignClassRow.content_hash)
                 .order_by(CampaignClassRow.class_id)
                 .offset(offset)
                 .limit(limit)
             )
-            explored = []
+            generated_fecs = []
             for row, size_bytes, kind, media_type in scope.execute(query.execution_options(populate_existing=True)):
                 record = ClassRecord.from_row(row)
                 artifact = OutputArtifact(sha256=row.content_hash, size_bytes=size_bytes, kind=kind, media_type=media_type)
-                explored.append(ExploredRecord(record=record, artifact=artifact, found_by=record.found_by or ()))
-            return explored
+                generated_fecs.append(GeneratedFecRecord(record=record, artifact=artifact, found_by=record.found_by or ()))
+            return generated_fecs
 
-    def count_explored(self, campaign_id: str, *, session: Optional[Session] = None) -> int:
-        """How many FECs the campaign's design space exploration found."""
+    def count_generated_fecs(self, campaign_id: str, *, session: Optional[Session] = None) -> int:
+        """How many FECs the campaign's edge case generation found."""
         with session_scope(self._sessions, session) as scope:
-            return scope.execute(self._explored(select(func.count()).select_from(CampaignClassRow), campaign_id)).scalar_one()
+            return scope.execute(self._generated(select(func.count()).select_from(CampaignClassRow), campaign_id)).scalar_one()
 
     # Helpers
 
@@ -551,8 +551,8 @@ class TaskStore:
         return and_(CampaignTaskRow.campaign_id == task.campaign_id, CampaignTaskRow.class_id == task.class_id, CampaignTaskRow.path.startswith(task.path + PATH_SEPARATOR, autoescape=True))
 
     @staticmethod
-    def _explored(query, campaign_id: str):
-        return query.where(CampaignClassRow.campaign_id == campaign_id, CampaignClassRow.class_id.startswith(EXPLORED_CLASS_PREFIX, autoescape=True))
+    def _generated(query, campaign_id: str):
+        return query.where(CampaignClassRow.campaign_id == campaign_id, CampaignClassRow.class_id.startswith(GENERATED_CLASS_PREFIX, autoescape=True))
 
     @staticmethod
     def _output_columns(step: TaskStep, tries) -> list:
@@ -595,7 +595,7 @@ class TaskStore:
             artifact = OutputArtifact(sha256=output_hash, size_bytes=values.size_bytes, kind=values.artifact_kind, media_type=values.media_type, pointer=pointer)
         if step == TaskStep.SIMULATION:
             valid, complete = output_hash is not None, values.run_trajectories_complete
-        elif step == TaskStep.DESIGN_SPACE_EXPLORATION:
+        elif step == TaskStep.EDGE_CASE_GENERATION:
             valid, complete = task.state == TaskState.COMPLETE, None
         else:
             valid = output_hash is not None and task.state != TaskState.DROPPED

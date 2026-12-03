@@ -146,16 +146,16 @@ export function sampleMonitorVerdict(overrides: Record<string, unknown> = {}): R
   };
 }
 
-/** An exploration task: scope 1, replica 1, ended when its scope was exhausted. It has no output of its own. */
-export function sampleExplorationTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+/** An edge case generation task: scope 1, replica 1, ended when its scope was exhausted. It has no output of its own. */
+export function sampleEdgeCaseGenerationTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return sampleTaskRow({
     task_id: 4,
-    fec_id: "exploration",
-    step: "design_space_exploration",
+    fec_id: "edge_case_generation",
+    step: "edge_case_generation",
     path: "0.0",
     replica_index: 0,
     scope_index: 0,
-    stage: "explore_design_space",
+    stage: "generate_edge_cases",
     output_artifact: null,
     artifact: null,
     valid: null,

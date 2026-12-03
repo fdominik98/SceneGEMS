@@ -20,7 +20,7 @@ from scenegems_tool.assurance.campaign.campaign_config import CampaignStep, camp
 from scenegems_tool.assurance.pipeline.pipeline_queries import UNFINISHED_JOB_STATES
 from scenegems_tool.assurance.pipeline.stage_graph import FIRST_STAGE_OF_STEP, STEP_OF_STAGE, StageGraph, Step, campaign_step
 from scenegems_tool.persistence.schema import CampaignClassState, TaskState, TryOutcome
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, AssuranceStores, TaskRecord
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, AssuranceStores, TaskRecord
 
 MAIN_STAGE_NAMES = {step: stage.value for step, stage in FIRST_STAGE_OF_STEP.items() if step != CampaignStep.SIMULATION}
 
@@ -92,7 +92,7 @@ def _assert_seeds(config, tasks: List[TaskRecord], by_id) -> None:
 
 def _assert_verdicts(stores: AssuranceStores, graph: StageGraph, campaign_id: str, tasks: List[TaskRecord]) -> None:
     judged = Counter(verdict.task_id for verdict in stores.results.list_verdicts(campaign_id, limit=None))
-    expected = {task.task_id for task in tasks if task.state == TaskState.COMPLETE and task.class_id != EXPLORATION_CLASS_ID and graph.needs_verdict(campaign_step(task.step))}
+    expected = {task.task_id for task in tasks if task.state == TaskState.COMPLETE and task.class_id != EDGE_CASE_GENERATION_CLASS_ID and graph.needs_verdict(campaign_step(task.step))}
     assert set(judged) == expected, "verdicts belong to the complete tasks of judged steps, and every one of them has one"
     assert all(count == 1 for count in judged.values())
 

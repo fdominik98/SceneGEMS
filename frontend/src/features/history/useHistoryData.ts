@@ -147,13 +147,13 @@ export function useTask(campaignId: string, taskId: number) {
 
 export const FINDINGS_POLL_MS = 10_000;
 
-/** The findings of an executed step (never the design space exploration, which has none), read again while the entry runs. */
+/** The findings of an executed step (never the edge case generation, which has none), read again while the entry runs. */
 export function useStepFindings(campaignId: string, step: CampaignStep, running: boolean) {
   const client = useOperatorClient();
   return useQuery({
     queryKey: ["history", client?.baseUrl, "findings", campaignId, step],
     queryFn: ({ signal }) => getFindings(client as OperatorClient, campaignId, step, signal),
-    enabled: client !== null && step !== "design_space_exploration",
+    enabled: client !== null && step !== "edge_case_generation",
     refetchInterval: running ? FINDINGS_POLL_MS : false,
     placeholderData: keepPreviousData,
     retry: retryUnlessUnreachable,

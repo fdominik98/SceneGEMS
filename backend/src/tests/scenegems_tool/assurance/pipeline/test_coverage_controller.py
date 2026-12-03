@@ -139,13 +139,13 @@ def test_an_item_class_runs_its_one_root_once():
     assert plan_root_tasks([replace(item, dropped_count=1)], _roots, {"item/0": 1}, room=5) == []  # never a second run of the same item
 
 
-def test_the_exploration_starts_a_root_per_scope_and_replica_in_its_order():
-    exploration = make_class(replicas=2, class_id="exploration")
+def test_the_edge_case_generation_starts_a_root_per_scope_and_replica_in_its_order():
+    edge_case_generation = make_class(replicas=2, class_id="edge_case_generation")
 
     def roots(record: ClassRecord) -> List[TaskSpec]:
-        return [TaskSpec(CampaignStep.DESIGN_SPACE_EXPLORATION, replica, scope_index=scope) for scope in range(2) for replica in range(record.replicas)]
+        return [TaskSpec(CampaignStep.EDGE_CASE_GENERATION, replica, scope_index=scope) for scope in range(2) for replica in range(record.replicas)]
 
-    planned = plan_root_tasks([exploration], roots, {"exploration": 1}, room=10)
+    planned = plan_root_tasks([edge_case_generation], roots, {"edge_case_generation": 1}, room=10)
     assert [(spec.scope_index, spec.replica_index) for _, spec in planned] == [(0, 1), (1, 0), (1, 1)]
 
 
@@ -168,14 +168,14 @@ def test_a_cap_follows_the_slots_of_the_cluster_and_never_goes_below_the_configs
     assert ClusterCaps(caps).cap(PipelineStage.GENERATE_SCENE) == 16
 
 
-def test_the_exploration_cap_is_raised_to_the_slots_of_the_cluster_too():
-    cluster = ClusterCaps(QueueDepthCaps(), {PipelineStage.EXPLORE_DESIGN_SPACE: 8})
-    assert cluster.cap(PipelineStage.EXPLORE_DESIGN_SPACE) == 8, "explorations of several scopes run on several machines at once"
-    assert Backpressure(cluster, {}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 8
-    assert Backpressure(cluster, {PipelineStage.EXPLORE_DESIGN_SPACE: 6}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 2
+def test_the_edge_case_generation_cap_is_raised_to_the_slots_of_the_cluster_too():
+    cluster = ClusterCaps(QueueDepthCaps(), {PipelineStage.GENERATE_EDGE_CASES: 8})
+    assert cluster.cap(PipelineStage.GENERATE_EDGE_CASES) == 8, "edge case generations of several scopes run on several machines at once"
+    assert Backpressure(cluster, {}, PipelineStage.GENERATE_EDGE_CASES).room_for_new_tasks() == 8
+    assert Backpressure(cluster, {PipelineStage.GENERATE_EDGE_CASES: 6}, PipelineStage.GENERATE_EDGE_CASES).room_for_new_tasks() == 2
     alone = ClusterCaps(QueueDepthCaps())
-    assert alone.cap(PipelineStage.EXPLORE_DESIGN_SPACE) == 1, "without slots the config's cap of one"
-    assert Backpressure(alone, {}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 1
+    assert alone.cap(PipelineStage.GENERATE_EDGE_CASES) == 1, "without slots the config's cap of one"
+    assert Backpressure(alone, {}, PipelineStage.GENERATE_EDGE_CASES).room_for_new_tasks() == 1
 
 
 def test_backpressure_starts_a_task_for_every_free_slot_of_the_first_stage():
@@ -189,13 +189,13 @@ def test_backpressure_starts_a_task_for_every_free_slot_of_the_first_stage():
     assert Backpressure(cluster, {PipelineStage.GENERATE_TRAJECTORIES: 64}).room_for_new_tasks() == 64
 
 
-def test_the_exploration_and_the_other_stages_do_not_hold_each_other_back():
+def test_the_edge_case_generation_and_the_other_stages_do_not_hold_each_other_back():
     caps = QueueDepthCaps(generate_scene=4, simulate=2)
-    queued = {PipelineStage.EXPLORE_DESIGN_SPACE: 1, PipelineStage.SIMULATE: 2}
-    assert Backpressure(caps, queued, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 0, "an exploration task waits for the explorations alone"
+    queued = {PipelineStage.GENERATE_EDGE_CASES: 1, PipelineStage.SIMULATE: 2}
+    assert Backpressure(caps, queued, PipelineStage.GENERATE_EDGE_CASES).room_for_new_tasks() == 0, "an edge case generation task waits for the edge case generations alone"
     assert Backpressure(caps, queued).room_for_new_tasks() == 4, "a scene task waits for the scenes alone"
-    assert Backpressure(caps, {PipelineStage.SIMULATE: 2}, PipelineStage.EXPLORE_DESIGN_SPACE).room_for_new_tasks() == 1
-    assert Backpressure(caps, {PipelineStage.EXPLORE_DESIGN_SPACE: 1}).room_for_new_tasks() == 4
+    assert Backpressure(caps, {PipelineStage.SIMULATE: 2}, PipelineStage.GENERATE_EDGE_CASES).room_for_new_tasks() == 1
+    assert Backpressure(caps, {PipelineStage.GENERATE_EDGE_CASES: 1}).room_for_new_tasks() == 4
 
 
 def test_backpressure_counts_new_tasks_at_the_first_stage():

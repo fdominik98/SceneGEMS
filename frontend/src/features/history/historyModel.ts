@@ -24,7 +24,7 @@ import { formatDuration, plural } from "../campaigns/campaignFormat";
 import { isEncounter, type VesselRole } from "../workbench/monitor/encounterPairs";
 import { WORKBENCH_PAGE_OF_STEP, type WorkbenchTarget } from "../workbench/pages/workbenchTarget";
 import { isFinalState, newerSummary, type ListViewState, type RunInfo, type Tone } from "./campaignModel";
-import { exploredFecId, exploredFecParts, explorationLabel, isExploredFec } from "../../domain/designSpace/explorationResult";
+import { generatedFecId, generatedFecParts, edgeCaseGenerationLabel, isGeneratedFec } from "../../domain/edgeCases/edgeCaseGenerationResult";
 import { splitFailedRule } from "./ruleOutcomes";
 import { formatBytes } from "./task/taskFormat";
 
@@ -42,7 +42,7 @@ export const KIND_LABELS: Record<CampaignKind, string> = {
 export const ORIGIN_LABELS: Record<CampaignOrigin, string> = {
   wizard: "wizard",
   cli: "command line",
-  design_space_exploration: "design space exploration page",
+  edge_case_generation: "edge case generation page",
   scene_generation: "scene generation page",
   trajectory_generation: "trajectory generation page",
   simulation: "simulation page",
@@ -50,7 +50,7 @@ export const ORIGIN_LABELS: Record<CampaignOrigin, string> = {
 };
 
 export const STEP_LABELS: Record<CampaignStep, string> = {
-  design_space_exploration: "Design space exploration",
+  edge_case_generation: "Edge case generation",
   scene_generation: "Scene generation",
   trajectory_generation: "Trajectory generation",
   simulation: "Simulation",
@@ -58,15 +58,15 @@ export const STEP_LABELS: Record<CampaignStep, string> = {
 
 /** What one output of a step is called. */
 export const STEP_OUTPUT_NOUNS: Record<CampaignStep, { one: string; many: string }> = {
-  design_space_exploration: { one: "FEC", many: "FECs" },
+  edge_case_generation: { one: "FEC", many: "FECs" },
   scene_generation: { one: "scene", many: "scenes" },
   trajectory_generation: { one: "trajectory set", many: "trajectory sets" },
   simulation: { one: "run", many: "runs" },
 };
 
-/** The verdict step of each campaign step, as the list row totals name it; the design space exploration has no monitor and no verdicts. */
+/** The verdict step of each campaign step, as the list row totals name it; the edge case generation has no monitor and no verdicts. */
 export const VERDICT_STEP_OF: Record<CampaignStep, VerdictStep | null> = {
-  design_space_exploration: null,
+  edge_case_generation: null,
   scene_generation: "scene",
   trajectory_generation: "trajectories",
   simulation: "simulation",
@@ -87,7 +87,7 @@ export function madeByLabel(origin: CampaignOrigin | null | undefined): string {
   return origin ? `from the ${ORIGIN_LABELS[origin]}` : "origin not recorded";
 }
 
-const WORKBENCH_PAGE_ORIGINS: ReadonlySet<CampaignOrigin> = new Set<CampaignOrigin>(["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"]);
+const WORKBENCH_PAGE_ORIGINS: ReadonlySet<CampaignOrigin> = new Set<CampaignOrigin>(["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"]);
 
 /**
  * What a list row says about the origin beside the kind, or null when the row says it already: a workbench
@@ -302,9 +302,9 @@ export function outputTarget(campaignId: string, row: Pick<TaskRow, "task_id" | 
   };
 }
 
-/** The workbench target of an explored FEC: an exploration task that found it, with the FEC selected under the id it has there. */
-export function exploredFecTarget(campaignId: string, finder: Pick<FecFinder, "task_id" | "path" | "index">): WorkbenchTarget {
-  return { page: "designSpaceExploration", campaignId, taskId: finder.task_id, taskPath: finder.path, step: "design_space_exploration", fecId: exploredFecId(finder.path, finder.index) };
+/** The workbench target of a generated FEC: an edge case generation task that found it, with the FEC selected under the id it has there. */
+export function generatedFecTarget(campaignId: string, finder: Pick<FecFinder, "task_id" | "path" | "index">): WorkbenchTarget {
+  return { page: "edgeCaseGeneration", campaignId, taskId: finder.task_id, taskPath: finder.path, step: "edge_case_generation", fecId: generatedFecId(finder.path, finder.index) };
 }
 
 export interface OutputFlag {
@@ -336,7 +336,7 @@ export function outputProblemFlags(row: Pick<TaskRow, "valid" | "complete">): Ou
 
 /**
  * What a task is called in a step's table: its path counted from 1 ("3 / 1 / run 1"), with its FEC as the
- * detail: a catalog FEC by its name and folder, a scenario given as content, an explored FEC, or the input
+ * detail: a catalog FEC by its name and folder, a scenario given as content, a generated FEC, or the input
  * item a task of a later start stands for.
  */
 export function taskTitle(row: Pick<TaskRow, "fec_id" | "path" | "step">): { title: string; fec: string; detail: string | null } {
@@ -350,9 +350,9 @@ export function taskTitle(row: Pick<TaskRow, "fec_id" | "path" | "step">): { tit
   if (folder === "scenario") {
     return { title, fec: name, detail: "scenario given as content" };
   }
-  const explored = exploredFecParts(row.fec_id);
-  if (explored !== null) {
-    return { title, fec: `FEC ${explored.number}`, detail: explored.exploration ?? "explored" };
+  const generated = generatedFecParts(row.fec_id);
+  if (generated !== null) {
+    return { title, fec: `FEC ${generated.number}`, detail: generated.edgeCaseGeneration ?? "generated" };
   }
   const last = name.lastIndexOf("/");
   return last === -1 ? { title, fec: name, detail: folder || null } : { title, fec: name.slice(last + 1), detail: `${folder}/${name.slice(0, last)}` };
@@ -493,7 +493,7 @@ export function showsMonitorSummary(monitored: boolean | null, rows: readonly Pi
 
 /** What a task was doing when it stopped, in the words of the steps. */
 export const STAGE_LABELS: Record<PipelineStage, string> = {
-  explore_design_space: "design space exploration",
+  generate_edge_cases: "edge case generation",
   generate_scene: "scene generation",
   monitor_scene: "monitoring of the scene",
   generate_trajectories: "trajectory generation",
@@ -550,7 +550,7 @@ export function initialStep(steps: readonly CampaignStep[], remembered: Campaign
   return remembered && steps.includes(remembered) ? remembered : steps[steps.length - 1];
 }
 
-// What the step tables, the exploration tab and the export dialog say
+// What the step tables, the edge case generation tab and the export dialog say
 
 export const TASK_STATE_LABELS: Record<TaskState, string> = {
   active: "in progress",
@@ -586,12 +586,12 @@ export function findingsParts(findings: Findings): string[] {
   return parts;
 }
 
-/** The explored FECs among an entry's FECs, by exploration task and number. */
-export function exploredFecs(fecs: readonly ClassView[]): ClassView[] {
-  return fecs.filter((fec) => isExploredFec(fec.fec_id)).sort((a, b) => a.fec_id.localeCompare(b.fec_id, undefined, { numeric: true }));
+/** The generated FECs among an entry's FECs, by edge case generation task and number. */
+export function generatedFecs(fecs: readonly ClassView[]): ClassView[] {
+  return fecs.filter((fec) => isGeneratedFec(fec.fec_id)).sort((a, b) => a.fec_id.localeCompare(b.fec_id, undefined, { numeric: true }));
 }
 
-/** How many FECs each exploration task found, by task id (an entry explored before 2026-12 counts a FEC for every task that found it). */
+/** How many FECs each edge case generation task found, by task id (an entry from before 2026-12 counts a FEC for every task that found it). */
 export function fecsFoundByTask(fecs: readonly ClassView[]): Map<number, number> {
   const found = new Map<number, number>();
   for (const fec of fecs) {
@@ -602,9 +602,9 @@ export function fecsFoundByTask(fecs: readonly ClassView[]): Map<number, number>
   return found;
 }
 
-/** An exploration task that found a FEC, as people read it: its scope and replica counted from 1. */
+/** An edge case generation task that found a FEC, as people read it: its scope and replica counted from 1. */
 export function finderLabel(finder: Pick<FecFinder, "scope_index" | "replica_index">): string {
-  return explorationLabel(finder.scope_index, finder.replica_index);
+  return edgeCaseGenerationLabel(finder.scope_index, finder.replica_index);
 }
 
 /** What the outputs checkbox says beside it: how many outputs the export would carry and how large they are as stored. */

@@ -40,7 +40,7 @@
         "control_layer/custom",
         "control_layer/none",
         "control_layer/real_vessel",
-        "design_space_exploration",
+        "edge_case_generation",
         "monitoring",
         "scene_generation",
         "simulation_layer/ardupilot_sim",
@@ -52,7 +52,7 @@
     },
     "jobType": {
       "type": "string",
-      "enum": ["design_space_exploration", "scene_generation", "trajectory_generation", "simulation", "monitoring.post_hoc", "calibration.deviation"]
+      "enum": ["edge_case_generation", "scene_generation", "trajectory_generation", "simulation", "monitoring.post_hoc", "calibration.deviation"]
     },
     "workerNodeFields": {
       "type": "object",
@@ -98,7 +98,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "DESIGN_SPACE_EXPLORATION_IMAGE": {"$ref": "#/definitions/image"},
+        "EDGE_CASE_GENERATION_IMAGE": {"$ref": "#/definitions/image"},
         "SCENE_GENERATION_IMAGE": {"$ref": "#/definitions/image"},
         "TRAJECTORY_GENERATION_IMAGE": {"$ref": "#/definitions/image"},
         "MONITORING_IMAGE": {"$ref": "#/definitions/image"},

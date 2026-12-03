@@ -24,7 +24,7 @@ function part(id: string, title: string, overrides: Partial<ArchitectureDocument
 /** The chain as a control node states it: two steps and a supporting part. The sample machine has scene generation and simulation slots only. */
 function chainDocuments(): ArchitectureDocument[] {
   return [
-    part("exploration", "Design space exploration", { step: "Design space exploration", takes: "a specification and a scope", gives: "FECs", job_types: ["design_space_exploration"], combinations: [] }),
+    part("edgeCaseGeneration", "Edge case generation", { step: "Edge case generation", takes: "a specification and a scope", gives: "FECs", job_types: ["edge_case_generation"], combinations: [] }),
     part("stack", "Vessel stack", { step: "Simulation", takes: "trajectories", gives: "a simulated run", job_types: ["simulation"] }),
     part("monitoring", "Monitoring", { role: "support", step: "", takes: "runs", gives: "rule outcomes", job_types: ["scene_generation"], combinations: [] }),
   ];
@@ -81,12 +81,12 @@ describe("the Capabilities section", () => {
     expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("heading", { name: "The chain" })).toBeVisible();
 
-    const exploration = screen.getByRole("article", { name: "Design space exploration" });
-    expect(within(exploration).getByText("a specification and a scope")).toBeVisible();
-    expect(within(exploration).getByText("FECs")).toBeVisible();
-    expect(within(exploration).getByText("the design space exploration job")).toBeVisible();
+    const edgeCaseGeneration = screen.getByRole("article", { name: "Edge case generation" });
+    expect(within(edgeCaseGeneration).getByText("a specification and a scope")).toBeVisible();
+    expect(within(edgeCaseGeneration).getByText("FECs")).toBeVisible();
+    expect(within(edgeCaseGeneration).getByText("the edge case generation job")).toBeVisible();
     // the sample machine has no slot for it
-    expect(await within(exploration).findByText("no machine offers it")).toBeVisible();
+    expect(await within(edgeCaseGeneration).findByText("no machine offers it")).toBeVisible();
 
     // the vessel stack performs the simulation step, and the machine has eight simulation slots
     const simulation = screen.getByRole("article", { name: "Simulation" });

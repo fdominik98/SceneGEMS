@@ -4,7 +4,7 @@ import {
   deleteCampaignPreset,
   getClassContent,
   getClusterDomain,
-  getDesignSpaceDefault,
+  getEdgeCasesDefault,
   getDomainPresets,
   listCampaignPresets,
   matchingPreset,
@@ -91,14 +91,14 @@ describe("matchingPreset", () => {
     expect(matchingPreset(presets, "A: 6\n")).toBeNull();
   });
 
-  it("reads the default design space, and none from a control node that has no route for it", async () => {
+  it("reads the default specification, and none from a control node that has no route for it", async () => {
     const shipped = { specification: "class OS.\n", scope: "TS = 2, StaticObstacle = 0" };
     const { client: operator, calls } = client(() => json(shipped));
-    expect(await getDesignSpaceDefault(operator)).toEqual(shipped);
-    expect(calls[0].url.pathname).toBe("/cluster/catalog/design-space");
+    expect(await getEdgeCasesDefault(operator)).toEqual(shipped);
+    expect(calls[0].url.pathname).toBe("/cluster/catalog/edge-cases");
     const { client: old } = client(() => json({ detail: "Not Found" }, 404));
-    expect(await getDesignSpaceDefault(old)).toBeNull();
+    expect(await getEdgeCasesDefault(old)).toBeNull();
     const { client: broken } = client(() => json({ detail: "boom" }, 500));
-    await expect(getDesignSpaceDefault(broken)).rejects.toThrow();
+    await expect(getEdgeCasesDefault(broken)).rejects.toThrow();
   });
 });

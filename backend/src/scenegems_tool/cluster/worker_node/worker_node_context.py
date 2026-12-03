@@ -20,7 +20,7 @@ from scenegems_tool.vessel_stack.contracts.local_frame import Geofence
 
 # The subsystem a job's own containers are named after (instance_scope.py)
 _JOB_SUBSYSTEMS = {
-    JobType.DESIGN_SPACE_EXPLORATION: Subsystem.DESIGN_SPACE_EXPLORATION,
+    JobType.EDGE_CASE_GENERATION: Subsystem.EDGE_CASE_GENERATION,
     JobType.SCENE_GENERATION: Subsystem.SCENE_GENERATION,
     JobType.TRAJECTORY_GENERATION: Subsystem.TRAJECTORY_GENERATION,
     JobType.SIMULATION: Subsystem.SIMULATION,
@@ -29,7 +29,7 @@ _JOB_SUBSYSTEMS = {
 }
 # The job types each pooled subsystem runs: their slots together size its worker pool, so no kind of work takes another's place.
 _POOL_JOB_TYPES: Dict[Subsystem, Tuple[JobType, ...]] = {
-    Subsystem.DESIGN_SPACE_EXPLORATION: (JobType.DESIGN_SPACE_EXPLORATION,),
+    Subsystem.EDGE_CASE_GENERATION: (JobType.EDGE_CASE_GENERATION,),
     Subsystem.SCENE_GENERATION: (JobType.SCENE_GENERATION,),
     Subsystem.TRAJECTORY_GENERATION: (JobType.TRAJECTORY_GENERATION,),
     Subsystem.MONITORING: (JobType.MONITORING_POST_HOC,),

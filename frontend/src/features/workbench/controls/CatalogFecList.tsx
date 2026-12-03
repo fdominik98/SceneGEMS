@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CatalogClass } from "../../../domain/cluster/campaignApi";
-import { fecRelationSummary } from "../../../domain/designSpace/fecRelations";
-import { FEC_ROW_HEIGHT, visibleRange } from "../designSpace/explorationModel";
+import { fecRelationSummary } from "../../../domain/edgeCases/fecRelations";
+import { FEC_ROW_HEIGHT, visibleRange } from "../edgeCases/edgeCaseGenerationModel";
 import { useCatalogTexts } from "./catalogTexts";
 import { FEC_SELECT_TITLE } from "./settingTips";
 

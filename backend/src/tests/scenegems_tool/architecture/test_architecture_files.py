@@ -12,7 +12,7 @@ from scenegems_tool.architecture.architecture_model import SCHEMA_VERSION, to_pl
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.subsystems.subsystem_spec import MeasuredFacts, parse_measured_facts
 
-DOCUMENT_IDS = ["design_space_exploration", "scene_generation", "trajectory_generation", "vessel_stack", "monitoring"]  # the chain, then what serves it
+DOCUMENT_IDS = ["edge_case_generation", "scene_generation", "trajectory_generation", "vessel_stack", "monitoring"]  # the chain, then what serves it
 
 
 def test_the_catalog_builds_the_five_documents_in_chain_order():
@@ -22,7 +22,7 @@ def test_the_catalog_builds_the_five_documents_in_chain_order():
 def test_every_document_says_its_place_in_the_chain():
     documents = build_architecture_documents()
     assert [(document.role, document.step) for document in documents.values()] == [
-        ("step", "Design space exploration"),
+        ("step", "Edge case generation"),
         ("step", "Scene generation"),
         ("step", "Trajectory generation"),
         ("step", "Simulation"),
@@ -30,7 +30,7 @@ def test_every_document_says_its_place_in_the_chain():
     ]
     assert all(document.takes and document.gives and document.job_types for document in documents.values())
     # every step gives what the next one takes, in the words the page joins them with
-    assert (documents["design_space_exploration"].gives, documents["scene_generation"].takes) == ("FECs", "a FEC")
+    assert (documents["edge_case_generation"].gives, documents["scene_generation"].takes) == ("FECs", "a FEC")
     assert (documents["scene_generation"].gives, documents["trajectory_generation"].takes) == ("a scene", "a scene")
     assert (documents["trajectory_generation"].gives, documents["vessel_stack"].takes) == ("trajectories", "trajectories")
     job_types = {member.value for member in JobType}

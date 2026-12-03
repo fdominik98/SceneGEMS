@@ -13,26 +13,26 @@ scene.
 
 The content comes from the artifact store; these functions take it as bytes.
 
-A campaign that explores the design space starts with one class, exploration: the
-exploration itself, one task per scope and replica (its replicas are the section's, per scope),
-pinned by the hash of its specification and of every scope it explores (explorations_hash; the
+A campaign that generates edge cases starts with one class edge_case_generation: the
+edge case generation itself, one task per scope and replica (its replicas are the section's, per scope),
+pinned by the hash of its specification and of every scope it takes (edge_case_generations_hash; the
 one scope before format 4). Once one of its tasks is complete, each FEC the task found becomes a
-class explored/<scope>.<replica>/<index> (the task's path and the FEC's index in its result, five
-digits; explored_fecs), its content hash the sha256 of its functional scenario artifact, with the
-replicas of the step after the exploration from format 4 on and the quota of the config's
-design_space_exploration section before (explored_replicas), and the exploration task that found
-it (found_by). A FEC several tasks found is a class of each. Campaigns explored before 2026-12 have
-classes explored/<index> instead, merged over their tasks.
+class generated/<scope>.<replica>/<index> (the task's path and the FEC's index in its result, five
+digits; generated_fecs), its content hash the sha256 of its functional scenario artifact, with the
+replicas of the step after the edge case generation from format 4 on and the quota of the config's
+edge_case_generation section before (generated_replicas), and the edge case generation task that found
+it (found_by). A FEC several tasks found is a class of each. Campaigns from before 2026-12 have
+classes generated/<index> instead, merged over their tasks.
 """
 
 import json
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
-from scenegems_tool.assurance.campaign.campaign_config import ITEM_CLASS_PREFIX, CampaignConfig, CampaignStep, DesignSpaceExplorationConfig, FunctionalScenarioInput, InputItem
+from scenegems_tool.assurance.campaign.campaign_config import ITEM_CLASS_PREFIX, CampaignConfig, CampaignStep, EdgeCaseGenerationConfig, FunctionalScenarioInput, InputItem
 from scenegems_tool.assurance.campaign.class_catalog import count_instances
 from scenegems_tool.cluster.protocol.artifacts import json_pointer
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, EXPLORED_CLASS_PREFIX, ClassSpec
-from scenegems_tool.subsystems.design_space_exploration.design_space import explorations_hash
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, GENERATED_CLASS_PREFIX, ClassSpec
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import edge_case_generations_hash
 
 SCENARIO_CLASS_PREFIX = "scenario/"
 SCENE_KEYS = ("best_scene", "scene", "initial_scene")  # where a document keeps its scene (EvaluationData uses best_scene)
@@ -50,36 +50,36 @@ def item_class_id(index: int) -> str:
     return f"{ITEM_CLASS_PREFIX}{index}"
 
 
-def explored_class_id(scope_index: int, replica_index: int, index: int) -> str:
-    """The class of the FEC an exploration task found at index: explored/0.1/00012 for replica 1 of scope 0."""
-    return f"{EXPLORED_CLASS_PREFIX}{scope_index}.{replica_index}/{index:05d}"
+def generated_class_id(scope_index: int, replica_index: int, index: int) -> str:
+    """The class of the FEC an edge case generation task found at index: generated/0.1/00012 for replica 1 of scope 0."""
+    return f"{GENERATED_CLASS_PREFIX}{scope_index}.{replica_index}/{index:05d}"
 
 
-def is_explored_class(class_id: str) -> bool:
-    return class_id.startswith(EXPLORED_CLASS_PREFIX)
+def is_generated_class(class_id: str) -> bool:
+    return class_id.startswith(GENERATED_CLASS_PREFIX)
 
 
-def exploration_class_spec(section: DesignSpaceExplorationConfig) -> ClassSpec:
-    """The class of the exploration itself: the section's replicas per scope (1 before format 4), pinned by every scope it explores."""
-    content_hash = explorations_hash(section.specification, section.explored_scopes)
-    return ClassSpec(class_id=EXPLORATION_CLASS_ID, content_hash=content_hash, vessel_count=0, obstacle_count=0, replicas=int(section.replicas))
+def edge_case_generation_class_spec(section: EdgeCaseGenerationConfig) -> ClassSpec:
+    """The class of the edge case generation itself: the section's replicas per scope (1 before format 4), pinned by every scope it takes."""
+    content_hash = edge_case_generations_hash(section.specification, section.scopes_in_order)
+    return ClassSpec(class_id=EDGE_CASE_GENERATION_CLASS_ID, content_hash=content_hash, vessel_count=0, obstacle_count=0, replicas=int(section.replicas))
 
 
-def explored_replicas(config: CampaignConfig) -> int:
-    """The root tasks an explored FEC starts: the replicas of the step after the exploration from format 4 on, the section's quota before (1 when the campaign only explores)."""
-    section = config.design_space_exploration
+def generated_replicas(config: CampaignConfig) -> int:
+    """The root tasks a generated FEC starts: the replicas of the step after the edge case generation from format 4 on, the section's quota before (1 when the campaign only generates edge cases)."""
+    section = config.edge_case_generation
     if not config.has_step_tries:
         return section.quota if section is not None and section.quota is not None else 1
-    later = [step for step in config.steps if step != CampaignStep.DESIGN_SPACE_EXPLORATION]
+    later = [step for step in config.steps if step != CampaignStep.EDGE_CASE_GENERATION]
     return config.replicas_of(later[0]) if later else 1
 
 
-def explored_class_spec(
+def generated_class_spec(
     scope_index: int, replica_index: int, index: int, sha256: str, vessel_count: int, obstacle_count: int, replicas: int, found_by: Optional[Sequence[Dict[str, Any]]] = None
 ) -> ClassSpec:
-    """The class of an explored FEC, pinned by its functional scenario artifact, with its replicas (explored_replicas) and the exploration task that found it."""
+    """The class of a generated FEC, pinned by its functional scenario artifact, with its replicas (generated_replicas) and the edge case generation task that found it."""
     return ClassSpec(
-        class_id=explored_class_id(scope_index, replica_index, index),
+        class_id=generated_class_id(scope_index, replica_index, index),
         content_hash=sha256,
         vessel_count=vessel_count,
         obstacle_count=obstacle_count,

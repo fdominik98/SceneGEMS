@@ -1,10 +1,10 @@
 """The payload of each pipeline job, from the campaign's config, the task's input and its parent's results.
 
-    design_space_exploration  the config's specification as the problem, the entries of the task's scope,
-                            the cap and the time limit, the exploration task's seed
+    edge_case_generation      the config's specification as the problem, the entries of the task's scope,
+                            the cap and the time limit, the edge case generation task's seed
     scene_generation        a catalog class's content from the catalog (checked against the hash
-                            the campaign pinned), or a functional scenario given as content or an
-                            explored FEC as its
+                            the campaign pinned), or a functional scenario given as content or a
+                            generated FEC as its
                             reference (kind functional_scenario, which the worker node resolves); the
                             domain contents, the scene timeout (CampaignConfig.scene_timeout_s),
                             enforce_low_tcpa, the task seed
@@ -71,7 +71,7 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     stack_with_retired_entry,
     try_seed,
 )
-from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, is_explored_class
+from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, is_generated_class
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.assurance.pipeline.stage_graph import SEED_FIELDS, StageGraph, Step
 from scenegems_tool.cluster.fingerprints.comparison import fingerprints_of
@@ -79,7 +79,7 @@ from scenegems_tool.cluster.fingerprints.components import ComponentId, Simulati
 from scenegems_tool.cluster.protocol.artifacts import ArtifactContent, encode_document, is_reference
 from scenegems_tool.cluster.protocol.jobs import JobRequirements, JobSubmission, JobType
 from scenegems_tool.persistence.schema import MonitorImplementation, TrajectoryGeneratorImplementation
-from scenegems_tool.subsystems.design_space_exploration.design_space import parse_scope
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import parse_scope
 
 TRAJECTORIES_POINTER = "/trajectories"
 
@@ -176,31 +176,31 @@ class PayloadBuilder:
 
     # Payloads
 
-    def design_space_exploration(self, task_seed: int, scope_index: int = 0) -> Dict[str, Any]:
-        """The exploration of the config's specification within one of its scopes (exploration_scopes); the seed fixes the order the FECs are found in.
+    def edge_case_generation(self, task_seed: int, scope_index: int = 0) -> Dict[str, Any]:
+        """The edge case generation of the config's specification within one of its scopes (edge_case_generation_scopes); the seed fixes the order the FECs are found in.
 
         The payload's scopes are the entries of that one scope, as the generator takes them: each
-        exploration task explores the scope of its scope index.
+        edge case generation task runs the scope of its scope index.
         """
-        section = self.config.design_space_exploration
+        section = self.config.edge_case_generation
         if section is None:
-            raise PayloadError("the campaign has no design_space_exploration section")
-        scopes = self.config.exploration_scopes
+            raise PayloadError("the campaign has no edge_case_generation section")
+        scopes = self.config.edge_case_generation_scopes
         if not 0 <= scope_index < len(scopes):
-            raise PayloadError(f"the exploration has {len(scopes)} scopes, no scope {scope_index}")
+            raise PayloadError(f"the edge case generation has {len(scopes)} scopes, no scope {scope_index}")
         payload: Dict[str, Any] = {"problem": section.specification, "scopes": list(parse_scope(scopes[scope_index])), "random_seed": task_seed, "timeout_s": section.timeout_s}
         if section.max_fecs is not None:
             payload["max_models"] = section.max_fecs
         return payload
 
-    def scene_generation(self, class_id: str, content_hash: str, task_seed: int, explored: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-        """A catalog class's content, or the reference of a functional scenario given as content or of an explored FEC (explored, its artifact reference)."""
+    def scene_generation(self, class_id: str, content_hash: str, task_seed: int, generated_fec: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """A catalog class's content, or the reference of a functional scenario given as content or of a generated FEC (generated_fec, its artifact reference)."""
         domain = self.config.domain
         scenario = input_of_class(self.config, class_id)
-        if is_explored_class(class_id):
-            if explored is None or explored.get("sha256") != content_hash:
-                raise PayloadError(f"FEC {class_id} has no functional scenario artifact {content_hash} from the exploration")
-            content: Any = dict(explored)
+        if is_generated_class(class_id):
+            if generated_fec is None or generated_fec.get("sha256") != content_hash:
+                raise PayloadError(f"FEC {class_id} has no functional scenario artifact {content_hash} from the edge case generation")
+            content: Any = dict(generated_fec)
         elif scenario is None:
             content = self.class_content(class_id, content_hash)
         elif isinstance(scenario, FunctionalScenarioInput):

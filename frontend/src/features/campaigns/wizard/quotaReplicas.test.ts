@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { quotasThatCount, replicasOfQuotas, type StatedQuotas } from "./quotaReplicas";
 
-const stated = (overrides: Partial<StatedQuotas> = {}): StatedQuotas => ({ scope: [], scenarios: [], exploration: undefined, ...overrides });
+const stated = (overrides: Partial<StatedQuotas> = {}): StatedQuotas => ({ scope: [], scenarios: [], edgeCaseGeneration: undefined, ...overrides });
 
 describe("quotasThatCount", () => {
   it("takes the scope's and the scenarios' quotas of a campaign that starts with scene generation", () => {
-    const quotas = stated({ scope: [{ named: true, quota: 3 }, { named: true, quota: 5 }], scenarios: [1], exploration: 9 });
+    const quotas = stated({ scope: [{ named: true, quota: 3 }, { named: true, quota: 5 }], scenarios: [1], edgeCaseGeneration: 9 });
     expect(quotasThatCount(["scene_generation", "trajectory_generation"], quotas)).toEqual([3, 5, 1]);
   });
 
@@ -16,10 +16,10 @@ describe("quotasThatCount", () => {
     expect(quotasThatCount(["scene_generation"], stated({ scope: [empty] }))).toEqual([8]);
   });
 
-  it("takes the exploration's quota only while scene generation follows it, and none of a later start", () => {
-    const quotas = stated({ scope: [{ named: true, quota: 3 }], exploration: 4 });
-    expect(quotasThatCount(["design_space_exploration", "scene_generation"], quotas)).toEqual([4]);
-    expect(quotasThatCount(["design_space_exploration"], quotas)).toEqual([]);
+  it("takes the edge case generation's quota only while scene generation follows it, and none of a later start", () => {
+    const quotas = stated({ scope: [{ named: true, quota: 3 }], edgeCaseGeneration: 4 });
+    expect(quotasThatCount(["edge_case_generation", "scene_generation"], quotas)).toEqual([4]);
+    expect(quotasThatCount(["edge_case_generation"], quotas)).toEqual([]);
     expect(quotasThatCount(["trajectory_generation"], quotas)).toEqual([]);
     expect(quotasThatCount(["simulation"], quotas)).toEqual([]);
   });

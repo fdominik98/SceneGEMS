@@ -50,7 +50,7 @@ TRAJECTORY_FAILURES = ("OS_0 - TS_1: rule_13", "OS_0 - TS_2: rule_13", "OS_0 - T
 TRAJECTORY_OUTCOMES = {"OS_0 - TS_1": {"rule_13": {"failed": 40.0}, "rule_16": {"failed": 12.0}}, "OS_0 - TS_2": {"rule_13": {"failed": 30.0}}}
 SCENE, TRAJECTORIES, SIMULATION = TaskStep.SCENE_GENERATION, TaskStep.TRAJECTORY_GENERATION, TaskStep.SIMULATION
 FIRST_STAGES = {
-    TaskStep.DESIGN_SPACE_EXPLORATION: PipelineStage.EXPLORE_DESIGN_SPACE,
+    TaskStep.EDGE_CASE_GENERATION: PipelineStage.GENERATE_EDGE_CASES,
     SCENE: PipelineStage.GENERATE_SCENE,
     TRAJECTORIES: PipelineStage.GENERATE_TRAJECTORIES,
     SIMULATION: PipelineStage.SIMULATE,
@@ -58,10 +58,10 @@ FIRST_STAGES = {
 
 
 def new_root(class_id: str = CLASS_A, replica: int = 0, seed: int = 0, step: TaskStep = SCENE, **fields) -> NewTask:
-    """A root task of a class (scene generation by default); a simulation has run 0 and an exploration scope 0 unless given."""
+    """A root task of a class (scene generation by default); a simulation has run 0 and an edge case generation scope 0 unless given."""
     if step == SIMULATION:
         fields.setdefault("run_index", 0)
-    if step == TaskStep.DESIGN_SPACE_EXPLORATION:
+    if step == TaskStep.EDGE_CASE_GENERATION:
         fields.setdefault("scope_index", 0)
     fields.setdefault("stage", FIRST_STAGES[step])
     return NewTask(class_id=class_id, step=step, replica_index=replica, seed=seed, **fields)

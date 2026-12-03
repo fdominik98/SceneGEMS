@@ -85,12 +85,14 @@ def test_a_pool_whose_deployment_is_gone_is_applied_again_by_the_launcher(k3d_cl
 
 def test_removing_the_worker_nodes_deployment_removes_its_pools(k3d_cluster, k3d_worker_node):
     """The pools are owned by the daemon's Deployment: a worker node removed from the chart takes them with it."""
-    worker_node = k3d_worker_node({JobType.DESIGN_SPACE_EXPLORATION: 1, JobType.MONITORING_POST_HOC: 1})
-    worker_node.components = frozenset({"design_space_exploration", "monitoring"})
+    worker_node = k3d_worker_node({JobType.EDGE_CASE_GENERATION: 1, JobType.MONITORING_POST_HOC: 1})
+    worker_node.components = frozenset({"edge_case_generation", "monitoring"})
     worker_node.start_pools()
-    exploration, monitoring = worker_node.pools.get(Subsystem.DESIGN_SPACE_EXPLORATION), worker_node.pools.get(Subsystem.MONITORING)
+    edge_case_generation, monitoring = worker_node.pools.get(Subsystem.EDGE_CASE_GENERATION), worker_node.pools.get(Subsystem.MONITORING)
     k3d_cluster.wait_for(
-        lambda: exploration.api.read_deployment(exploration.names.deployment) is not None and monitoring.api.read_deployment(monitoring.names.deployment) is not None, 60, "both Deployments applied"
+        lambda: edge_case_generation.api.read_deployment(edge_case_generation.names.deployment) is not None and monitoring.api.read_deployment(monitoring.names.deployment) is not None,
+        60,
+        "both Deployments applied",
     )
     k3d_cluster.kubectl_run("delete", "deployment", f"worker-node-{worker_node.worker_node_id}", "-n", k3d_cluster.namespace)
     selector = label_selector({WORKER_NODE_LABEL: worker_node.worker_node_id}, present=[INSTANCE_LABEL])

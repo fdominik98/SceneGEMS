@@ -1,4 +1,4 @@
-"""The task store on Postgres: a tree of tasks per FEC, their counts, moves, filters, subtrees, the outputs of a step and the explored FECs."""
+"""The task store on Postgres: a tree of tasks per FEC, their counts, moves, filters, subtrees, the outputs of a step and the generated FECs."""
 
 import pytest
 from sqlalchemy import update
@@ -37,7 +37,7 @@ def _chain(stores, campaign):
 
 def test_a_path_names_each_step_by_its_replica_and_its_run_or_scope():
     assert task_path(None, 2) == "2" and task_path("2", 1) == "2/1" and task_path("2/1", 3, 0) == "2/1/0.3"
-    assert task_path(None, 1, 4) == "4.1", "an exploration task: scope 4, replica 1"
+    assert task_path(None, 1, 4) == "4.1", "an edge case generation task: scope 4, replica 1"
     assert path_key("2/1/0.3") == (2, 1, 0, 3) and path_key("10") > path_key("9"), "paths sort by number, not by text"
 
 
@@ -206,19 +206,19 @@ def test_a_class_closes_partial_with_its_reason(stores, campaign):
 
 def test_added_classes_are_open_take_tasks_and_keep_their_finders(stores, campaign):
     found_by = [{"task_id": 1, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": 2}]
-    spec = make_class_spec("explored/00000", replicas=2)
+    spec = make_class_spec("generated/00000", replicas=2)
     (added,) = stores.tasks.add_classes(campaign.campaign_id, [type(spec)(**{**spec.__dict__, "found_by": found_by})])
-    assert (added.class_id, added.state, added.replicas, list(added.found_by)) == ("explored/00000", CampaignClassState.OPEN, 2, found_by)
+    assert (added.class_id, added.state, added.replicas, list(added.found_by)) == ("generated/00000", CampaignClassState.OPEN, 2, found_by)
     assert stores.tasks.get_class(campaign.campaign_id, CLASS_A).found_by is None
-    _roots(stores, campaign, "explored/00000", replicas=(0, 1))
-    assert _counts(stores, campaign.campaign_id, "explored/00000") == ClassCounts(in_flight=2)
+    _roots(stores, campaign, "generated/00000", replicas=(0, 1))
+    assert _counts(stores, campaign.campaign_id, "generated/00000") == ClassCounts(in_flight=2)
 
 
 def test_classes_added_closed_are_complete_at_once_and_take_no_task(stores, campaign):
-    (added,) = stores.tasks.add_classes(campaign.campaign_id, [make_class_spec("explored/00000")], closed_reason="the campaign runs no step after the exploration")
-    assert (added.state, added.state_reason) == (CampaignClassState.COMPLETE, "the campaign runs no step after the exploration") and added.finished_at is not None
+    (added,) = stores.tasks.add_classes(campaign.campaign_id, [make_class_spec("generated/00000")], closed_reason="the campaign runs no step after the edge case generation")
+    assert (added.state, added.state_reason) == (CampaignClassState.COMPLETE, "the campaign runs no step after the edge case generation") and added.finished_at is not None
     with pytest.raises(ClassStateConflict):
-        _roots(stores, campaign, "explored/00000")
+        _roots(stores, campaign, "generated/00000")
 
 
 # Listing and counting
@@ -339,35 +339,35 @@ def test_count_task_outputs_takes_the_filters_of_list_task_outputs(stores, step_
     assert len(stores.tasks.list_task_outputs(campaign_id, SCENE, limit=1, offset=1)) == 1
 
 
-# Explored FECs
+# Generated FECs
 
 
-def test_the_explored_fecs_are_listed_in_index_order_with_their_artifact_and_finders(stores, campaign):
+def test_the_generated_fecs_are_listed_in_index_order_with_their_artifact_and_finders(stores, campaign):
     texts = [b"OS(os).\nTS(ts1).\n", b"OS(os).\nTS(ts1).\nTS(ts2).\n"]
     specs = []
     for index, text in enumerate(texts):
         sha = sha256_of(text.decode("utf-8"))
         stores.artifacts.insert_if_absent(sha, "functional_scenario", len(text), "text/plain; charset=utf-8")
-        spec = make_class_spec(f"explored/0.0/{index:05d}", replicas=1, vessels=2 + index)
+        spec = make_class_spec(f"generated/0.0/{index:05d}", replicas=1, vessels=2 + index)
         specs.append(type(spec)(**{**spec.__dict__, "content_hash": sha, "found_by": [{"task_id": 9, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": index}]}))
-    assert stores.tasks.list_explored(campaign.campaign_id) == [] and stores.tasks.count_explored(campaign.campaign_id) == 0
+    assert stores.tasks.list_generated_fecs(campaign.campaign_id) == [] and stores.tasks.count_generated_fecs(campaign.campaign_id) == 0
     stores.tasks.add_classes(campaign.campaign_id, specs)
-    explored = stores.tasks.list_explored(campaign.campaign_id)
-    assert [(entry.record.class_id, entry.record.vessel_count, entry.artifact.kind, entry.artifact.size_bytes) for entry in explored] == [
-        ("explored/0.0/00000", 2, "functional_scenario", len(texts[0])),
-        ("explored/0.0/00001", 3, "functional_scenario", len(texts[1])),
+    generated_fecs = stores.tasks.list_generated_fecs(campaign.campaign_id)
+    assert [(entry.record.class_id, entry.record.vessel_count, entry.artifact.kind, entry.artifact.size_bytes) for entry in generated_fecs] == [
+        ("generated/0.0/00000", 2, "functional_scenario", len(texts[0])),
+        ("generated/0.0/00001", 3, "functional_scenario", len(texts[1])),
     ]
-    assert [entry.found_by[0]["index"] for entry in explored] == [0, 1]
-    assert stores.tasks.count_explored(campaign.campaign_id) == 2
-    assert [entry.record.class_id for entry in stores.tasks.list_explored(campaign.campaign_id, limit=1, offset=1)] == ["explored/0.0/00001"]
+    assert [entry.found_by[0]["index"] for entry in generated_fecs] == [0, 1]
+    assert stores.tasks.count_generated_fecs(campaign.campaign_id) == 2
+    assert [entry.record.class_id for entry in stores.tasks.list_generated_fecs(campaign.campaign_id, limit=1, offset=1)] == ["generated/0.0/00001"]
 
 
-def test_the_exploration_tasks_are_the_outputs_of_their_own_step_alone(stores, campaign):
-    stores.tasks.add_classes(campaign.campaign_id, [make_class_spec("exploration", replicas=1, vessels=0)])
-    (exploration,) = stores.tasks.create_tasks(campaign.campaign_id, [new_root("exploration", 0, step=TaskStep.DESIGN_SPACE_EXPLORATION)])
-    assert exploration.path == "0.0" and exploration.scope_index == 0
-    (row,) = stores.tasks.list_task_outputs(campaign.campaign_id, TaskStep.DESIGN_SPACE_EXPLORATION)
-    assert (row.task.task_id, row.valid, row.artifact) == (exploration.task_id, False, None), "valid once complete"
+def test_the_edge_case_generation_tasks_are_the_outputs_of_their_own_step_alone(stores, campaign):
+    stores.tasks.add_classes(campaign.campaign_id, [make_class_spec("edge_case_generation", replicas=1, vessels=0)])
+    (edge_case_generation,) = stores.tasks.create_tasks(campaign.campaign_id, [new_root("edge_case_generation", 0, step=TaskStep.EDGE_CASE_GENERATION)])
+    assert edge_case_generation.path == "0.0" and edge_case_generation.scope_index == 0
+    (row,) = stores.tasks.list_task_outputs(campaign.campaign_id, TaskStep.EDGE_CASE_GENERATION)
+    assert (row.task.task_id, row.valid, row.artifact) == (edge_case_generation.task_id, False, None), "valid once complete"
     assert stores.tasks.list_task_outputs(campaign.campaign_id, SCENE) == []
 
 

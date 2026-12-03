@@ -121,39 +121,39 @@ describe("Input for a start with scene generation", () => {
     expect(screen.getByRole("heading", { name: "Functional scenarios" })).toBeVisible();
   });
 
-  describe("from the FECs a design space exploration of Campaign History found", () => {
-    const exploration = campaignRowSchema.parse(sampleWorkbenchRow({ campaign_id: "x1", name: "Two vessels", steps: ["design_space_exploration"] }));
-    const empty = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "x2", name: "Nothing found", steps: ["design_space_exploration", "scene_generation"] }));
+  describe("from the FECs an edge case generation of Campaign History found", () => {
+    const edgeCaseGeneration = campaignRowSchema.parse(sampleWorkbenchRow({ campaign_id: "x1", name: "Two vessels", steps: ["edge_case_generation"] }));
+    const empty = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "x2", name: "Nothing found", steps: ["edge_case_generation", "scene_generation"] }));
     const scenes = campaignRowSchema.parse(sampleCampaignRow({ campaign_id: "c1", name: "Head-on scenes" }));
-    // The FECs of the exploring entry: the exploration's own class, and the two FECs its task found
+    // The FECs of the edge case entry: the edge case generation's own class, and the two FECs its task found
     const fecs: ClassView[] = [
-      classViewSchema.parse(sampleClass({ fec_id: "exploration", state: "complete", vessel_count: 0 })),
-      classViewSchema.parse(sampleClass({ fec_id: "explored/00000", state: "complete", content_hash: "a".repeat(64) })),
-      classViewSchema.parse(sampleClass({ fec_id: "explored/00001", state: "complete", content_hash: "b".repeat(64), vessel_count: 3, obstacle_count: 1 })),
+      classViewSchema.parse(sampleClass({ fec_id: "edge_case_generation", state: "complete", vessel_count: 0 })),
+      classViewSchema.parse(sampleClass({ fec_id: "generated/00000", state: "complete", content_hash: "a".repeat(64) })),
+      classViewSchema.parse(sampleClass({ fec_id: "generated/00001", state: "complete", content_hash: "b".repeat(64), vessel_count: 3, obstacle_count: 1 })),
     ];
-    const explorationAlone = [classViewSchema.parse(sampleClass({ fec_id: "exploration", state: "partial", vessel_count: 0 }))];
+    const edgeCaseGenerationAlone = [classViewSchema.parse(sampleClass({ fec_id: "edge_case_generation", state: "partial", vessel_count: 0 }))];
 
-    function explorations() {
-      mocks.listHistory.mockResolvedValue({ items: [exploration, empty, scenes], total: 3 });
-      mocks.client.listClasses.mockImplementation(async (id: string) => (id === "x1" ? { items: fecs, total: fecs.length } : { items: explorationAlone, total: 1 }));
+    function edgeCaseGenerations() {
+      mocks.listHistory.mockResolvedValue({ items: [edgeCaseGeneration, empty, scenes], total: 3 });
+      mocks.client.listClasses.mockImplementation(async (id: string) => (id === "x1" ? { items: fecs, total: fecs.length } : { items: edgeCaseGenerationAlone, total: 1 }));
     }
 
-    it("lists only the entries that explored, with their FECs, and adds a FEC as a functional scenario with its source", async () => {
-      explorations();
+    it("lists only the entries that generated, with their FECs, and adds a FEC as a functional scenario with its source", async () => {
+      edgeCaseGenerations();
       const { latest, user } = setup(() => undefined);
       const dialog = await openHistory(user);
       expect(within(dialog).getByRole("heading", { name: "FECs from Campaign History" })).toBeVisible();
       expect(await within(dialog).findByText("Two vessels")).toBeVisible();
-      // The entry without the exploration has no FECs to offer
+      // The entry without the edge case generation has no FECs to offer
       expect(within(dialog).queryByText("Head-on scenes")).not.toBeInTheDocument();
-      // An exploration that found nothing is listed but cannot be chosen
+      // An edge case generation that found nothing is listed but cannot be chosen
       await waitFor(() => expect(within(dialog).getByRole("button", { name: "Choose Nothing found" })).toBeDisabled());
       expect(within(dialog).getByText("none yet")).toBeVisible();
       expect(await within(dialog).findByText("2 FECs")).toBeVisible();
 
       await user.click(within(dialog).getByRole("button", { name: "Choose Two vessels" }));
-      expect(await within(dialog).findByText("2 outputs in design space exploration")).toBeVisible();
-      // The FECs come from the entry's FECs, not from its exploration tasks: a FEC several tasks found is one FEC
+      expect(await within(dialog).findByText("2 outputs in edge case generation")).toBeVisible();
+      // The FECs come from the entry's FECs, not from its edge case generation tasks: a FEC several tasks found is one FEC
       expect(mocks.client.listClasses).toHaveBeenCalledWith("x1", expect.anything());
       expect(mocks.listStepTasks).not.toHaveBeenCalled();
       const second = within(dialog).getByRole("row", { name: /FEC 1 3 1/ });
@@ -164,7 +164,7 @@ describe("Input for a start with scene generation", () => {
       expect(latest().input.scenarios[0]).toMatchObject({
         name: "Two vessels FEC 0",
         ref: { sha256: "a".repeat(64), kind: "functional_scenario" },
-        source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00000" },
+        source: { campaign_id: "x1", entry: "Two vessels", fec_id: "generated/00000" },
         uploadedAt: null,
       });
       expect(within(dialog).getByRole("button", { name: "Added FEC 0" })).toBeDisabled();
@@ -191,7 +191,7 @@ describe("Input for a start with scene generation", () => {
             name: "b",
             ref: { sha256: "a".repeat(64), size_bytes: 3, kind: "functional_scenario" },
             uploadedAt: null,
-            source: { campaign_id: "x1", entry: "X", fec_id: "explored/00000" },
+            source: { campaign_id: "x1", entry: "X", fec_id: "generated/00000" },
           },
         ];
       });

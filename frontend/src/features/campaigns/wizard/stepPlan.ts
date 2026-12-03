@@ -10,7 +10,7 @@ import type { WizardStepId } from "./wizardState";
 export const CHAIN: readonly CampaignStep[] = CAMPAIGN_STEPS;
 
 export const CAMPAIGN_STEP_LABELS: Record<CampaignStep, string> = {
-  design_space_exploration: "Design space exploration",
+  edge_case_generation: "Edge case generation",
   scene_generation: "Scene generation",
   trajectory_generation: "Trajectory generation",
   simulation: "Simulation",
@@ -18,7 +18,7 @@ export const CAMPAIGN_STEP_LABELS: Record<CampaignStep, string> = {
 
 /** What each step produces, in the words the Steps step uses. */
 export const CAMPAIGN_STEP_OUTPUTS: Record<CampaignStep, string> = {
-  design_space_exploration: "FECs",
+  edge_case_generation: "FECs",
   scene_generation: "scenes",
   trajectory_generation: "trajectories",
   simulation: "simulated runs",
@@ -33,7 +33,7 @@ export function stepRange(first: CampaignStep, last: CampaignStep): CampaignStep
 
 /**
  * The steps as the config states them: only known steps, once each, in chain order; when none is
- * left, the chain a config without steps runs (without the design space exploration).
+ * left, the chain a config without steps runs (without the edge case generation).
  */
 export function normalizeSteps(steps: readonly unknown[] | undefined): CampaignStep[] {
   const chosen = CHAIN.filter((step) => steps?.includes(step));
@@ -60,8 +60,8 @@ export function runsStep(steps: readonly CampaignStep[], step: CampaignStep): bo
 /** The wizard steps a campaign with these steps goes through, in order. Steps not run hide their own pages. */
 export function visibleWizardSteps(steps: readonly CampaignStep[]): WizardStepId[] {
   const shown: WizardStepId[] = ["steps", "input", "domain"];
-  if (runsStep(steps, "design_space_exploration")) {
-    shown.push("exploration");
+  if (runsStep(steps, "edge_case_generation")) {
+    shown.push("edgeCaseGeneration");
   }
   if (runsStep(steps, "scene_generation")) {
     shown.push("scenes");
@@ -76,13 +76,13 @@ export function visibleWizardSteps(steps: readonly CampaignStep[]): WizardStepId
   return shown;
 }
 
-/** What the first step takes as input; the design space exploration takes none (its FECs come from the exploration). */
-export type InputKind = "explored" | "catalog_or_scenarios" | "scenes" | "trajectories";
+/** What the first step takes as input; the edge case generation takes none (its FECs come from the edge case generation). */
+export type InputKind = "generated" | "catalog_or_scenarios" | "scenes" | "trajectories";
 
 export function inputKindOf(steps: readonly CampaignStep[]): InputKind {
   switch (firstStep(steps)) {
-    case "design_space_exploration":
-      return "explored";
+    case "edge_case_generation":
+      return "generated";
     case "scene_generation":
       return "catalog_or_scenarios";
     case "trajectory_generation":
@@ -105,13 +105,13 @@ export function itemKindsFor(steps: readonly CampaignStep[]): readonly string[] 
 }
 
 /**
- * The steps of Campaign History whose outputs fit the first step as input: the FECs a design space exploration
+ * The steps of Campaign History whose outputs fit the first step as input: the FECs an edge case generation
  * found for scene generation (as functional scenarios), scenes for trajectory generation, trajectories for simulation.
  */
 export function sourceStepsFor(steps: readonly CampaignStep[]): CampaignStep[] {
   switch (inputKindOf(steps)) {
     case "catalog_or_scenarios":
-      return ["design_space_exploration"];
+      return ["edge_case_generation"];
     case "scenes":
       return ["scene_generation"];
     case "trajectories":

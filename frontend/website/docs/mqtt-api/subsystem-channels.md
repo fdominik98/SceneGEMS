@@ -257,7 +257,7 @@ Progress of a running task. Not every subsystem reports progress; the page of a 
 ```json
 {
   "stamp": 1794650478.02,
-  "task_sender": "design-space-exploration-subsystem-1",
+  "task_sender": "edge-case-generation-subsystem-1",
   "task-uuid": "1a2b3c4d-5e6f-4789-9abc-def012345678",
   "request-id": "job-51aa0c3d-1",
   "status": "running",

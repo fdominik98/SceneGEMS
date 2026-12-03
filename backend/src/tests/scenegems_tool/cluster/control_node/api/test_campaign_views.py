@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from scenegems_tool.cluster.control_node.api.campaign_views import campaign_detail_view, class_view, config_timeout_s, coverage_of_steps, execution_view, planned_tasks
 from scenegems_tool.persistence.schema import CampaignActualState, CampaignClassState, CampaignDesiredState, TaskState, TaskStep
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, EXPLORED_CLASS_PREFIX, CampaignRecord, ClassCoverage, ClassRecord
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, GENERATED_CLASS_PREFIX, CampaignRecord, ClassCoverage, ClassRecord
 from scenegems_tool.persistence.stores.job_executions import ExecutionOutcome, JobExecution
 
 AT = datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc)
@@ -39,11 +39,11 @@ def test_the_totals_sum_the_fecs_and_their_verdicts_over_every_run():
     assert view["fecs"] == classes and view["name"] == "moos planner"
 
 
-def test_the_totals_leave_out_the_class_of_the_design_space_exploration_which_stays_listed():
-    # The campaign in which every scenario task failed or dropped: its one complete task was the exploration's
-    exploration = fec(EXPLORATION_CLASS_ID, "complete", replicas=1, complete=1)
-    explored = [fec(f"{EXPLORED_CLASS_PREFIX}{index:05d}", "partial", replicas=1, dropped=1) for index in range(28)]
-    view = campaign_detail_view(CAMPAIGN, [exploration, *explored])
+def test_the_totals_leave_out_the_class_of_the_edge_case_generation_which_stays_listed():
+    # The campaign in which every scenario task failed or dropped: its one complete task was the edge case generation's
+    edge_case_generation = fec(EDGE_CASE_GENERATION_CLASS_ID, "complete", replicas=1, complete=1)
+    generated_fecs = [fec(f"{GENERATED_CLASS_PREFIX}{index:05d}", "partial", replicas=1, dropped=1) for index in range(28)]
+    view = campaign_detail_view(CAMPAIGN, [edge_case_generation, *generated_fecs])
     assert view["totals"] == {
         "fecs": 28,
         "fecs_open": 0,
@@ -56,11 +56,11 @@ def test_the_totals_leave_out_the_class_of_the_design_space_exploration_which_st
         "in_flight": 0,
         "verdicts": {},
     }
-    assert [entry["fec_id"] for entry in view["fecs"]][0] == EXPLORATION_CLASS_ID and len(view["fecs"]) == 29
+    assert [entry["fec_id"] for entry in view["fecs"]][0] == EDGE_CASE_GENERATION_CLASS_ID and len(view["fecs"]) == 29
 
 
-def test_an_entry_that_is_still_exploring_has_no_fec_and_no_task_to_count():
-    view = campaign_detail_view(CAMPAIGN, [fec(EXPLORATION_CLASS_ID, replicas=1, in_flight=1)])
+def test_an_entry_that_is_still_edge_case_has_no_fec_and_no_task_to_count():
+    view = campaign_detail_view(CAMPAIGN, [fec(EDGE_CASE_GENERATION_CLASS_ID, replicas=1, in_flight=1)])
     assert (view["totals"]["fecs"], view["totals"]["replicas"], view["totals"]["in_flight"]) == (0, 0, 0)
 
 
@@ -93,12 +93,12 @@ def test_a_first_simulation_plans_its_replicas_per_run_config_and_a_partial_chai
     assert planned_tasks(generation_only, 1, "2vessel_0obstacle_scenarios/fec0") == {"scene_generation": 1, "trajectory_generation": 2}
 
 
-def test_the_exploration_plans_its_replicas_per_scope_and_an_explored_fec_starts_at_the_next_step():
-    exploring = {"format": 4, "steps": ["design_space_exploration", "scene_generation"], "design_space_exploration": {"scopes": ["TS = 1", "TS = 2", "TS = 3"]}, "scene_generation": {"replicas": 2}}
-    assert planned_tasks(exploring, 2, EXPLORATION_CLASS_ID) == {"design_space_exploration": 6}
-    assert planned_tasks(exploring, 2, f"{EXPLORED_CLASS_PREFIX}00000") == {"scene_generation": 2}
-    one_scope = {"format": 3, "steps": ["design_space_exploration"], "design_space_exploration": {"scope": "TS = 1"}}
-    assert planned_tasks(one_scope, 1, EXPLORATION_CLASS_ID) == {"design_space_exploration": 1}
+def test_the_edge_case_generation_plans_its_replicas_per_scope_and_a_generated_fec_starts_at_the_next_step():
+    edge_case_campaign = {"format": 4, "steps": ["edge_case_generation", "scene_generation"], "edge_case_generation": {"scopes": ["TS = 1", "TS = 2", "TS = 3"]}, "scene_generation": {"replicas": 2}}
+    assert planned_tasks(edge_case_campaign, 2, EDGE_CASE_GENERATION_CLASS_ID) == {"edge_case_generation": 6}
+    assert planned_tasks(edge_case_campaign, 2, f"{GENERATED_CLASS_PREFIX}00000") == {"scene_generation": 2}
+    one_scope = {"format": 3, "steps": ["edge_case_generation"], "edge_case_generation": {"scope": "TS = 1"}}
+    assert planned_tasks(one_scope, 1, EDGE_CASE_GENERATION_CLASS_ID) == {"edge_case_generation": 1}
 
 
 def test_the_coverage_of_a_step_counts_lost_in_flight_cancelled_and_not_reached_tasks():
@@ -114,9 +114,9 @@ def test_the_coverage_of_a_step_counts_lost_in_flight_cancelled_and_not_reached_
 
 def test_a_fec_view_has_its_replicas_tasks_steps_and_finders():
     found_by = ({"task_id": 4, "path": "0.1", "scope_index": 0, "replica_index": 1, "index": 2},)
-    record = ClassRecord("c1", f"{EXPLORED_CLASS_PREFIX}00000", "ab" * 32, 2, 0, 2, 1, 0, 1, CampaignClassState.OPEN, None, AT, AT, None, found_by=found_by)
+    record = ClassRecord("c1", f"{GENERATED_CLASS_PREFIX}00000", "ab" * 32, 2, 0, 2, 1, 0, 1, CampaignClassState.OPEN, None, AT, AT, None, found_by=found_by)
     coverage = ClassCoverage(record.class_id, CampaignClassState.OPEN, 2, 1, 0, 1, {}, tasks={TaskStep.SCENE_GENERATION: {TaskState.COMPLETE: 1, TaskState.ACTIVE: 1}})
-    config = {"format": 4, "steps": ["design_space_exploration", "scene_generation"], "scene_generation": {"replicas": 2}}
+    config = {"format": 4, "steps": ["edge_case_generation", "scene_generation"], "scene_generation": {"replicas": 2}}
     view = class_view(record, coverage, config)
     assert (view["replicas"], view["complete"], view["in_flight"]) == (2, 1, 1)
     assert view["tasks"] == {"scene_generation": {"complete": 1, "active": 1}}
@@ -131,8 +131,8 @@ def test_a_fec_view_has_its_replicas_tasks_steps_and_finders():
 def test_the_time_limit_of_a_step_is_read_from_the_stored_config():
     old = {"domain": {"scene_generation_timeout_s": 60}, "trajectories": {"timeout_s": 1800}, "execution": {"runs": [{}]}}
     assert (config_timeout_s(old, "scene_generation"), config_timeout_s(old, "trajectory_generation"), config_timeout_s(old, "simulation")) == (60, 1800, None)
-    new = {"format": 4, "scene_generation": {"timeout_s": 45}, "design_space_exploration": {"timeout_s": 600.0}, "execution": {"timeout_s": 300}}
-    assert (config_timeout_s(new, "scene_generation"), config_timeout_s(new, "design_space_exploration"), config_timeout_s(new, "simulation")) == (45, 600.0, 300)
+    new = {"format": 4, "scene_generation": {"timeout_s": 45}, "edge_case_generation": {"timeout_s": 600.0}, "execution": {"timeout_s": 300}}
+    assert (config_timeout_s(new, "scene_generation"), config_timeout_s(new, "edge_case_generation"), config_timeout_s(new, "simulation")) == (45, 600.0, 300)
     assert config_timeout_s({}, "scene_generation") is None and config_timeout_s({"format": 4}, "trajectory_generation") is None
 
 

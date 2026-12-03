@@ -93,18 +93,18 @@ export function useSystemStatus(): SystemStatus {
     [operatorUrl, ofCluster, nodes.loaded, nodes.unreachable, nodes.error, nodes.workerNodes]
   );
 
-  const designSpaceExploration = useStep("designSpaceExploration");
+  const edgeCaseGeneration = useStep("edgeCaseGeneration");
   const sceneGeneration = useStep("sceneGeneration");
   const trajectoryGeneration = useStep("trajectoryGeneration");
   const simulation = useStep("simulation");
   const steps = useMemo(() => {
     const marks: SystemStatus["steps"] = {};
-    if (designSpaceExploration) marks.designSpaceExploration = designSpaceExploration;
+    if (edgeCaseGeneration) marks.edgeCaseGeneration = edgeCaseGeneration;
     if (sceneGeneration) marks.sceneGeneration = sceneGeneration;
     if (trajectoryGeneration) marks.trajectoryGeneration = trajectoryGeneration;
     if (simulation) marks.simulation = simulation;
     return marks;
-  }, [designSpaceExploration, sceneGeneration, trajectoryGeneration, simulation]);
+  }, [edgeCaseGeneration, sceneGeneration, trajectoryGeneration, simulation]);
 
   const runningEntries = useRunningEntries(operatorUrl);
   return useMemo(() => ({ cluster, steps, runningEntries }), [cluster, steps, runningEntries]);

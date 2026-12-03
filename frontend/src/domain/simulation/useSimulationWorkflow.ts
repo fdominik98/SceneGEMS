@@ -14,7 +14,7 @@ import { useWorkbenchCluster } from "../../features/workbench/cluster/useWorkben
 import {
   WorkbenchJobDriver,
   type BatchSceneRow,
-  type ExplorationEntryRequest,
+  type EdgeCaseGenerationEntryRequest,
   type SceneEntryRequest,
   type TrajectoryEntryRequest,
 } from "../../features/workbench/cluster/workbenchJobDriver";
@@ -92,7 +92,7 @@ export function setupRequestOf(run: LoadedRun) {
 }
 
 /**
- * The workbench's backend: design space exploration, scene generation, trajectory generation,
+ * The workbench's backend: edge case generation, scene generation, trajectory generation,
  * simulation and monitoring run as jobs on the active cluster's worker nodes (`WorkbenchJobDriver`).
  * The gateway WebSocket of the cluster's control node only loads scenario files, generates vessel
  * models and lists the stack options and the vessel model presets of the loaded scenario: it runs
@@ -568,11 +568,11 @@ export function useSimulationWorkflow() {
     operatorUrl: workbenchCluster.operatorUrl,
     /** The active cluster's operator client (Campaign History for the pages' inputs), null without one. */
     operatorClient: workbenchCluster.cluster?.client ?? null,
-    /** Explores the design space as a workbench entry; the page follows the job and then shows the explored FECs. */
-    exploreDesignSpace: (request: ExplorationEntryRequest) => {
-      void driver.exploreDesignSpace(request);
+    /** Generates edge cases as a workbench entry; the page follows the job and then shows the generated FECs. */
+    generateEdgeCases: (request: EdgeCaseGenerationEntryRequest) => {
+      void driver.generateEdgeCases(request);
     },
-    stopDesignSpaceExploration: () => driver.stopExploration(true),
+    stopEdgeCaseGeneration: () => driver.stopEdgeCaseGeneration(true),
     /** The selected scenarios as one batch entry; resolves when every row's case ended. */
     generateBatch: (rows: BatchSceneRow[], input: Omit<SceneGenerationInput, "functionalScenarioContent">) => driver.generateBatch(rows, input),
     /** One scene as a workbench entry, shown on the scene page as it arrives; resolves with its outcome. */

@@ -1,7 +1,7 @@
 import type { ClassView, RunRecord, Verdict } from "../../../domain/cluster/schemas";
 import type { OutputVerdict, TaskRow } from "../../../domain/cluster/historyApi";
-import { isExplorationFec } from "../../../domain/designSpace/explorationResult";
-import { readProblem } from "../../../domain/designSpace/problemModel";
+import { isEdgeCaseGenerationFec } from "../../../domain/edgeCases/edgeCaseGenerationResult";
+import { readProblem } from "../../../domain/edgeCases/problemModel";
 import { failedRuleEntry, isOwnShip, ruleName, ruleSubject } from "../ruleFilter";
 
 /** What the analytics of a campaign compare: its FECs in groups, its tasks, its runs and the rules of its monitor results. */
@@ -149,7 +149,7 @@ export function groupFecs(fecs: readonly ClassView[], encounters: ReadonlyMap<st
   };
   let unknown = 0;
   for (const fec of fecs) {
-    if (isExplorationFec(fec.fec_id)) {
+    if (isEdgeCaseGenerationFec(fec.fec_id)) {
       continue;
     }
     if (by === "vessels") {

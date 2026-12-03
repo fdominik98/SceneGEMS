@@ -561,10 +561,10 @@ def test_verdicts_of_nothing():
 
 
 def test_tasks_and_findings_need_a_known_step():
-    for argv in (["tasks", CAMPAIGN, "--step", "scene"], ["findings", CAMPAIGN], ["findings", CAMPAIGN, "--step", "design_space_exploration"], ["outputs", CAMPAIGN, "--step", "simulation"]):
+    for argv in (["tasks", CAMPAIGN, "--step", "scene"], ["findings", CAMPAIGN], ["findings", CAMPAIGN, "--step", "edge_case_generation"], ["outputs", CAMPAIGN, "--step", "simulation"]):
         with pytest.raises(SystemExit):
             build_parser().parse_args(argv)
-    assert build_parser().parse_args(["tasks", CAMPAIGN, "--step", "design_space_exploration"]).step == "design_space_exploration"
+    assert build_parser().parse_args(["tasks", CAMPAIGN, "--step", "edge_case_generation"]).step == "edge_case_generation"
     assert build_parser().parse_args(["tasks", CAMPAIGN]).step is None  # without a step: every task
 
 

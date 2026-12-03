@@ -1,7 +1,7 @@
 """Validation of a campaign config against the class catalog, the artifact store and the vessel stack resolver.
 
 A config is accepted only as a whole: the input must match the first step it runs (none for
-a design space exploration, whose FECs come from the exploration; catalog
+an edge case generation, whose FECs come from the edge case generation; catalog
 classes or functional scenarios given as content for scene generation, scene items for
 trajectory generation, trajectory items for simulation), every scope entry must name
 classes the catalog has (a pattern must match at least one), no class may be named by two
@@ -14,10 +14,10 @@ The result carries what creating the campaign needs: the config as JSON and its 
 the classes with their pinned content hashes and replicas: catalog classes in scope order, then
 the functional scenarios given as content, then the items. A class's replicas (its root tasks) are
 its entry's quota before config format 4 (an item's 1) and the first step's replicas from format 4
-on (campaign_inputs.class_replicas). The exploration class is pinned by every scope of the
-exploration. tasks_planned counts the tasks each step plans over the classes (tasks_of_fec: a
+on (campaign_inputs.class_replicas). The edge case generation class is pinned by every scope of the
+edge case generation. tasks_planned counts the tasks each step plans over the classes (tasks_of_fec: a
 FEC's roots and, per task of a step, the next step's replicas, per run config for the simulation);
-a FEC may plan at most MAX_TASKS_PER_FEC, an explored FEC as the step after the exploration plans
+a FEC may plan at most MAX_TASKS_PER_FEC, a generated FEC as the step after the edge case generation plans
 it. A run whose stack is exact (deterministic) warns about simulation replicas, which repeat the
 same run there.
 """
@@ -39,10 +39,10 @@ from scenegems_tool.assurance.campaign.campaign_config import (
     RunConfig,
     StackConfig,
 )
-from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, class_replicas, exploration_class_spec, explored_replicas, item_class_spec, scenario_class_spec
+from scenegems_tool.assurance.campaign.campaign_inputs import InputContentError, class_replicas, edge_case_generation_class_spec, generated_replicas, item_class_spec, scenario_class_spec
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner import OWN_SHIP_ASV_SYSTEMS
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, ClassSpec
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, ClassSpec
 from scenegems_tool.vessel_stack.asv_system.moos_ivp.moos_ivp_specs import MOOS_IVP_MAVLINK_LOCKSTEP
 from scenegems_tool.vessel_stack.asv_system.replay.replay_specs import REPLAY_MAVLINK_LOCKSTEP
 from scenegems_tool.vessel_stack.asv_system.usv_navigation.usv_navigation_specs import USV_NAVIGATION_MAVLINK_LOCKSTEP
@@ -85,25 +85,27 @@ class ValidatedCampaign:
     config: CampaignConfig
     config_json: Dict
     config_hash: str
-    classes: Tuple[ClassSpec, ...]  # catalog classes in scope order (each once), then scenario classes, then item classes; the exploration class alone for a campaign that explores
+    classes: Tuple[
+        ClassSpec, ...
+    ]  # catalog classes in scope order (each once), then scenario classes, then item classes; the edge case generation class alone for a campaign that generates edge cases
     runs: Tuple[RunStacks, ...]  # empty when the campaign does not simulate
 
     @property
     def tasks_planned(self) -> Dict[CampaignStep, int]:
-        """The tasks each step plans over the classes once every task succeeds; an exploring campaign's explored FECs are not known yet, so its later steps plan none here."""
+        """The tasks each step plans over the classes once every task succeeds; an edge case campaign's generated FECs are not known yet, so its later steps plan none here."""
         planned: Dict[CampaignStep, int] = {}
         for spec in self.classes:
-            for step, count in tasks_of_fec(self.config, spec.replicas, spec.class_id == EXPLORATION_CLASS_ID).items():
+            for step, count in tasks_of_fec(self.config, spec.replicas, spec.class_id == EDGE_CASE_GENERATION_CLASS_ID).items():
                 planned[step] = planned.get(step, 0) + count
         return planned
 
 
-def tasks_of_fec(config: CampaignConfig, replicas: int, exploration: bool = False) -> Dict[CampaignStep, int]:
-    """The tasks one FEC plans per step, in chain order: its roots (replicas; per scope for the exploration class, per run config for a first simulation) and, per task of a step, the next step's replicas (per run config for the simulation)."""
+def tasks_of_fec(config: CampaignConfig, replicas: int, edge_case_generation: bool = False) -> Dict[CampaignStep, int]:
+    """The tasks one FEC plans per step, in chain order: its roots (replicas; per scope for the edge case generation class, per run config for a first simulation) and, per task of a step, the next step's replicas (per run config for the simulation)."""
     runs = len(config.execution.runs) if config.runs_step(CampaignStep.SIMULATION) else 0
-    if exploration:
-        return {CampaignStep.DESIGN_SPACE_EXPLORATION: replicas * max(1, len(config.exploration_scopes))}
-    steps = [step for step in config.steps if step != CampaignStep.DESIGN_SPACE_EXPLORATION]
+    if edge_case_generation:
+        return {CampaignStep.EDGE_CASE_GENERATION: replicas * max(1, len(config.edge_case_generation_scopes))}
+    steps = [step for step in config.steps if step != CampaignStep.EDGE_CASE_GENERATION]
     planned: Dict[CampaignStep, int] = {}
     count = 0
     for position, step in enumerate(steps):
@@ -114,13 +116,13 @@ def tasks_of_fec(config: CampaignConfig, replicas: int, exploration: bool = Fals
 
 
 def _check_task_limits(config: CampaignConfig, classes: Tuple[ClassSpec, ...]) -> List[str]:
-    """No FEC plans more than MAX_TASKS_PER_FEC tasks; for an exploring campaign, each explored FEC as the step after the exploration plans it."""
+    """No FEC plans more than MAX_TASKS_PER_FEC tasks; for an edge case campaign, each generated FEC as the step after the edge case generation plans it."""
     reasons = []
-    sizes = {spec.class_id: (spec.replicas, False) for spec in classes if spec.class_id != EXPLORATION_CLASS_ID}
-    if config.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION and len(config.steps) > 1:
-        sizes["each explored FEC"] = (explored_replicas(config), False)
-    for name, (replicas, exploration) in sizes.items():
-        planned = tasks_of_fec(config, replicas, exploration)
+    sizes = {spec.class_id: (spec.replicas, False) for spec in classes if spec.class_id != EDGE_CASE_GENERATION_CLASS_ID}
+    if config.first_step == CampaignStep.EDGE_CASE_GENERATION and len(config.steps) > 1:
+        sizes["each generated FEC"] = (generated_replicas(config), False)
+    for name, (replicas, edge_case_generation) in sizes.items():
+        planned = tasks_of_fec(config, replicas, edge_case_generation)
         total = sum(planned.values())
         if total > MAX_TASKS_PER_FEC:
             shape = " + ".join(f"{count} {step.value.replace('_', ' ')}" for step, count in planned.items())
@@ -263,22 +265,22 @@ def resolve_scope(config: CampaignConfig, catalog: ClassCatalog) -> Tuple[Tuple[
     return tuple(spec for _, spec in chosen.values()), reasons
 
 
-def _check_exploration_input(config: CampaignConfig) -> List[str]:
-    """A campaign that starts with the design space exploration names no FECs and no input: they come from the exploration."""
+def _check_edge_case_generation_input(config: CampaignConfig) -> List[str]:
+    """A campaign that starts with the edge case generation names no FECs and no input: they come from the edge case generation."""
     reasons = []
     if config.scope:
-        reasons.append("scope: a campaign that starts with design_space_exploration takes its FECs from the exploration, not from the catalog")
+        reasons.append("scope: a campaign that starts with edge_case_generation takes its FECs from the edge case generation, not from the catalog")
     if config.input.functional_scenarios or config.input.items:
-        reasons.append("input: a campaign that starts with design_space_exploration takes its FECs from the exploration, not functional scenarios or items")
+        reasons.append("input: a campaign that starts with edge_case_generation takes its FECs from the edge case generation, not functional scenarios or items")
     return reasons
 
 
 def check_input(config: CampaignConfig) -> List[str]:
-    """The input matches the first step: none for a design space exploration, catalog classes or functional scenarios for scene generation, items of the right kind after it."""
+    """The input matches the first step: none for an edge case generation, catalog classes or functional scenarios for scene generation, items of the right kind after it."""
     first, reasons = config.first_step, []
     scenarios, items = config.input.functional_scenarios, config.input.items
-    if first == CampaignStep.DESIGN_SPACE_EXPLORATION:
-        return _check_exploration_input(config)
+    if first == CampaignStep.EDGE_CASE_GENERATION:
+        return _check_edge_case_generation_input(config)
     if first == CampaignStep.SCENE_GENERATION:
         if not config.scope and not scenarios:
             reasons.append("input: a campaign that starts with scene_generation needs scope entries or input.functional_scenarios")
@@ -352,8 +354,8 @@ def validate_campaign_config(
             if resolved is not None:
                 runs.append(resolved)
     classes = scope_classes + input_classes
-    if config.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION:
-        classes = (exploration_class_spec(config.design_space_exploration),)  # the explored FECs join when the exploration has run
+    if config.first_step == CampaignStep.EDGE_CASE_GENERATION:
+        classes = (edge_case_generation_class_spec(config.edge_case_generation),)  # the generated FECs join when the edge case generation has run
     reasons += _check_task_limits(config, classes)
     if reasons:
         raise CampaignConfigRejected(reasons)

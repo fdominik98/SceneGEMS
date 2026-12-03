@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { listHistory, pathLabel } from "../../../domain/cluster/historyApi";
 import { describeOperatorError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import { IMPLIED_STEPS, type CampaignRow, type CampaignStep } from "../../../domain/cluster/schemas";
-import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
+import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { formatDateTime, plural } from "../campaignFormat";
 import { listPickable, type PickableOutput } from "./historyOutputs";
 import { outputProblem } from "./inputItems";
@@ -20,7 +20,7 @@ export const BULK_CAP = 1000;
 
 /** What an entry's outputs of a step are called in the count of the entry list. */
 const COUNT_NOUNS: Record<CampaignStep, [string, string]> = {
-  design_space_exploration: ["FEC", "FECs"],
+  edge_case_generation: ["FEC", "FECs"],
   scene_generation: ["scene", "scenes"],
   trajectory_generation: ["planned", "planned"],
   simulation: ["recorded", "recorded"],
@@ -201,7 +201,7 @@ function OutputList({
   const total = query.data?.total ?? 0;
   const rows = query.data?.items ?? [];
   const pages = Math.max(1, Math.ceil(total / OUTPUTS_PER_PAGE));
-  const explored = step === "design_space_exploration";
+  const generated = step === "edge_case_generation";
 
   const addPage = () => {
     const added = onPick(entry, step, rows);
@@ -269,7 +269,7 @@ function OutputList({
             <div className="camp-table-wrap wiz-history-scroll">
               <table className="camp-table camp-table--dense">
                 <thead>
-                  {explored ? (
+                  {generated ? (
                     <tr>
                       <th>FEC</th>
                       <th>Vessels</th>
@@ -292,16 +292,16 @@ function OutputList({
                     const problem = outputProblem(row, kinds);
                     const added = isAdded(entry, step, row);
                     const task = row.path === null ? "" : pathLabel(row.path, row.step);
-                    const what = explored ? exploredFecLabel(row.fec_id) : `task ${task} of ${row.fec_id}`;
+                    const what = generated ? generatedFecLabel(row.fec_id) : `task ${task} of ${row.fec_id}`;
                     const button = (
                       <button type="button" disabled={problem !== null || added} aria-label={`${added ? "Added" : "Add"} ${what}`} title={problem ?? undefined} onClick={() => onPick(entry, step, [row])}>
                         {added ? "Added" : "Add"}
                       </button>
                     );
-                    if (explored) {
+                    if (generated) {
                       return (
                         <tr key={row.fec_id}>
-                          <td title={row.fec_id}>{exploredFecLabel(row.fec_id)}</td>
+                          <td title={row.fec_id}>{generatedFecLabel(row.fec_id)}</td>
                           <td className="camp-num">{row.vessel_count ?? "?"}</td>
                           <td className="camp-num">{row.obstacle_count ?? "?"}</td>
                           <td>{button}</td>

@@ -9,7 +9,7 @@ describe("entry labels", () => {
     expect(taskLabel("2/1", "trajectory_generation", entry)).toBe("task 3 / 2 of entry 512039de");
     expect(taskLabel("2/1/0.0", "simulation", entry)).toBe("task 3 / 2 / run 1 of entry 512039de");
     expect(taskLabel("0/0/1.3", "simulation", entry)).toBe("task 1 / 1 / run 2, replica 4 of entry 512039de");
-    expect(taskLabel("1.0", "design_space_exploration", entry)).toBe("task scope 2, replica 1 of entry 512039de");
+    expect(taskLabel("1.0", "edge_case_generation", entry)).toBe("task scope 2, replica 1 of entry 512039de");
     expect(taskLabel("0.2", "simulation", entry)).toBe("task run 1, replica 3 of entry 512039de");
   });
 });

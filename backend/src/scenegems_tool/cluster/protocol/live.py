@@ -190,7 +190,7 @@ class JobChanged(LiveModel):
 
 
 class InstanceKind(str, Enum):
-    DESIGN_SPACE_EXPLORATION = "design_space_exploration"
+    EDGE_CASE_GENERATION = "edge_case_generation"
     SCENE_GENERATION = "scene_generation"
     TRAJECTORY_GENERATION = "trajectory_generation"
     SIMULATION = "simulation"
@@ -198,7 +198,7 @@ class InstanceKind(str, Enum):
 
 
 JOB_INSTANCE_KINDS: Dict[JobType, InstanceKind] = {
-    JobType.DESIGN_SPACE_EXPLORATION: InstanceKind.DESIGN_SPACE_EXPLORATION,
+    JobType.EDGE_CASE_GENERATION: InstanceKind.EDGE_CASE_GENERATION,
     JobType.SCENE_GENERATION: InstanceKind.SCENE_GENERATION,
     JobType.TRAJECTORY_GENERATION: InstanceKind.TRAJECTORY_GENERATION,
     JobType.SIMULATION: InstanceKind.SIMULATION,

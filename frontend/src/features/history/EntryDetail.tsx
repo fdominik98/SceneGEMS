@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { describeOperatorError } from "../../domain/cluster/operatorApi";
-import { isExplorationFec } from "../../domain/designSpace/explorationResult";
+import { isEdgeCaseGenerationFec } from "../../domain/edgeCases/edgeCaseGenerationResult";
 import type { CampaignDetail as CampaignDetailView, CampaignStep } from "../../domain/cluster/schemas";
 import { formatDateTime, plural, runDuration } from "../campaigns/campaignFormat";
 import { baseSeed, campaignProgress, isFinalState, NOT_STARTED_HINT, runInfos, stepMonitored, stepTotalDetail, stepTotals } from "./campaignModel";
@@ -13,7 +13,7 @@ import { CoverageTable } from "./CoverageTable";
 import { DeleteEntry } from "./DeleteEntry";
 import { EntrySection } from "./EntrySection";
 import { EventsFeed } from "./EventsFeed";
-import { ExploredFecOutputs } from "./ExploredFecOutputs";
+import { GeneratedFecOutputs } from "./GeneratedFecOutputs";
 import { ExportDialog } from "./ExportDialog";
 import { FailureReasons } from "./FailureReasons";
 import { entryKind, entrySteps, initialStep, KIND_LABELS, originLabel, STEP_LABELS, stepsRangeLabel } from "./historyModel";
@@ -192,8 +192,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
   const isCampaign = kind === "campaign";
   const final = isFinalState(detail.actual_state);
   const madeFrom = detail.made_from ?? [];
-  // The exploration counts as an entry of its own among the FECs; its tasks are in its tile and its step
-  const fecs = detail.fecs.filter((fec) => !isExplorationFec(fec.fec_id));
+  // The edge case generation counts as an entry of its own among the FECs; its tasks are in its tile and its step
+  const fecs = detail.fecs.filter((fec) => !isEdgeCaseGenerationFec(fec.fec_id));
   // A campaign's config can start a new campaign in the wizard; a workbench run is run again on its workbench page
   const stored = config.data;
   const currentConfig = stored?.versions.find((version) => version.version === stored.current_version);
@@ -256,8 +256,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
         <div className="history-steps">
           <StepTabs steps={steps} step={step} onSelect={onStep} />
           <div id="history-step-panel" role="tabpanel" aria-labelledby={`history-tab-${step}`}>
-            {step === "design_space_exploration" ? (
-              <ExploredFecOutputs key={step} campaignId={campaignId} fecs={detail.fecs} running={!final} onOpenTask={onOpenTask} />
+            {step === "edge_case_generation" ? (
+              <GeneratedFecOutputs key={step} campaignId={campaignId} fecs={detail.fecs} running={!final} onOpenTask={onOpenTask} />
             ) : (
               <StepOutputs key={step} campaignId={campaignId} step={step} running={!final} monitored={stepMonitored(config.data, step)} runs={runs} onOpenEntry={onOpenEntry} onOpenTask={onOpenTask} />
             )}
@@ -276,7 +276,7 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
       )}
       {isCampaign && fecs.length > 0 && (
         <EntrySection name="coverage" title="Coverage per FEC" hint={plural(fecs.length, "FEC")}>
-          <CoverageTable classes={fecs} runNames={names} steps={steps.filter((entry) => entry !== "design_space_exploration")} ended={final} />
+          <CoverageTable classes={fecs} runNames={names} steps={steps.filter((entry) => entry !== "edge_case_generation")} ended={final} />
         </EntrySection>
       )}
       <EntrySection name="machine-use" title="Machine use" hint="CPU, memory, disk and slots of the worker nodes over the run">
@@ -296,8 +296,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
             <dd>
               {detail.input && detail.input.item_count > 0
                 ? `${plural(detail.input.item_count, "item")} for ${STEP_LABELS[detail.input.first_step].toLowerCase()}`
-                : steps[0] === "design_space_exploration"
-                  ? "the FECs of the design space exploration"
+                : steps[0] === "edge_case_generation"
+                  ? "the FECs of the edge case generation"
                   : steps[0] === "scene_generation"
                     ? "catalog FECs or scenarios"
                     : "not reported"}

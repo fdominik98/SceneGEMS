@@ -2,16 +2,16 @@
 
 Sections:
     format          1 (the default), 2, 3 or 4
-    steps           format 2: the consecutive part of the chain design_space_exploration, scene_generation,
+    steps           format 2: the consecutive part of the chain edge_case_generation, scene_generation,
                     trajectory_generation, simulation the campaign runs, in chain order; the last three by default
-    design_space_exploration  the first step's input, required when the campaign runs it: the specification (the
+    edge_case_generation      the first step's input, required when the campaign runs it: the specification (the
                     metamodel and the well-formedness constraints, the first part of a FEC specification; the one
-                    of backend/assets/design_space/ when left out) and the
-                    scope (from format 4 on 1 to MAX_EXPLORATION_SCOPES independent scopes and the replicas
+                    of backend/assets/edge_cases/ when left out) and the
+                    scope (from format 4 on 1 to MAX_EDGE_CASE_GENERATION_SCOPES independent scopes and the replicas
                     of each), a cap on the FECs, the time limit, before format 4 the quota every FEC it finds
                     gets, and a failure budget (before format 4 every FEC's it finds, from format 4 on the
-                    exploration's own); such a campaign names no scope and no input, its FECs come from the
-                    exploration
+                    edge case generation's own); such a campaign names no scope and no input, its FECs come from the
+                    edge case generation
     scope           FECs, functional equivalence classes (catalog ids or folder patterns), each entry,
                     before format 4, with a quota (the cases the FEC starts) and a failure budget that
                     nothing reads any more (it kept a FEC replacing lost cases); formats 3 and 4 list
@@ -46,7 +46,7 @@ config hashes the same from a Windows and a Linux checkout.
 A format 1 config is the full chain with the fields it always had: it takes none of the
 format 2 fields, and its JSON (and so its hash) leaves them out, so a campaign created
 before format 2 keeps its stored hash. Sections of steps a campaign does not run are kept
-but not used; the design_space_exploration section is left out of the JSON of a config that
+but not used; the edge_case_generation section is left out of the JSON of a config that
 has none, so the configs stored before the step existed keep their hashes too. Format 3 is format 2 with a scope entry's FECs under fecs instead of
 classes; formats 1 and 2 keep the name classes in their JSON, so their hashes stay.
 
@@ -55,7 +55,7 @@ starts over in the same case, up to failure_budget new tries, each with the step
 monitor and calibration tasks of a step use its budget with their own timeouts. A case whose
 last try fails is not replaced, so format 4 takes no failure budget of a scope entry or of a
 functional scenario, and the scene generation timeout moves from the domain to
-scene_generation.timeout_s; the exploration's failure_budget is its own new tries. Formats 1 to
+scene_generation.timeout_s; the edge case generation's failure_budget is its own new tries. Formats 1 to
 3 refuse the new fields and leave them out of their JSON, so their hashes stay; each of their
 jobs has LEGACY_MAX_ATTEMPTS attempts with the same seed instead (CampaignConfig.max_attempts).
 
@@ -63,24 +63,24 @@ Format 4 also gives each step a number of replicas (1 to MAX_REPLICAS, DEFAULT_R
 out) instead of the quota of a FEC: each replica is a task of its own, with its own seed and its
 own tries under the step's failure budget, independent of its siblings, so replicas may run on
 different worker nodes. The first step's replicas are counted per FEC (per item, per scope of the
-exploration), a later step's per finished task of the step before: a campaign with scene
+edge case generation), a later step's per finished task of the step before: a campaign with scene
 generation 2, trajectories 3 and execution 4 plans 2 x 3 x 4 runs of every run config per FEC. A
 monitor or a calibration judges the task it belongs to and has no replicas. So format 4 takes no
-quota (of a scope entry, a functional scenario or the exploration), no single exploration scope
-(design_space_exploration.scopes instead), no max_cases (policy.stop.max_tasks, counting the
+quota (of a scope entry, a functional scenario or the edge case generation), no single edge case generation scope
+(edge_case_generation.scopes instead), no max_cases (policy.stop.max_tasks, counting the
 tasks of the first step, instead) and no case_id of an item's source (task_id instead); it leaves
 them out of its JSON. Formats 1 to 3 refuse the replicas, scopes, max_tasks and task_id and leave
 them out of their JSON. A stored campaign of formats 1 to 3 reads as a chain: its first step's
 replicas are each FEC's quota (CampaignConfig.first_step_replicas is None), every later step has
 one (CampaignConfig.replicas_of). Until the task engine replaces cases, a format 4 campaign runs
 on cases: each FEC starts its first step's replicas as cases, the replicas of the later steps are
-not used yet, and an exploring campaign explores its first scope.
+not used yet, and an edge case campaign runs its first scope.
 
 The campaign seed (policy.seed) is the base the case seeds count up from: case k of a class
 gets the campaign seed + k, an item's one case the campaign seed + its item number
 (case_seed). Every step of a case uses its case seed: scene generation, trajectory
 generation and every run, unless the run fixes its own seed (RunConfig.seed_for). A new try of a
-generation step (exploration, scene, trajectories) counts its seed up by TRY_SEED_STRIDE per try
+generation step (edge case generation, scene, trajectories) counts its seed up by TRY_SEED_STRIDE per try
 (try_seed); a run and a monitor keep theirs.
 
 Replica r of a first step has the seed case k = r has (case_seed). Replica j of a later step counts
@@ -117,9 +117,9 @@ from scenegems_tool.cluster.worker_node.jobs.simulation_runners.kinematic_runner
 from scenegems_tool.cluster.worker_node.jobs.trajectory_generation_job import PARAM_KEYS, without_retired_params
 from scenegems_tool.persistence.canonical_json import canonical_json_sha256
 from scenegems_tool.persistence.schema import MonitorImplementation, PipelineStage, StepKind, TrajectoryGeneratorImplementation
-from scenegems_tool.subsystems.design_space_exploration.design_space import ScopeError, default_specification
-from scenegems_tool.subsystems.design_space_exploration.design_space import normalize_newlines as normalize_specification
-from scenegems_tool.subsystems.design_space_exploration.design_space import parse_scope
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import ScopeError, default_specification
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import normalize_newlines as normalize_specification
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import parse_scope
 from scenegems_tool.subsystems.trajectory_generation.trajectory_generation_types import TrajectoryGenerationParams
 
 CONFIG_FORMAT = 1  # the format of a config that names none
@@ -148,21 +148,21 @@ class ConfigModel(BaseModel):
 class CampaignStep(str, Enum):
     """The steps of the chain, in chain order."""
 
-    DESIGN_SPACE_EXPLORATION = "design_space_exploration"
+    EDGE_CASE_GENERATION = "edge_case_generation"
     SCENE_GENERATION = "scene_generation"
     TRAJECTORY_GENERATION = "trajectory_generation"
     SIMULATION = "simulation"
 
     @property
     def step_kind(self) -> StepKind:
-        """The step as verdicts and outputs name it; the design space exploration has none (its outputs are FECs, which no verdict judges)."""
-        if self == CampaignStep.DESIGN_SPACE_EXPLORATION:
-            raise ValueError("the design space exploration has no verdict step")
+        """The step as verdicts and outputs name it; the edge case generation has none (its outputs are FECs, which no verdict judges)."""
+        if self == CampaignStep.EDGE_CASE_GENERATION:
+            raise ValueError("the edge case generation has no verdict step")
         return {CampaignStep.SCENE_GENERATION: StepKind.SCENE, CampaignStep.TRAJECTORY_GENERATION: StepKind.TRAJECTORIES, CampaignStep.SIMULATION: StepKind.SIMULATION}[self]
 
 
 CHAIN = tuple(CampaignStep)
-# The steps of a config that names none: the chain as it was before the design space exploration, which a config asks for by name
+# The steps of a config that names none: the chain as it was before the edge case generation, which a config asks for by name
 DEFAULT_STEPS = (CampaignStep.SCENE_GENERATION, CampaignStep.TRAJECTORY_GENERATION, CampaignStep.SIMULATION)
 
 
@@ -232,7 +232,7 @@ MAX_REPLICAS = 100  # the most replicas a step may have: per FEC for the first s
 DEFAULT_REPLICAS = 1  # a step's replicas when left out, and every step's before format 4 but the first (whose replicas are each FEC's quota)
 # Replica j of a later step counts its seed up from its parent's by j x the step's stride; first-step replicas take case seeds (case_seed)
 REPLICA_SEED_STRIDE: Dict[CampaignStep, int] = {CampaignStep.TRAJECTORY_GENERATION: 100, CampaignStep.SIMULATION: 10_000}
-MAX_EXPLORATION_SCOPES = 20  # the most independent scopes a campaign's design space exploration may have
+MAX_EDGE_CASE_GENERATION_SCOPES = 20  # the most independent scopes a campaign's edge case generation may have
 _REPLICA_COUNT: TypeAdapter[int] = TypeAdapter(Annotated[int, Field(ge=1, le=MAX_REPLICAS)])
 
 
@@ -256,7 +256,7 @@ def replica_seed(parent_seed: int, step: CampaignStep, replica_index: int) -> in
 
     Replica 0 keeps the parent's seed, so a stored campaign read as a chain keeps its case seeds.
     The strides (REPLICA_SEED_STRIDE) keep the seeds of a FEC's tasks apart, and every offset
-    stays below TRY_SEED_STRIDE. First-step replicas (the design space exploration's, a scene
+    stays below TRY_SEED_STRIDE. First-step replicas (the edge case generation's, a scene
     generation's) take case seeds instead (case_seed), so they have no stride here.
     """
     stride = REPLICA_SEED_STRIDE.get(step)
@@ -392,20 +392,20 @@ class InputConfig(ConfigModel):
         return scenarios
 
 
-# Design space exploration
+# Edge case generation
 
 
-class DesignSpaceExplorationConfig(ConfigModel):
-    """What the first step explores, and how the FECs it finds run through the later steps.
+class EdgeCaseGenerationConfig(ConfigModel):
+    """What the first step generates FECs from, and how the FECs it finds run through the later steps.
 
     The specification is Refinery source; a scope lists `<class> = <count>` or
-    `<class> = <lower>..<upper>` entries (subsystems/design_space_exploration/design_space.py).
-    Every FEC found becomes a class explored/<scope>.<replica>/<index>. Before format 4 there is one
+    `<class> = <lower>..<upper>` entries (subsystems/edge_case_generation/edge_cases.py).
+    Every FEC found becomes a class generated/<scope>.<replica>/<index>. Before format 4 there is one
     scope (scope) and every FEC has the quota (1 when left out; CampaignConfig fills it in). From format 4
-    on there are 1 to MAX_EXPLORATION_SCOPES independent scopes (scopes), no two the same, each
-    explored replicas times with seeds of their own, and no quota. Before format 4 the failure
-    budget is each explored FEC's; from format 4 on it is the exploration's own (new tries of an
-    exploration that fails), a number of tries from 0 to MAX_FAILURE_BUDGET, DEFAULT_FAILURE_BUDGET
+    on there are 1 to MAX_EDGE_CASE_GENERATION_SCOPES independent scopes (scopes), no two the same, each
+    run replicas times with seeds of their own, and no quota. Before format 4 the failure
+    budget is each generated FEC's; from format 4 on it is the edge case generation's own (new tries of an
+    edge case generation that fails), a number of tries from 0 to MAX_FAILURE_BUDGET, DEFAULT_FAILURE_BUDGET
     when left out (CampaignConfig fills it in). CampaignConfig checks which fields the config's
     format takes.
     """
@@ -413,12 +413,12 @@ class DesignSpaceExplorationConfig(ConfigModel):
     # The metamodel and the well-formedness constraints, and whatever the family fixes; the specification the control node ships when left out
     specification: str = Field(default_factory=default_specification, min_length=1)
     scope: Optional[str] = Field(default=None, min_length=1)  # before format 4: how many instances of a class a FEC has, such as "TS = 2, StaticObstacle = 0"
-    scopes: Tuple[str, ...] = ()  # format 4: the independent scopes, each written as scope was, explored one by one
-    replicas: StepReplicas = DEFAULT_REPLICAS  # format 4: the explorations of each scope, each with its own seed
-    max_fecs: Optional[int] = Field(default=1000, ge=1)  # the exploration stops at this many FECs; None: every FEC
-    timeout_s: float = Field(default=600.0, gt=0)  # the exploration's time limit; the FECs found until then are used
-    quota: Optional[int] = Field(default=None, ge=1)  # before format 4: complete cases each explored FEC needs
-    failure_budget: FailureBudget = 0  # before format 4 read by nothing (it was an explored FEC's); from format 4 on: the exploration's new tries
+    scopes: Tuple[str, ...] = ()  # format 4: the independent scopes, each written as scope was, run one by one
+    replicas: StepReplicas = DEFAULT_REPLICAS  # format 4: the edge case generations of each scope, each with its own seed
+    max_fecs: Optional[int] = Field(default=1000, ge=1)  # the edge case generation stops at this many FECs; None: every FEC
+    timeout_s: float = Field(default=600.0, gt=0)  # the edge case generation's time limit; the FECs found until then are used
+    quota: Optional[int] = Field(default=None, ge=1)  # before format 4: complete cases each generated FEC needs
+    failure_budget: FailureBudget = 0  # before format 4 read by nothing (it was a generated FEC's); from format 4 on: the edge case generation's new tries
 
     @field_validator("specification")
     @classmethod
@@ -435,8 +435,8 @@ class DesignSpaceExplorationConfig(ConfigModel):
     @field_validator("scopes")
     @classmethod
     def _distinct_scopes(cls, scopes: Tuple[str, ...]) -> Tuple[str, ...]:
-        if len(scopes) > MAX_EXPLORATION_SCOPES:
-            raise ValueError(f"an exploration has at most {MAX_EXPLORATION_SCOPES} scopes, not {len(scopes)}")
+        if len(scopes) > MAX_EDGE_CASE_GENERATION_SCOPES:
+            raise ValueError(f"an edge case generation has at most {MAX_EDGE_CASE_GENERATION_SCOPES} scopes, not {len(scopes)}")
         checked: list = []
         seen: Dict[frozenset, int] = {}
         for index, scope in enumerate(scopes):
@@ -446,13 +446,13 @@ class DesignSpaceExplorationConfig(ConfigModel):
                 raise ValueError(f"scope {index}: {error}") from error
             entries = frozenset(parse_scope(scope))  # a scope names each class once, so its entries in any order are the same scope
             if entries in seen:
-                raise ValueError(f"scope {index} is scope {seen[entries]} again: the scopes of an exploration must differ")
+                raise ValueError(f"scope {index} is scope {seen[entries]} again: the scopes of an edge case generation must differ")
             seen[entries] = index
         return tuple(checked)
 
     @property
-    def explored_scopes(self) -> Tuple[str, ...]:
-        """The scopes the section explores, in order: scopes from format 4 on, the one scope before."""
+    def scopes_in_order(self) -> Tuple[str, ...]:
+        """The scopes of the section, in order: scopes from format 4 on, the one scope before."""
         if self.scopes:
             return self.scopes
         return () if self.scope is None else (self.scope,)
@@ -889,7 +889,7 @@ class QueueDepthCaps(ConfigModel):
             raise ValueError("the verdict stage queues no jobs")
         if stage in (PipelineStage.MONITOR_SCENE, PipelineStage.MONITOR_TRAJECTORIES):
             return self.monitor
-        if stage == PipelineStage.EXPLORE_DESIGN_SPACE:
+        if stage == PipelineStage.GENERATE_EDGE_CASES:
             return 1  # the least; the engine raises it to the cluster's slots like every cap
         return getattr(self, stage.value)
 
@@ -944,17 +944,38 @@ LEGACY_FORMATS = (1, 2)
 
 # The key resources.worker_nodes has in the hashed form of a config: its name before the worker node terminology
 HASHED_WORKER_NODES_KEY = "nodes"
+# The name the edge case generation's step and section have in the hashed form of a config: the one the first hashes were stored under
+HASHED_EDGE_CASE_GENERATION = "design_space_exploration"
 
 
 def hashed_form(data: Dict[str, Any]) -> Dict[str, Any]:
-    """The config JSON as the hash covers it: resources.worker_nodes under HASHED_WORKER_NODES_KEY, and each run's stack with the retired steps null."""
-    data = _with_retired_stack_entries(data)
+    """The config JSON as the hash covers it: resources.worker_nodes under HASHED_WORKER_NODES_KEY, the edge case generation under HASHED_EDGE_CASE_GENERATION, and each run's stack with the retired steps null."""
+    data = _with_hashed_step_names(_with_retired_stack_entries(data))
     resources = data.get("resources")
     if not isinstance(resources, dict) or "worker_nodes" not in resources:
         return data
     hashed = {key: value for key, value in resources.items() if key != "worker_nodes"}
     hashed[HASHED_WORKER_NODES_KEY] = resources["worker_nodes"]
     return {**data, "resources": hashed}
+
+
+def _with_hashed_step_names(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The config JSON with the edge case generation as the hash names it: its section, its entry in steps and the step of an item's source."""
+    step = CampaignStep.EDGE_CASE_GENERATION.value
+    data = {(HASHED_EDGE_CASE_GENERATION if key == step else key): value for key, value in data.items()}
+    if isinstance(data.get("steps"), list):
+        data["steps"] = [HASHED_EDGE_CASE_GENERATION if name == step else name for name in data["steps"]]
+    section = data.get("input")
+    if isinstance(section, dict) and isinstance(section.get("items"), list):
+        data["input"] = {**section, "items": [_with_hashed_source_step(item, step) for item in section["items"]]}
+    return data
+
+
+def _with_hashed_source_step(item: Any, step: str) -> Any:
+    source = item.get("source") if isinstance(item, dict) else None
+    if not isinstance(source, dict) or source.get("step") != step:
+        return item
+    return {**item, "source": {**source, "step": HASHED_EDGE_CASE_GENERATION}}
 
 
 def _with_retired_stack_entries(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -973,14 +994,14 @@ def _renamed_scope(scope: Any, old: str, new: str) -> Any:
 
 
 # The format 2 fields; a format 1 config takes none of them and its JSON leaves them out
-FORMAT_2_FIELDS = ("steps", "input", "scene_generation", "design_space_exploration")
+FORMAT_2_FIELDS = ("steps", "input", "scene_generation", "edge_case_generation")
 # A section that is absent unless the campaign uses it: left out of the JSON when None, so older configs keep their hashes
-OPTIONAL_SECTIONS = ("design_space_exploration",)
+OPTIONAL_SECTIONS = ("edge_case_generation",)
 FORMAT_2_TRAJECTORY_FIELDS = ("monitor",)
 FORMAT_1_EXCLUDED: Dict[str, Any] = {**{name: True for name in FORMAT_2_FIELDS}, "trajectories": set(FORMAT_2_TRAJECTORY_FIELDS)}
 # The fields of format 4 by section (a dotted path); formats 1 to 3 take none of them and their JSON leaves them out, so their hashes stay
 FORMAT_4_STEP_FIELDS: Dict[str, Tuple[str, ...]] = {
-    "design_space_exploration": ("scopes", "replicas"),
+    "edge_case_generation": ("scopes", "replicas"),
     "scene_generation": ("timeout_s", "failure_budget", "monitor_timeout_s", "replicas"),
     "trajectories": ("failure_budget", "monitor_timeout_s", "replicas"),
     "execution": ("timeout_s", "failure_budget", "monitor_timeout_s", "calibration_timeout_s", "replicas"),
@@ -988,14 +1009,14 @@ FORMAT_4_STEP_FIELDS: Dict[str, Tuple[str, ...]] = {
 }
 # What the fields of format 4 replace: format 4 takes none of these and its JSON leaves them out
 CLASS_BUDGET_FIELD = "failure_budget"  # of a scope entry and of a functional scenario given as content
-QUOTA_FIELD = "quota"  # of a scope entry, a functional scenario given as content and the exploration: the first step's replicas
+QUOTA_FIELD = "quota"  # of a scope entry, a functional scenario given as content and the edge case generation: the first step's replicas
 SCENE_TIMEOUT_FIELD = "scene_generation_timeout_s"  # of the domain section
-FORMAT_4_RETIRED_FIELDS: Dict[str, Tuple[str, ...]] = {"design_space_exploration": ("scope", QUOTA_FIELD), "policy.stop": ("max_cases",)}
+FORMAT_4_RETIRED_FIELDS: Dict[str, Tuple[str, ...]] = {"edge_case_generation": ("scope", QUOTA_FIELD), "policy.stop": ("max_cases",)}
 CASE_ID_FIELD, TASK_ID_FIELD = "case_id", "task_id"  # how an item's source names the output it is: by case before format 4, by task from format 4 on
-DEFAULT_EXPLORED_QUOTA = 1  # before format 4: the quota of every explored FEC when the section names none
+DEFAULT_GENERATED_QUOTA = 1  # before format 4: the quota of every generated FEC when the section names none
 # The section of each step's failure budget and timeouts
 STEP_SECTIONS = {
-    CampaignStep.DESIGN_SPACE_EXPLORATION: "design_space_exploration",
+    CampaignStep.EDGE_CASE_GENERATION: "edge_case_generation",
     CampaignStep.SCENE_GENERATION: "scene_generation",
     CampaignStep.TRAJECTORY_GENERATION: "trajectories",
     CampaignStep.SIMULATION: "execution",
@@ -1049,7 +1070,7 @@ class CampaignConfig(ConfigModel):
     steps: Tuple[CampaignStep, ...] = DEFAULT_STEPS
     scope: Tuple[ScopeEntry, ...] = ()  # catalog FECs; a format 1 config needs at least one entry
     input: InputConfig = Field(default_factory=InputConfig)
-    design_space_exploration: Optional[DesignSpaceExplorationConfig] = None  # required when the campaign runs the step
+    edge_case_generation: Optional[EdgeCaseGenerationConfig] = None  # required when the campaign runs the step
     domain: DomainConfig = Field(default_factory=DomainConfig)
     scene_generation: SceneGenerationConfig = Field(default_factory=SceneGenerationConfig)
     trajectories: TrajectoriesConfig = Field(default_factory=TrajectoriesConfig)
@@ -1074,24 +1095,24 @@ class CampaignConfig(ConfigModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _exploration_defaults_of_the_format(cls, data: Any) -> Any:
-        """The exploration's defaults that depend on the format.
+    def _edge_case_generation_defaults_of_the_format(cls, data: Any) -> Any:
+        """The edge case generation's defaults that depend on the format.
 
         From format 4 on its failure budget is its own new tries, DEFAULT_FAILURE_BUDGET when left
-        out; before, an explored FEC's, 0 when left out. Before format 4 its quota is
-        DEFAULT_EXPLORED_QUOTA when left out, as it always was; format 4 has none.
+        out; before, a generated FEC's, 0 when left out. Before format 4 its quota is
+        DEFAULT_GENERATED_QUOTA when left out, as it always was; format 4 has none.
         """
         if not isinstance(data, Mapping):
             return data
         config_format = data.get("format", CONFIG_FORMAT)
-        section = data.get("design_space_exploration")
+        section = data.get("edge_case_generation")
         if config_format == TRIES_FORMAT and isinstance(section, Mapping) and CLASS_BUDGET_FIELD not in section:
-            return {**data, "design_space_exploration": {**section, CLASS_BUDGET_FIELD: DEFAULT_FAILURE_BUDGET}}
+            return {**data, "edge_case_generation": {**section, CLASS_BUDGET_FIELD: DEFAULT_FAILURE_BUDGET}}
         if config_format in FORMATS and config_format < TRIES_FORMAT:
             if isinstance(section, Mapping) and QUOTA_FIELD not in section:
-                return {**data, "design_space_exploration": {**section, QUOTA_FIELD: DEFAULT_EXPLORED_QUOTA}}
-            if isinstance(section, DesignSpaceExplorationConfig) and section.quota is None:
-                return {**data, "design_space_exploration": section.model_copy(update={QUOTA_FIELD: DEFAULT_EXPLORED_QUOTA})}
+                return {**data, "edge_case_generation": {**section, QUOTA_FIELD: DEFAULT_GENERATED_QUOTA}}
+            if isinstance(section, EdgeCaseGenerationConfig) and section.quota is None:
+                return {**data, "edge_case_generation": section.model_copy(update={QUOTA_FIELD: DEFAULT_GENERATED_QUOTA})}
         return data
 
     @field_validator("steps")
@@ -1116,8 +1137,8 @@ class CampaignConfig(ConfigModel):
         problems = self._step_fields_of_the_format()
         if problems:
             raise ValueError("; ".join(problems))
-        if self.runs_step(CampaignStep.DESIGN_SPACE_EXPLORATION) and self.design_space_exploration is None:
-            raise ValueError("steps name design_space_exploration, which needs the design_space_exploration section (specification and scope)")
+        if self.runs_step(CampaignStep.EDGE_CASE_GENERATION) and self.edge_case_generation is None:
+            raise ValueError("steps name edge_case_generation, which needs the edge_case_generation section (specification and scope)")
         return self
 
     def _step_fields_of_the_format(self) -> Tuple[str, ...]:
@@ -1125,19 +1146,19 @@ class CampaignConfig(ConfigModel):
         if not self.has_step_tries:
             return self._fields_before_format_4()
         problems = []
-        exploration = self.design_space_exploration
+        edge_case_generation = self.edge_case_generation
         budgets = [f"scope.{index}.{CLASS_BUDGET_FIELD}" for index, entry in enumerate(self.scope) if CLASS_BUDGET_FIELD in entry.model_fields_set]
         budgets += [f"input.functional_scenarios.{index}.{CLASS_BUDGET_FIELD}" for index, scenario in enumerate(self.input.functional_scenarios) if CLASS_BUDGET_FIELD in scenario.model_fields_set]
         if budgets:
-            problems.append(f"{', '.join(budgets)}: format 4 gives each step its own failure budget (failure_budget of design_space_exploration, scene_generation, trajectories and execution)")
+            problems.append(f"{', '.join(budgets)}: format 4 gives each step its own failure budget (failure_budget of edge_case_generation, scene_generation, trajectories and execution)")
         quotas = [f"scope.{index}.{QUOTA_FIELD}" for index, entry in enumerate(self.scope) if entry.quota is not None]
         quotas += [f"input.functional_scenarios.{index}.{QUOTA_FIELD}" for index, scenario in enumerate(self.input.functional_scenarios) if scenario.quota is not None]
-        quotas += [f"design_space_exploration.{QUOTA_FIELD}"] if exploration is not None and exploration.quota is not None else []
+        quotas += [f"edge_case_generation.{QUOTA_FIELD}"] if edge_case_generation is not None and edge_case_generation.quota is not None else []
         if quotas:
             problems.append(f"{', '.join(quotas)}: format 4 has no quota; the replicas of the first step's section set how many tasks each FEC starts")
         if SCENE_TIMEOUT_FIELD in self.domain.model_fields_set:
             problems.append(f"domain.{SCENE_TIMEOUT_FIELD}: format 4 names it scene_generation.timeout_s")
-        problems += self._exploration_in_format_4()
+        problems += self._edge_case_generation_in_format_4()
         if self.policy.stop.max_cases is not None:
             problems.append("policy.stop.max_cases: format 4 names it policy.stop.max_tasks (the tasks of the first step)")
         case_ids = [f"input.items.{index}.source.{CASE_ID_FIELD}" for index, item in enumerate(self.input.items) if item.source.case_id is not None]
@@ -1145,24 +1166,24 @@ class CampaignConfig(ConfigModel):
             problems.append(f"{', '.join(case_ids)}: format 4 names an earlier campaign's output by its {TASK_ID_FIELD}")
         return tuple(problems)
 
-    def _exploration_in_format_4(self) -> Tuple[str, ...]:
-        """Format 4's exploration: its scopes and not the one scope, a number of tries as its failure budget."""
-        exploration = self.design_space_exploration
-        if exploration is None:
+    def _edge_case_generation_in_format_4(self) -> Tuple[str, ...]:
+        """Format 4's edge case generation: its scopes and not the one scope, a number of tries as its failure budget."""
+        edge_case_generation = self.edge_case_generation
+        if edge_case_generation is None:
             return ()
         problems = []
-        if exploration.scope is not None:
-            problems.append("design_space_exploration.scope: format 4 lists the exploration's scopes under design_space_exploration.scopes")
-        elif not exploration.scopes:
-            problems.append("design_space_exploration.scopes: format 4 explores at least one scope")
+        if edge_case_generation.scope is not None:
+            problems.append("edge_case_generation.scope: format 4 lists the edge case generation's scopes under edge_case_generation.scopes")
+        elif not edge_case_generation.scopes:
+            problems.append("edge_case_generation.scopes: format 4 takes at least one scope")
         try:
-            _number_of_tries(exploration.failure_budget, None)
+            _number_of_tries(edge_case_generation.failure_budget, None)
         except ValueError as error:
-            problems.append(f"design_space_exploration.failure_budget: from format 4 on it is the exploration's own; {error}")
+            problems.append(f"edge_case_generation.failure_budget: from format 4 on it is the edge case generation's own; {error}")
         return tuple(problems)
 
     def _fields_before_format_4(self) -> Tuple[str, ...]:
-        """Formats 1 to 3: none of the fields of format 4, a quota for every scope entry and functional scenario, the exploration's one scope."""
+        """Formats 1 to 3: none of the fields of format 4, a quota for every scope entry and functional scenario, the edge case generation's one scope."""
         problems = []
         newer = []
         for path, names in FORMAT_4_STEP_FIELDS.items():
@@ -1176,8 +1197,8 @@ class CampaignConfig(ConfigModel):
         missing += [f"input.functional_scenarios.{index}.{QUOTA_FIELD}" for index, scenario in enumerate(self.input.functional_scenarios) if scenario.quota is None]
         if missing:
             problems.append(f"{', '.join(missing)}: a quota is required before format 4")
-        if self.design_space_exploration is not None and self.design_space_exploration.scope is None:
-            problems.append("design_space_exploration.scope: required before format 4 (format 4 lists scopes)")
+        if self.edge_case_generation is not None and self.edge_case_generation.scope is None:
+            problems.append("edge_case_generation.scope: required before format 4 (format 4 lists scopes)")
         return tuple(problems)
 
     @property
@@ -1199,7 +1220,7 @@ class CampaignConfig(ConfigModel):
         if not self.has_step_tries:
             return 0
         section = getattr(self, STEP_SECTIONS[step])
-        if section is None:  # an exploration the campaign does not run
+        if section is None:  # an edge case generation the campaign does not run
             return DEFAULT_FAILURE_BUDGET
         return int(section.failure_budget)
 
@@ -1215,8 +1236,8 @@ class CampaignConfig(ConfigModel):
 
     def monitor_timeout_of(self, step: CampaignStep) -> float:
         """The time limit of the post hoc monitor of the step's outputs; before format 4 the job's default."""
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
-            raise ValueError("the design space exploration has no monitor")
+        if step == CampaignStep.EDGE_CASE_GENERATION:
+            raise ValueError("the edge case generation has no monitor")
         if not self.has_step_tries:
             return DEFAULT_MONITOR_TIMEOUT_S
         return float(getattr(self, STEP_SECTIONS[step]).monitor_timeout_s)
@@ -1238,20 +1259,20 @@ class CampaignConfig(ConfigModel):
         if not self.has_step_tries:
             return DEFAULT_REPLICAS
         section = getattr(self, STEP_SECTIONS[step])
-        if section is None:  # an exploration the campaign does not run
+        if section is None:  # an edge case generation the campaign does not run
             return DEFAULT_REPLICAS
         return int(section.replicas)
 
     @property
     def first_step_replicas(self) -> Optional[int]:
-        """The tasks of the first step each FEC (each item, each scope of the exploration) starts from format 4 on; None before, where each FEC's quota counts them."""
+        """The tasks of the first step each FEC (each item, each scope of the edge case generation) starts from format 4 on; None before, where each FEC's quota counts them."""
         return self.replicas_of(self.first_step) if self.has_step_tries else None
 
     @property
-    def exploration_scopes(self) -> Tuple[str, ...]:
-        """The scopes the design space exploration explores, in order: format 4's scopes, the one scope before; none without the section."""
-        section = self.design_space_exploration
-        return () if section is None else section.explored_scopes
+    def edge_case_generation_scopes(self) -> Tuple[str, ...]:
+        """The scopes of the edge case generation, in order: format 4's scopes, the one scope before; none without the section."""
+        section = self.edge_case_generation
+        return () if section is None else section.scopes_in_order
 
     @property
     def max_tasks(self) -> Optional[int]:
@@ -1266,7 +1287,7 @@ class CampaignConfig(ConfigModel):
         formats 1 and 2 write a scope entry's FECs as classes, as they always did. Formats 1 to 3
         leave the fields of format 4 out (FORMAT_4_STEP_FIELDS and an item source's task_id), so
         their hashes stay too; format 4 leaves out what it replaces: the class budgets and quotas,
-        the domain's scene timeout, the exploration's scope and quota, max_cases and an item
+        the domain's scene timeout, the edge case generation's scope and quota, max_cases and an item
         source's case_id.
         """
         data = self.model_dump(mode="json", exclude=FORMAT_1_EXCLUDED) if self.format == 1 else self.model_dump(mode="json")
@@ -1291,7 +1312,7 @@ class CampaignConfig(ConfigModel):
         return data
 
     def config_hash(self) -> str:
-        """The hash of the config. It covers to_json() with resources.worker_nodes under the name the key had when the first hashes were stored, so they stay valid."""
+        """The hash of the config. It covers to_json() with resources.worker_nodes and the edge case generation under the names they had when the first hashes were stored, so they stay valid."""
         return canonical_json_sha256(hashed_form(self.to_json()))
 
     def case_seed(self, class_id: str, case_index: int) -> int:

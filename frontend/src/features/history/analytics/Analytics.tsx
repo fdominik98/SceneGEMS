@@ -248,7 +248,7 @@ export function Analytics({ campaignId, detail, steps, config, running }: Analyt
   const grouping = useMemo(() => groupFecs(detail.fecs, encounters, choice.groupBy), [detail.fecs, encounters, choice.groupBy]);
   const runNames = useMemo(() => runInfos(config).map((run) => run.label), [config]);
 
-  const stepViews = steps.filter((step) => step !== "design_space_exploration");
+  const stepViews = steps.filter((step) => step !== "edge_case_generation");
   const ruleSteps = stepViews.filter((step) => stepMonitored(config, step) !== false);
   const views = [
     { id: OVERVIEW, label: "Overview" },

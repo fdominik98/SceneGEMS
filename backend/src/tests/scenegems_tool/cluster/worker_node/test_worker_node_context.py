@@ -37,9 +37,9 @@ def test_a_worker_node_offers_the_pools_of_its_components(worker_node):
     assert worker_node.pool_subsystems() == [Subsystem.SIMULATION], "a run with only real vessels is a run of the subsystem too"
     worker_node.components = frozenset({"calibration"})
     assert worker_node.pool_subsystems() == [Subsystem.SIMULATION], "the comparison of repeats is a task of the simulation subsystem"
-    worker_node.components = frozenset({"design_space_exploration"})
-    worker_node.slots[JobType.DESIGN_SPACE_EXPLORATION] = 2
-    assert worker_node.pool_subsystems() == [Subsystem.DESIGN_SPACE_EXPLORATION] and worker_node.pool_workers(Subsystem.DESIGN_SPACE_EXPLORATION) == 2
+    worker_node.components = frozenset({"edge_case_generation"})
+    worker_node.slots[JobType.EDGE_CASE_GENERATION] = 2
+    assert worker_node.pool_subsystems() == [Subsystem.EDGE_CASE_GENERATION] and worker_node.pool_workers(Subsystem.EDGE_CASE_GENERATION) == 2
 
 
 def test_pools_start_once_with_scoped_names_in_the_worker_nodes_place(monkeypatch, placed_worker_node, fake_cluster):

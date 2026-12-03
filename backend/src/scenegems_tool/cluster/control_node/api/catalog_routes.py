@@ -46,9 +46,9 @@ def catalog_router() -> APIRouter:
     async def list_stacks() -> dict:
         return await anyio.to_thread.run_sync(stacks_view)
 
-    @router.get(CATALOG_PATH + "/design-space")
-    async def get_design_space() -> dict:
-        return await anyio.to_thread.run_sync(design_space_view)
+    @router.get(CATALOG_PATH + "/edge-cases")
+    async def get_edge_cases() -> dict:
+        return await anyio.to_thread.run_sync(edge_cases_view)
 
     @router.get(CATALOG_PATH + "/architecture")
     async def get_architecture() -> dict:
@@ -57,9 +57,9 @@ def catalog_router() -> APIRouter:
     return router
 
 
-def design_space_view() -> dict:
-    """What a design space exploration starts from: the specification the control node ships and the default scope."""
-    from scenegems_tool.subsystems.design_space_exploration.design_space import DEFAULT_SCOPE, default_specification
+def edge_cases_view() -> dict:
+    """What an edge case generation starts from: the specification the control node ships and the default scope."""
+    from scenegems_tool.subsystems.edge_case_generation.edge_cases import DEFAULT_SCOPE, default_specification
 
     return {"specification": default_specification(), "scope": DEFAULT_SCOPE}
 

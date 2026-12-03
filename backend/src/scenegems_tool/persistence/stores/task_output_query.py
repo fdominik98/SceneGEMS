@@ -1,6 +1,6 @@
 """The filters and sorts of a step's task list, and the tries and runtime of each of its tasks.
 
-The tries of a task are the tries of its step's own job (the exploration, the scene or trajectory
+The tries of a task are the tries of its step's own job (the edge case generation, the scene or trajectory
 generation, the simulation; a monitor's tries are not counted): try 0 and every new try the engine
 started. A task was retried once it has a try after try 0. Its start is the first start of any of
 those jobs, its end the last end, and its runtime the seconds between them once the task has ended
@@ -38,7 +38,7 @@ from scenegems_tool.persistence.schema import CampaignTaskRow, JobRow, PipelineJ
 
 # The stage of a step's own job, whose tries are the task's
 MAIN_STAGE_OF_STEP = {
-    TaskStep.DESIGN_SPACE_EXPLORATION: PipelineStage.EXPLORE_DESIGN_SPACE,
+    TaskStep.EDGE_CASE_GENERATION: PipelineStage.GENERATE_EDGE_CASES,
     TaskStep.SCENE_GENERATION: PipelineStage.GENERATE_SCENE,
     TaskStep.TRAJECTORY_GENERATION: PipelineStage.GENERATE_TRAJECTORIES,
     TaskStep.SIMULATION: PipelineStage.SIMULATE,

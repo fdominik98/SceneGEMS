@@ -20,19 +20,19 @@ function useNow(): number {
 
 /**
  * Input: what the first step starts from. Scene generation takes classes of the catalog and/or
- * functional scenarios (files, or the FECs a design space exploration of Campaign History found);
+ * functional scenarios (files, or the FECs an edge case generation of Campaign History found);
  * trajectory generation takes scenes and simulation takes trajectories, from Campaign History or uploaded files.
  */
 export function InputStep(props: StepProps & { catalog: CatalogState }) {
   const client = useOperatorClient();
   const now = useNow();
   const kind = inputKindOf(props.draft.steps);
-  if (kind === "explored") {
+  if (kind === "generated") {
     return (
       <div className="wiz-step">
         <p className="wiz-notice" role="note">
-          This campaign starts with the design space exploration: its FECs come from the exploration, so there are no catalog FECs, functional scenarios or
-          items to choose here. Set the specification and the scope on the Design space exploration page.
+          This campaign starts with the edge case generation: its FECs come from the edge case generation, so there are no catalog FECs, functional scenarios or
+          items to choose here. Set the specification and the scope on the Edge case generation page.
         </p>
       </div>
     );

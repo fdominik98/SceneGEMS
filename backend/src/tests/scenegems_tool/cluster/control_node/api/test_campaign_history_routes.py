@@ -751,121 +751,129 @@ def test_a_refused_delete_and_a_failed_create_send_nothing(client, stores):
         browser.close()
 
 
-# Design space exploration
+# Edge case generation
 
-EXPLORING = {
+EDGE_CASES = {
     "format": 3,
-    "name": "explore",
-    "steps": ["design_space_exploration", "scene_generation"],
-    "design_space_exploration": {"specification": "class OS.\nclass TS.\n", "scope": "TS = 1..2"},
+    "name": "edge cases",
+    "steps": ["edge_case_generation", "scene_generation"],
+    "edge_case_generation": {"specification": "class OS.\nclass TS.\n", "scope": "TS = 1..2"},
 }
 
 
-def create_exploring(client, **changes):
-    response = client.post(CAMPAIGNS_PATH, content=json.dumps({"config": {**EXPLORING, **changes}, "kind": "workbench", "origin": "design_space_exploration"}), headers=JSON)
+def create_edge_case_campaign(client, **changes):
+    response = client.post(CAMPAIGNS_PATH, content=json.dumps({"config": {**EDGE_CASES, **changes}, "kind": "workbench", "origin": "edge_case_generation"}), headers=JSON)
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def _exploration_task(stores, campaign_id):
-    return _create_task(stores, campaign_id, "exploration", TaskStep.DESIGN_SPACE_EXPLORATION, 0, 7, scope_index=0, stage=PipelineStage.EXPLORE_DESIGN_SPACE)
+def _edge_case_generation_task(stores, campaign_id):
+    return _create_task(stores, campaign_id, "edge_case_generation", TaskStep.EDGE_CASE_GENERATION, 0, 7, scope_index=0, stage=PipelineStage.GENERATE_EDGE_CASES)
 
 
-def seed_explored(stores, campaign_id, texts=("OS(os).\nTS(ts1).\n", "OS(os).\nTS(ts1).\nTS(ts2).\n")):
-    """The exploration task, complete, and one class per text with its artifact record and found_by, as the engine leaves them."""
+def seed_generated_fecs(stores, campaign_id, texts=("OS(os).\nTS(ts1).\n", "OS(os).\nTS(ts1).\nTS(ts2).\n")):
+    """The edge case generation task, complete, and one class per text with its artifact record and found_by, as the engine leaves them."""
     import hashlib
 
-    from scenegems_tool.assurance.campaign.campaign_inputs import explored_class_spec
-    from scenegems_tool.subsystems.design_space_exploration.design_space import count_instances
+    from scenegems_tool.assurance.campaign.campaign_inputs import generated_class_spec
+    from scenegems_tool.subsystems.edge_case_generation.edge_cases import count_instances
 
-    exploration = _exploration_task(stores, campaign_id)
+    edge_case_generation = _edge_case_generation_task(stores, campaign_id)
     specs = []
     for index, text in enumerate(texts):
         data = text.encode("utf-8")
         sha = hashlib.sha256(data).hexdigest()
         stores.artifacts.insert_if_absent(sha, "functional_scenario", len(data), "text/plain; charset=utf-8")
-        found_by = [{"task_id": exploration.task_id, "path": exploration.path, "scope_index": 0, "replica_index": 0, "index": index}]
-        specs.append(explored_class_spec(0, 0, index, sha, *count_instances(text), 1, found_by))
+        found_by = [{"task_id": edge_case_generation.task_id, "path": edge_case_generation.path, "scope_index": 0, "replica_index": 0, "index": index}]
+        specs.append(generated_class_spec(0, 0, index, sha, *count_instances(text), 1, found_by))
     stores.tasks.add_classes(campaign_id, specs)
-    exploration = _move(stores, exploration, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
-    return exploration, specs
+    edge_case_generation = _move(stores, edge_case_generation, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
+    return edge_case_generation, specs
 
 
-def test_an_exploring_entry_is_created_with_its_origin_and_first_step(client, stores):
-    created = create_exploring(client)
+def test_an_edge_case_entry_is_created_with_its_origin_and_first_step(client, stores):
+    created = create_edge_case_campaign(client)
     assert (created["kind"], created["origin"], created["steps"], created["input"]) == (
         "workbench",
-        "design_space_exploration",
-        EXPLORING["steps"],
-        {"first_step": "design_space_exploration", "item_count": 0},
+        "edge_case_generation",
+        EDGE_CASES["steps"],
+        {"first_step": "edge_case_generation", "item_count": 0},
     )
     (record,) = stores.tasks.list_classes(created["campaign_id"])
-    assert (record.class_id, record.vessel_count) == ("exploration", 0)
-    listed = client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"})
+    assert (record.class_id, record.vessel_count) == ("edge_case_generation", 0)
+    listed = client.get(CAMPAIGNS_PATH, params={"origin": "edge_case_generation"})
     assert [row["campaign_id"] for row in listed.json()] == [created["campaign_id"]]
 
 
-def test_the_totals_of_an_exploring_entry_count_the_explored_fecs_and_their_tasks_not_the_exploration(client, stores):
-    campaign_id = create_exploring(client)["campaign_id"]
+def test_the_totals_of_an_edge_case_entry_count_the_generated_fecs_and_their_tasks_not_the_edge_case_generation(client, stores):
+    campaign_id = create_edge_case_campaign(client)["campaign_id"]
     path = f"{CAMPAIGNS_PATH}/{campaign_id}"
 
     def row():
-        (listed,) = client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"}).json()
+        (listed,) = client.get(CAMPAIGNS_PATH, params={"origin": "edge_case_generation"}).json()
         return listed["totals"]
 
-    # While it explores there is no FEC and no scenario's task yet
-    _exploration_task(stores, campaign_id)
-    exploring = client.get(path).json()
-    assert [entry["fec_id"] for entry in exploring["fecs"]] == ["exploration"], "the exploration is still listed among the FECs"
-    assert {key: exploring["totals"][key] for key in ("fecs", "replicas", "complete", "in_flight")} == {"fecs": 0, "replicas": 0, "complete": 0, "in_flight": 0}
-    assert row()["tasks"] == {"design_space_exploration": {"active": 1}}, "the row counts every task, the exploration's too"
+    # While it generates edge cases there is no FEC and no scenario's task yet
+    _edge_case_generation_task(stores, campaign_id)
+    edge_case_campaign = client.get(path).json()
+    assert [entry["fec_id"] for entry in edge_case_campaign["fecs"]] == ["edge_case_generation"], "the edge case generation is still listed among the FECs"
+    assert {key: edge_case_campaign["totals"][key] for key in ("fecs", "replicas", "complete", "in_flight")} == {"fecs": 0, "replicas": 0, "complete": 0, "in_flight": 0}
+    assert row()["tasks"] == {"edge_case_generation": {"active": 1}}, "the row counts every task, the edge case generation's too"
 
-    other = create_exploring(client)["campaign_id"]
-    _, specs = seed_explored(stores, other)
+    other = create_edge_case_campaign(client)["campaign_id"]
+    _, specs = seed_generated_fecs(stores, other)
     task = _create_task(stores, other, specs[0].class_id, TaskStep.SCENE_GENERATION, 0, 1)
     _move(stores, task, state=TaskState.FAILED, reason="generate_scene job failed")
-    explored = client.get(f"{CAMPAIGNS_PATH}/{other}").json()
-    assert [entry["fec_id"] for entry in explored["fecs"]] == ["exploration", *(spec.class_id for spec in specs)]
-    totals = explored["totals"]
-    assert (totals["fecs"], totals["replicas"], totals["complete"]) == (len(specs), sum(spec.replicas for spec in specs), 0), "the complete exploration is no complete task of a FEC"
-    rows = {listed["campaign_id"]: listed["totals"] for listed in client.get(CAMPAIGNS_PATH, params={"origin": "design_space_exploration"}).json()}
-    assert rows[other]["tasks"] == {"design_space_exploration": {"complete": 1}, "scene_generation": {"failed": 1}}
+    generated_fecs = client.get(f"{CAMPAIGNS_PATH}/{other}").json()
+    assert [entry["fec_id"] for entry in generated_fecs["fecs"]] == ["edge_case_generation", *(spec.class_id for spec in specs)]
+    totals = generated_fecs["totals"]
+    assert (totals["fecs"], totals["replicas"], totals["complete"]) == (len(specs), sum(spec.replicas for spec in specs), 0), "the complete edge case generation is no complete task of a FEC"
+    rows = {listed["campaign_id"]: listed["totals"] for listed in client.get(CAMPAIGNS_PATH, params={"origin": "edge_case_generation"}).json()}
+    assert rows[other]["tasks"] == {"edge_case_generation": {"complete": 1}, "scene_generation": {"failed": 1}}
 
 
-def test_the_exploration_tasks_are_the_rows_of_their_step_and_the_fecs_they_found_name_them(client, stores):
-    campaign_id = create_exploring(client)["campaign_id"]
+def test_the_edge_case_generation_tasks_are_the_rows_of_their_step_and_the_fecs_they_found_name_them(client, stores):
+    campaign_id = create_edge_case_campaign(client)["campaign_id"]
     path = f"{CAMPAIGNS_PATH}/{campaign_id}/tasks"
-    empty = client.get(path, params={"step": "design_space_exploration"})
-    assert (empty.status_code, empty.json(), empty.headers["x-total-count"]) == (200, [], "0")  # nothing until the exploration task starts
-    exploration, specs = seed_explored(stores, campaign_id)
-    response = client.get(path, params={"step": "design_space_exploration"})
+    empty = client.get(path, params={"step": "edge_case_generation"})
+    assert (empty.status_code, empty.json(), empty.headers["x-total-count"]) == (200, [], "0")  # nothing until the edge case generation task starts
+    edge_case_generation, specs = seed_generated_fecs(stores, campaign_id)
+    response = client.get(path, params={"step": "edge_case_generation"})
     assert response.status_code == 200 and response.headers["x-total-count"] == "1"
     (row,) = response.json()
-    assert (row["task_id"], row["fec_id"], row["path"], row["scope_index"], row["state"], row["valid"], row["verdict"]) == (exploration.task_id, "exploration", "0.0", 0, "complete", True, None)
+    assert (row["task_id"], row["fec_id"], row["path"], row["scope_index"], row["state"], row["valid"], row["verdict"]) == (
+        edge_case_generation.task_id,
+        "edge_case_generation",
+        "0.0",
+        0,
+        "complete",
+        True,
+        None,
+    )
     fecs = {entry["fec_id"]: entry for entry in client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/fecs").json()}
-    assert sorted(fecs) == ["exploration", "explored/0.0/00000", "explored/0.0/00001"]
-    first, second = fecs["explored/0.0/00000"], fecs["explored/0.0/00001"]
-    assert first["found_by"] == [{"task_id": exploration.task_id, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": 0}]
+    assert sorted(fecs) == ["edge_case_generation", "generated/0.0/00000", "generated/0.0/00001"]
+    first, second = fecs["generated/0.0/00000"], fecs["generated/0.0/00001"]
+    assert first["found_by"] == [{"task_id": edge_case_generation.task_id, "path": "0.0", "scope_index": 0, "replica_index": 0, "index": 0}]
     assert (first["content_hash"], first["vessel_count"], second["vessel_count"], second["found_by"][0]["index"]) == (specs[0].content_hash, 2, 3, 1)
-    assert fecs["exploration"]["found_by"] is None
+    assert fecs["edge_case_generation"]["found_by"] is None
 
 
-def test_the_exploration_has_no_findings_and_is_refused_for_a_campaign_that_does_not_explore(client, stores):
-    campaign_id = create_exploring(client)["campaign_id"]
-    findings = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/findings", params={"step": "design_space_exploration"})
+def test_the_edge_case_generation_has_no_findings_and_is_refused_for_a_campaign_that_does_not_generate_edge_cases(client, stores):
+    campaign_id = create_edge_case_campaign(client)["campaign_id"]
+    findings = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/findings", params={"step": "edge_case_generation"})
     assert findings.status_code == 422 and "has no monitor result summaries" in findings.json()["detail"]
     plain = create(client).json()["campaign_id"]
-    refused = client.get(f"{CAMPAIGNS_PATH}/{plain}/tasks", params={"step": "design_space_exploration"})
-    assert refused.status_code == 422 and "does not run design_space_exploration" in refused.json()["detail"]
+    refused = client.get(f"{CAMPAIGNS_PATH}/{plain}/tasks", params={"step": "edge_case_generation"})
+    assert refused.status_code == 422 and "does not run edge_case_generation" in refused.json()["detail"]
 
 
-def test_a_task_of_an_explored_fec_names_the_exploration_task_as_its_source(client, stores):
-    campaign_id = create_exploring(client)["campaign_id"]
-    exploration, specs = seed_explored(stores, campaign_id)
-    source = {"campaign_id": campaign_id, "task_id": exploration.task_id, "step": "design_space_exploration"}
-    task = _create_task(stores, campaign_id, "explored/0.0/00000", TaskStep.SCENE_GENERATION, 0, 7, input_artifact=specs[0].content_hash, input_source=source)
+def test_a_task_of_a_generated_fec_names_the_edge_case_generation_task_as_its_source(client, stores):
+    campaign_id = create_edge_case_campaign(client)["campaign_id"]
+    edge_case_generation, specs = seed_generated_fecs(stores, campaign_id)
+    source = {"campaign_id": campaign_id, "task_id": edge_case_generation.task_id, "step": "edge_case_generation"}
+    task = _create_task(stores, campaign_id, "generated/0.0/00000", TaskStep.SCENE_GENERATION, 0, 7, input_artifact=specs[0].content_hash, input_source=source)
     detail = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks/{task.task_id}").json()
-    assert (detail["fec_id"], detail["input_artifact"], detail["input_source"]) == ("explored/0.0/00000", specs[0].content_hash, source)
+    assert (detail["fec_id"], detail["input_artifact"], detail["input_source"]) == ("generated/0.0/00000", specs[0].content_hash, source)
     (row,) = client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/tasks", params={"step": "scene_generation"}).json()
     assert row["input_source"] == source and "vessel_count" not in row
 

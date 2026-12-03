@@ -50,7 +50,7 @@ export function PageEntryStatus({ store }: { store: PageStore }) {
     return (
       <>
         <p className="step-line page-entry-status">
-          {loaded.step === "design_space_exploration" ? "The exploration" : loaded.taskPath !== undefined ? `Task ${pathLabel(loaded.taskPath, loaded.step)}` : "A task"}
+          {loaded.step === "edge_case_generation" ? "The edge case generation" : loaded.taskPath !== undefined ? `Task ${pathLabel(loaded.taskPath, loaded.step)}` : "A task"}
           {loaded.runRecordId !== undefined ? `, run record ${loaded.runRecordId}` : ""} of <EntryLink campaignId={loaded.campaignId} />
         </p>
         {note !== null && (

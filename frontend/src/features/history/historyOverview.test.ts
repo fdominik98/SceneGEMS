@@ -25,7 +25,7 @@ describe("a list row", () => {
   it("names the steps as the stretch of the chain they cover", () => {
     expect(stepsRangeLabel(["simulation"])).toBe("Simulation");
     expect(stepsRangeLabel(["scene_generation", "trajectory_generation"])).toBe("Scene generation to trajectory generation");
-    expect(stepsRangeLabel(["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"])).toBe("Design space exploration to simulation");
+    expect(stepsRangeLabel(["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"])).toBe("Edge case generation to simulation");
     expect(stepsRangeLabel([])).toBe("");
   });
 

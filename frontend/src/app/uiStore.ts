@@ -26,7 +26,7 @@ export type SceneGenerationPaneView = "specification" | "monitor";
 export type AppSection = "workbench" | "cluster" | "domain" | "capabilities" | "campaigns" | "history";
 /** Views inside the workbench section (its sub-navigation). */
 export type WorkbenchView =
-  | "designSpaceExploration"
+  | "edgeCaseGeneration"
   | "simulation"
   | "connections"
   | "sceneGeneration"
@@ -34,7 +34,7 @@ export type WorkbenchView =
 
 export const APP_SECTIONS: readonly AppSection[] = ["workbench", "cluster", "domain", "capabilities", "campaigns", "history"];
 export const WORKBENCH_VIEWS: readonly WorkbenchView[] = [
-  "designSpaceExploration",
+  "edgeCaseGeneration",
   "sceneGeneration",
   "trajectoryGeneration",
   "simulation",
@@ -61,11 +61,11 @@ function isWorkbenchView(value: unknown): value is WorkbenchView {
 }
 
 /**
- * Whether a workbench view shows its right pane: the design space exploration and scene pages always (their specification editors),
+ * Whether a workbench view shows its right pane: the edge case generation and scene pages always (their specification editors),
  * the trajectory and simulation pages while the monitoring panel is not hidden, Connections never.
  */
 export function rightPaneShown(view: WorkbenchView, rightPaneVisible: boolean): boolean {
-  if (view === "sceneGeneration" || view === "designSpaceExploration") {
+  if (view === "sceneGeneration" || view === "edgeCaseGeneration") {
     return true;
   }
   return (view === "trajectoryGeneration" || view === "simulation") && rightPaneVisible;

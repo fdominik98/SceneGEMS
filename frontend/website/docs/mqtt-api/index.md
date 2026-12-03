@@ -36,7 +36,7 @@ A vessel's agent works the same way with the tasks of the WARA-PS Tasks API (`mo
 
 | Agent | WARA-PS agent type | Base topic | Reference |
 |-------|--------------------|------------|-----------|
-| Design space exploration subsystem | service, level 2 (task agent) | `<root>/service/virtual/real/design-space-exploration-subsystem-<n>` | [Design space exploration](./design-space-exploration) |
+| Edge case generation subsystem | service, level 2 (task agent) | `<root>/service/virtual/real/edge-case-generation-subsystem-<n>` | [Edge case generation](./edge-case-generation) |
 | Scene generation subsystem | service, level 2 | `<root>/service/virtual/real/scene-generation-subsystem-<n>` | [Scene generation](./scene-generation) |
 | Trajectory generation subsystem | service, level 2 | `<root>/service/virtual/real/trajectory-generation-subsystem-<n>` | [Trajectory generation](./trajectory-generation) |
 | Monitoring subsystem | service, level 2 | `<root>/service/virtual/real/monitoring-subsystem-<n>` | [Monitoring](./monitoring) |

@@ -228,7 +228,7 @@ class K3dCluster:
         return {
             "BROKER": f"scenegems-mqtt-broker:{tag}",
             "WORKER_NODE": f"scenegems-worker-node:{tag}",
-            "DESIGN_SPACE_EXPLORATION_IMAGE": f"scenegems-design-space-exploration-subsystem:{tag}",
+            "EDGE_CASE_GENERATION_IMAGE": f"scenegems-edge-case-generation-subsystem:{tag}",
             "SCENE_GENERATION_IMAGE": f"scenegems-scene-generation-subsystem:{tag}",
             "MONITORING_IMAGE": f"scenegems-monitoring-subsystem:{tag}",
             "SIMULATION_IMAGE": f"scenegems-simulation-subsystem:{tag}",

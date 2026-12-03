@@ -3,7 +3,7 @@ import { useCallback, useMemo } from "react";
 import { listStepTasks, type TaskRow } from "../../../domain/cluster/historyApi";
 import type { ListPage, OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { CampaignStep, ClassView, VerdictStep } from "../../../domain/cluster/schemas";
-import { isExplorationFec } from "../../../domain/designSpace/explorationResult";
+import { isEdgeCaseGenerationFec } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { retryUnlessUnreachable, useOperatorClient } from "../../campaigns/useCampaignData";
 import { artifactText } from "../../workbench/pages/inputSpecification";
 import { encountersByFec, encountersOfProblem, type EncounterCode } from "./analyticsModel";
@@ -112,7 +112,7 @@ export function useAllRunRecords(campaignId: string, enabled: boolean, running: 
 export function useFecEncounters(campaignId: string, fecs: readonly ClassView[], tasks: ReadonlyMap<CampaignStep, readonly TaskRow[]>, loaded: boolean): { encounters: ReadonlyMap<string, readonly EncounterCode[]>; loading: boolean } {
   const client = useOperatorClient();
   const judged = useMemo(() => encountersByFec([...tasks.values()].flat()), [tasks]);
-  const missing = useMemo(() => (loaded ? fecs.filter((fec) => !isExplorationFec(fec.fec_id) && !judged.has(fec.fec_id)) : []), [fecs, judged, loaded]);
+  const missing = useMemo(() => (loaded ? fecs.filter((fec) => !isEdgeCaseGenerationFec(fec.fec_id) && !judged.has(fec.fec_id)) : []), [fecs, judged, loaded]);
   const query = useQuery({
     queryKey: ["history", client?.baseUrl, "analytics-encounters", campaignId, missing.map((fec) => fec.content_hash)],
     queryFn: async ({ signal }) => {

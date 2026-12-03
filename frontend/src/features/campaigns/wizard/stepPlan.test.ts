@@ -45,11 +45,11 @@ describe("input of the first step", () => {
     expect(itemKindsFor(["scene_generation"])).toEqual([]);
     expect(sourceStepsFor(["trajectory_generation"])).toEqual(["scene_generation"]);
     expect(sourceStepsFor(["simulation"])).toEqual(["trajectory_generation", "simulation"]);
-    // Scene generation takes the FECs a design space exploration found, as functional scenarios
-    expect(sourceStepsFor(["scene_generation"])).toEqual(["design_space_exploration"]);
+    // Scene generation takes the FECs an edge case generation found, as functional scenarios
+    expect(sourceStepsFor(["scene_generation"])).toEqual(["edge_case_generation"]);
     expect(historyKindsFor(["scene_generation"])).toEqual(["functional_scenario"]);
     expect(historyKindsFor(["simulation"])).toEqual(["trajectory_data", "trajectories"]);
-    expect(sourceStepsFor(["design_space_exploration", "scene_generation"])).toEqual([]);
+    expect(sourceStepsFor(["edge_case_generation", "scene_generation"])).toEqual([]);
     expect(historyNounFor(["scene_generation"])).toEqual({ many: "FECs", one: "FEC" });
     expect(historyNounFor(["trajectory_generation"])).toEqual({ many: "scenes", one: "scene" });
     expect(uploadKindFor(["trajectory_generation"])).toBe("scene");

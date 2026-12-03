@@ -357,14 +357,14 @@ def test_a_new_try_of_a_generation_task_gets_the_strided_seed_and_keeps_the_rest
     assert builder.retry_submission(TRAJECTORIES_STEP, _job_of(trajectories), 2, 3, "k:try:2").payload["seed"] == try_seed(3, 2)
 
 
-def test_a_new_try_of_the_exploration_gets_the_strided_seed_in_its_own_field():
+def test_a_new_try_of_the_edge_case_generation_gets_the_strided_seed_in_its_own_field():
     from scenegems_tool.assurance.campaign.campaign_config import try_seed
-    from scenegems_tool.assurance.pipeline.stage_graph import EXPLORATION_STEP
-    from tests.scenegems_tool.assurance.campaign.test_exploring_config import FORMAT_4_SECTION, exploring
+    from scenegems_tool.assurance.pipeline.stage_graph import EDGE_CASE_GENERATION_STEP
+    from tests.scenegems_tool.assurance.campaign.test_edge_case_config import FORMAT_4_SECTION, edge_case_campaign
 
-    builder = PayloadBuilder(campaign_config_from_dict(exploring(section=FORMAT_4_SECTION, format=4)))
-    first = builder.submission(EXPLORATION_STEP, builder.design_space_exploration(9), "k", EXPECTED)
-    retried = builder.retry_submission(EXPLORATION_STEP, _job_of(first), 1, 9, "k:try:1")
+    builder = PayloadBuilder(campaign_config_from_dict(edge_case_campaign(section=FORMAT_4_SECTION, format=4)))
+    first = builder.submission(EDGE_CASE_GENERATION_STEP, builder.edge_case_generation(9), "k", EXPECTED)
+    retried = builder.retry_submission(EDGE_CASE_GENERATION_STEP, _job_of(first), 1, 9, "k:try:1")
     assert retried.payload["random_seed"] == try_seed(9, 1) and "seed" not in retried.payload
     assert {**retried.payload, "random_seed": 9} == first.payload
 
@@ -389,15 +389,15 @@ def test_a_new_try_of_a_run_a_monitor_or_a_calibration_keeps_its_payload_and_its
         builder.retry_submission(SCENE_STEP, _job_of(builder.submission(tasks[0][0], tasks[0][1], "k", EXPECTED)), 0, 3, "k")
 
 
-def test_a_format_4_exploration_payload_explores_the_scope_it_is_given():
-    from tests.scenegems_tool.assurance.campaign.test_exploring_config import FORMAT_4_SECTION, SPECIFICATION, exploring
+def test_a_format_4_edge_case_generation_payload_generates_the_scope_it_is_given():
+    from tests.scenegems_tool.assurance.campaign.test_edge_case_config import FORMAT_4_SECTION, SPECIFICATION, edge_case_campaign
 
     section = {**FORMAT_4_SECTION, "scopes": ["A = 1, B = 0..2", "A = 2"]}
-    builder = PayloadBuilder(campaign_config_from_dict(exploring(section=section, format=4)))
-    assert builder.design_space_exploration(9) == {"problem": SPECIFICATION, "scopes": ["A=1", "B=0..2"], "random_seed": 9, "timeout_s": 600.0, "max_models": 1000}
-    assert builder.design_space_exploration(9, scope_index=0) == builder.design_space_exploration(9)
-    assert builder.design_space_exploration(4, scope_index=1)["scopes"] == ["A=2"]
-    with pytest.raises(PayloadError, match="the exploration has 2 scopes, no scope 2"):
-        builder.design_space_exploration(4, scope_index=2)
+    builder = PayloadBuilder(campaign_config_from_dict(edge_case_campaign(section=section, format=4)))
+    assert builder.edge_case_generation(9) == {"problem": SPECIFICATION, "scopes": ["A=1", "B=0..2"], "random_seed": 9, "timeout_s": 600.0, "max_models": 1000}
+    assert builder.edge_case_generation(9, scope_index=0) == builder.edge_case_generation(9)
+    assert builder.edge_case_generation(4, scope_index=1)["scopes"] == ["A=2"]
+    with pytest.raises(PayloadError, match="the edge case generation has 2 scopes, no scope 2"):
+        builder.edge_case_generation(4, scope_index=2)
     # a stored campaign's one scope is scope 0
-    assert PayloadBuilder(campaign_config_from_dict(exploring())).design_space_exploration(9) == builder.design_space_exploration(9)
+    assert PayloadBuilder(campaign_config_from_dict(edge_case_campaign())).edge_case_generation(9) == builder.edge_case_generation(9)

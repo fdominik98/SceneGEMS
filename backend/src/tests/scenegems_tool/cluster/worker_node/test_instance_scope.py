@@ -58,8 +58,9 @@ def test_jobs_with_the_same_short_id_still_have_their_own_label():
 
 
 def test_the_bound_is_on_the_worker_node_name_so_every_pool_and_the_daemon_fit_whole():
-    """K2's ready.deployments names worker-node-<name>; the longest pool name is the design space exploration's."""
-    assert WORKER_NODE_NAME_MAX == 28 == KUBERNETES_NAME_MAX - 1 - len("design-space-exploration-subsystem")
+    """K2's ready.deployments names worker-node-<name>; the longest pool name is the trajectory generation's, and a run's Pod sets the bound."""
+    assert WORKER_NODE_NAME_MAX == 28 == KUBERNETES_NAME_MAX - len("-simulation-subsystem-265ca868-9999")
+    assert max(Subsystem, key=lambda subsystem: len(subsystem_name(subsystem.value))) is Subsystem.TRAJECTORY_GENERATION
     longest = "w" * WORKER_NODE_NAME_MAX
     assert daemon_deployment_name(longest) == f"worker-node-{longest}" and len(daemon_deployment_name(longest)) <= KUBERNETES_NAME_MAX
     for subsystem in Subsystem:
@@ -72,8 +73,8 @@ def test_the_bound_is_on_the_worker_node_name_so_every_pool_and_the_daemon_fit_w
 
 def test_a_name_past_the_bound_is_cut_and_keeps_a_hash_of_the_whole():
     long_worker_node = "worker-node-with-a-name-far-past-the-bound-of-twenty-eight"
-    first = InstanceScope.pooled("m1", long_worker_node, "design_space_exploration")
-    second = InstanceScope.pooled("m1", f"{long_worker_node}x", "design_space_exploration")
+    first = InstanceScope.pooled("m1", long_worker_node, "edge_case_generation")
+    second = InstanceScope.pooled("m1", f"{long_worker_node}x", "edge_case_generation")
     assert len(first.name) == KUBERNETES_NAME_MAX and DNS_LABEL.match(first.name)
     assert first.name != second.name, "the hash keeps two long names apart"
     assert kubernetes_name("a" * 100) == kubernetes_name("a" * 100) and kubernetes_name("a" * 100) != kubernetes_name("a" * 101)
@@ -116,7 +117,7 @@ def test_two_worker_nodes_and_two_instances_never_share_a_name():
 
 
 def test_subsystem_and_pool_names():
-    assert subsystem_name("design_space_exploration") == "design-space-exploration-subsystem"
+    assert subsystem_name("edge_case_generation") == "edge-case-generation-subsystem"
     assert pooled_service_name("scene_generation", 1) == "scene-generation-subsystem-1"
     assert pooled_service_name("trajectory_generation", 12) == "trajectory-generation-subsystem-12"
     with pytest.raises(ValueError):

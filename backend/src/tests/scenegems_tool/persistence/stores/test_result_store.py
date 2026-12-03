@@ -376,7 +376,7 @@ def test_coverage_per_class(stores, campaign):
     assert coverage_a.verdict_count(run_index=0) == 2 and coverage_a.verdict_count(VerdictState.FAILED) == 1
     assert coverage_a.tasks == {SCENE: {TaskState.COMPLETE: 1, TaskState.DROPPED: 1}, TRAJECTORIES: {TaskState.COMPLETE: 1}, SIMULATION: {TaskState.COMPLETE: 4}}
     assert (coverage_a.task_count(SCENE), coverage_a.task_count(SCENE, TaskState.DROPPED), coverage_a.task_count(SIMULATION, TaskState.COMPLETE, TaskState.ACTIVE)) == (2, 1, 4)
-    assert coverage_a.task_count(TaskStep.DESIGN_SPACE_EXPLORATION) == 0
+    assert coverage_a.task_count(TaskStep.EDGE_CASE_GENERATION) == 0
     assert (coverage_b.state, coverage_b.in_flight, coverage_b.verdicts, coverage_b.verdict_count(), coverage_b.tasks) == (CampaignClassState.ABANDONED, 1, {}, 0, {SCENE: {TaskState.ACTIVE: 1}})
     assert b0.class_id == CLASS_B
 

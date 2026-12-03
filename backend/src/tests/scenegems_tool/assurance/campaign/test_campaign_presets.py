@@ -19,12 +19,12 @@ def test_the_shipped_presets_are_named_ordered_and_distinct():
 
 
 def test_the_shipped_presets_validate_and_hold_no_input():
-    """A preset that starts with the design space exploration or with scene generation is a complete campaign; a later start lacks only the input the operator picks."""
+    """A preset that starts with the edge case generation or with scene generation is a complete campaign; a later start lacks only the input the operator picks."""
     for preset in builtin_presets():
         assert "input" not in preset.config
         config = parse_campaign_config(yaml.safe_dump(preset.config))
-        if config.first_step == CampaignStep.DESIGN_SPACE_EXPLORATION:
-            assert [spec.class_id for spec in validate_campaign_config(config).classes] == ["exploration"], preset.preset_id
+        if config.first_step == CampaignStep.EDGE_CASE_GENERATION:
+            assert [spec.class_id for spec in validate_campaign_config(config).classes] == ["edge_case_generation"], preset.preset_id
         elif config.first_step == CampaignStep.SCENE_GENERATION:
             assert validate_campaign_config(config).classes, preset.preset_id
         else:
@@ -35,13 +35,13 @@ def test_the_shipped_presets_validate_and_hold_no_input():
 
 def test_the_shipped_presets_cover_every_step_start_and_simulator():
     presets = builtin_presets()
-    assert {preset.config["steps"][0] for preset in presets} == {"design_space_exploration", "scene_generation", "simulation"}
+    assert {preset.config["steps"][0] for preset in presets} == {"edge_case_generation", "scene_generation", "simulation"}
     assert {tuple(preset.config["steps"]) for preset in presets} >= {("scene_generation",), ("scene_generation", "trajectory_generation")}
     layers = {run["stack"]["simulation_layer"] for preset in presets for run in preset.config.get("execution", {}).get("runs", [])}
     assert layers == {"kinematic", "ardupilot_sim", "gazebo"}
 
 
-STEP_SECTIONS = {"design_space_exploration": "design_space_exploration", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
+STEP_SECTIONS = {"edge_case_generation": "edge_case_generation", "scene_generation": "scene_generation", "trajectory_generation": "trajectories", "simulation": "execution"}
 
 
 def test_the_shipped_presets_give_each_step_they_run_its_tries_and_timeouts():
@@ -103,7 +103,7 @@ FIRST_STEP_REPLICAS = {
     "10_trajectory_planning_check": 2,
     "11_simulate_saved_trajectories": 1,
     "12_usv_navigation_straight_low_tcpa": 1,
-    "13_design_space_exploration": 1,
+    "13_edge_case_generation": 1,
     "14_moos_ivp_comparison": 3,
 }
 
@@ -122,7 +122,7 @@ def test_the_shipped_presets_count_their_first_steps_replicas_instead_of_quotas(
             assert {spec.replicas for spec in validate_campaign_config(config).classes} == {config.first_step_replicas}, preset.preset_id
 
 
-def test_the_exploration_preset_lists_its_scopes():
-    (preset,) = [preset for preset in builtin_presets() if preset.preset_id == "13_design_space_exploration"]
-    section = preset.config["design_space_exploration"]
+def test_the_edge_case_generation_preset_lists_its_scopes():
+    (preset,) = [preset for preset in builtin_presets() if preset.preset_id == "13_edge_case_generation"]
+    section = preset.config["edge_case_generation"]
     assert section["scopes"] == ["TS = 2, StaticObstacle = 0"] and section["replicas"] == 1 and not {"scope", "quota"} & set(section)

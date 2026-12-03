@@ -21,7 +21,7 @@ from scenegems_tool.cluster.worker_node.jobs.calibration_deviation_job import Ca
 from scenegems_tool.cluster.worker_node.jobs.job_runner import run_job
 from scenegems_tool.cluster.worker_node.subsystem import Subsystem
 from scenegems_tool.gateway.frame_series import decode_frames
-from scenegems_tool.subsystems.design_space_exploration.design_space import default_specification, parse_scope
+from scenegems_tool.subsystems.edge_case_generation.edge_cases import default_specification, parse_scope
 from scenegems_tool.subsystems.monitoring.monitoring_worker import SeriesMonitor
 from utils.file_system_utils import COLREGS_CONSTANTS_FOLDER, FUNCTIONAL_MODELS_FOLDER, STATIC_OBSTACLE_TYPES_FOLDER, VESSEL_TYPES_FOLDER
 
@@ -58,15 +58,15 @@ def test_post_hoc_monitoring_runs_on_the_monitoring_pool(k3d_worker_node, make_j
     assert {frame["scenarioId"] for frame in frames} == {"monitor-1-1"}
 
 
-def test_the_design_space_exploration_pool_explores_and_refuses_what_does_not_parse(k3d_worker_node, make_job):
+def test_the_edge_case_generation_pool_generates_and_refuses_what_does_not_parse(k3d_worker_node, make_job):
     """Both jobs go to one long-lived pool."""
-    worker_node = k3d_worker_node({JobType.DESIGN_SPACE_EXPLORATION: 1})
+    worker_node = k3d_worker_node({JobType.EDGE_CASE_GENERATION: 1})
     report = RecordingReport()
-    explored = make_job(JobType.DESIGN_SPACE_EXPLORATION, {"problem": default_specification(), "scopes": list(parse_scope("TS = 1, StaticObstacle = 0")), "timeout_s": 120}, job_id="explore-1")
-    result = run_job(explored, worker_node, report)
-    pool = worker_node.pools.get(Subsystem.DESIGN_SPACE_EXPLORATION)
-    assert pool.names.deployment == f"{worker_node.worker_node_id}-design-space-exploration-subsystem" and pool.is_available()
-    broken = make_job(JobType.DESIGN_SPACE_EXPLORATION, {"problem": "class A extends Missing.", "scopes": ["A=1"], "timeout_s": 60}, job_id="explore-2")
+    generated_fecs = make_job(JobType.EDGE_CASE_GENERATION, {"problem": default_specification(), "scopes": list(parse_scope("TS = 1, StaticObstacle = 0")), "timeout_s": 120}, job_id="generate-1")
+    result = run_job(generated_fecs, worker_node, report)
+    pool = worker_node.pools.get(Subsystem.EDGE_CASE_GENERATION)
+    assert pool.names.deployment == f"{worker_node.worker_node_id}-edge-case-generation-subsystem" and pool.is_available()
+    broken = make_job(JobType.EDGE_CASE_GENERATION, {"problem": "class A extends Missing.", "scopes": ["A=1"], "timeout_s": 60}, job_id="generate-2")
     with pytest.raises(JobFailed) as failure:
         run_job(broken, worker_node, RecordingReport())
     assert not failure.value.retryable and str(failure.value)

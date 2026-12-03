@@ -25,7 +25,7 @@ export const COMPONENTS = [
   "simulation_layer/ardupilot_sim",
   "simulation_layer/gazebo",
   "simulation_layer/real_vessel",
-  "design_space_exploration",
+  "edge_case_generation",
   "scene_generation",
   "trajectory_generation",
   "monitoring",
@@ -46,7 +46,7 @@ const COMPONENT_LABELS: Record<string, string> = {
   "simulation_layer/ardupilot_sim": "ArduPilot SITL",
   "simulation_layer/gazebo": "Gazebo",
   "simulation_layer/real_vessel": "Real vessel",
-  design_space_exploration: "Design space exploration",
+  edge_case_generation: "Edge case generation",
   scene_generation: "Scene generation",
   trajectory_generation: "Trajectory generation",
   monitoring: "Monitoring",
@@ -55,7 +55,7 @@ const COMPONENT_LABELS: Record<string, string> = {
 
 /** The subsystem component of each job type but the simulation (`JOB_TYPE_COMPONENTS`). */
 export const JOB_TYPE_COMPONENTS: Record<string, string> = {
-  design_space_exploration: "design_space_exploration",
+  edge_case_generation: "edge_case_generation",
   scene_generation: "scene_generation",
   trajectory_generation: "trajectory_generation",
   "monitoring.post_hoc": "monitoring",

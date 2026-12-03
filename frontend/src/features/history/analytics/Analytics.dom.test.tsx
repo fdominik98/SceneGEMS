@@ -110,8 +110,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the analytics of a campaign", () => {
-  it("have a view of the campaign, one per step after the exploration and one of the rules", async () => {
-    renderAnalytics(["design_space_exploration", "scene_generation", "simulation"]);
+  it("have a view of the campaign, one per step after the edge case generation and one of the rules", async () => {
+    renderAnalytics(["edge_case_generation", "scene_generation", "simulation"]);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Scene generation", "Simulation", "Rules"]);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("article", { name: "Complete tasks through the steps" })).toBeInTheDocument();

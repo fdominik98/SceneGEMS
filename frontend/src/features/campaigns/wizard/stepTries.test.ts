@@ -31,7 +31,7 @@ describe("stepTasks", () => {
     ]);
   });
 
-  it("starts from the first step the campaign runs, and counts the exploration's tasks in all", () => {
+  it("starts from the first step the campaign runs, and counts the edge case generation's tasks in all", () => {
     const later = draftOf((draft) => {
       draft.steps = ["trajectory_generation", "simulation"];
       draft.scenes.replicas = 9;
@@ -41,14 +41,14 @@ describe("stepTasks", () => {
       ["trajectory_generation", 3],
       ["simulation", 3],
     ]);
-    const exploring = draftOf((draft) => {
-      draft.steps = ["design_space_exploration", "scene_generation"];
-      draft.exploration.scopes = ["TS = 2", "TS = 3"];
-      draft.exploration.replicas = 3;
+    const edgeCaseCampaign = draftOf((draft) => {
+      draft.steps = ["edge_case_generation", "scene_generation"];
+      draft.edgeCaseGeneration.scopes = ["TS = 2", "TS = 3"];
+      draft.edgeCaseGeneration.replicas = 3;
       draft.scenes.replicas = 4;
     });
-    expect(stepTasks(exploring).map((row) => [row.step, row.replicas, row.perFec, row.inAll])).toEqual([
-      ["design_space_exploration", 3, null, 6],
+    expect(stepTasks(edgeCaseCampaign).map((row) => [row.step, row.replicas, row.perFec, row.inAll])).toEqual([
+      ["edge_case_generation", 3, null, 6],
       ["scene_generation", 4, 4, null],
     ]);
   });
@@ -80,15 +80,15 @@ describe("plannedPerFec", () => {
     expect(plannedPerFec(draftOf())).toBe("1 scene generation, 1 trajectory generation and 1 simulation tasks per FEC");
   });
 
-  it("names what the tasks are planned for: a FEC, an explored FEC or an item", () => {
+  it("names what the tasks are planned for: a FEC, a generated FEC or an item", () => {
     expect(plannedUnit(draftOf())).toBe("FEC");
     const items = draftOf((draft) => void (draft.steps = ["simulation"]));
     expect([plannedUnit(items), plannedPerFec(items)]).toEqual(["item", "1 simulation task per item"]);
-    const exploring = draftOf((draft) => void (draft.steps = ["design_space_exploration", "scene_generation", "trajectory_generation"]));
-    expect(plannedPerFec(exploring)).toBe("1 scene generation and 1 trajectory generation tasks per explored FEC");
+    const edgeCaseCampaign = draftOf((draft) => void (draft.steps = ["edge_case_generation", "scene_generation", "trajectory_generation"]));
+    expect(plannedPerFec(edgeCaseCampaign)).toBe("1 scene generation and 1 trajectory generation tasks per generated FEC");
   });
 
-  it("is null for an exploration alone", () => {
-    expect(plannedPerFec(draftOf((draft) => void (draft.steps = ["design_space_exploration"])))).toBeNull();
+  it("is null for an edge case generation alone", () => {
+    expect(plannedPerFec(draftOf((draft) => void (draft.steps = ["edge_case_generation"])))).toBeNull();
   });
 });

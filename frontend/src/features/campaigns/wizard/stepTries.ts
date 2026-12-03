@@ -41,9 +41,9 @@ export interface StepTasks {
   step: CampaignStep;
   label: string;
   replicas: number;
-  /** The tasks of the step each FEC (each item) gets; null for the exploration, which is what finds the FECs. */
+  /** The tasks of the step each FEC (each item) gets; null for the edge case generation, which is what finds the FECs. */
   perFec: number | null;
-  /** The exploration's tasks in all, its scopes times its replicas; null for the other steps. */
+  /** The edge case generation's tasks in all, its scopes times its replicas; null for the other steps. */
   inAll: number | null;
   /** The tries each task of the step, its monitor and its calibration may take. */
   tries: number;
@@ -57,7 +57,7 @@ function seconds(value: number | null): string {
 
 /** The campaign's steps in chain order. A step's tasks per FEC are its replicas for every task of the step before. */
 export function stepTasks(draft: WizardDraft): StepTasks[] {
-  const { exploration, scenes, trajectories, execution } = draft;
+  const { edgeCaseGeneration, scenes, trajectories, execution } = draft;
   const rows: StepTasks[] = [];
   // The tasks of the step before, per FEC: one before the first step that runs per FEC
   let perFec = 1;
@@ -66,16 +66,16 @@ export function stepTasks(draft: WizardDraft): StepTasks[] {
     perFec *= own * configs;
     rows.push({ step, label: CAMPAIGN_STEP_LABELS[step], replicas: own, perFec, inAll: null, tries: triesOf(failureBudget), timeouts });
   };
-  if (runsStep(draft.steps, "design_space_exploration")) {
-    const replicas = replicasOf(exploration.replicas);
+  if (runsStep(draft.steps, "edge_case_generation")) {
+    const replicas = replicasOf(edgeCaseGeneration.replicas);
     rows.push({
-      step: "design_space_exploration",
-      label: CAMPAIGN_STEP_LABELS.design_space_exploration,
+      step: "edge_case_generation",
+      label: CAMPAIGN_STEP_LABELS.edge_case_generation,
       replicas,
       perFec: null,
-      inAll: exploration.scopes.length * replicas,
-      tries: triesOf(exploration.failureBudget),
-      timeouts: [seconds(exploration.timeoutS)],
+      inAll: edgeCaseGeneration.scopes.length * replicas,
+      tries: triesOf(edgeCaseGeneration.failureBudget),
+      timeouts: [seconds(edgeCaseGeneration.timeoutS)],
     });
   }
   if (runsStep(draft.steps, "scene_generation")) {
@@ -103,11 +103,11 @@ export function listed(parts: readonly string[]): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join("");
 }
 
-/** What the tasks of the first step are planned for: a FEC, a FEC the exploration finds, or an input item. */
+/** What the tasks of the first step are planned for: a FEC, a FEC the edge case generation finds, or an input item. */
 export function plannedUnit(draft: WizardDraft): string {
   switch (inputKindOf(normalizeSteps(draft.steps))) {
-    case "explored":
-      return "explored FEC";
+    case "generated":
+      return "generated FEC";
     case "catalog_or_scenarios":
       return "FEC";
     default:
@@ -117,7 +117,7 @@ export function plannedUnit(draft: WizardDraft): string {
 
 /**
  * The tasks planned for each FEC in words ("2 scene generation, 6 trajectory generation and 24 simulation tasks per
- * FEC"), step by step the numbers of the review's table. Null for an exploration alone.
+ * FEC"), step by step the numbers of the review's table. Null for an edge case generation alone.
  */
 export function plannedPerFec(draft: WizardDraft): string | null {
   const steps = stepTasks(draft).flatMap((row) => (row.perFec === null ? [] : [{ count: row.perFec, text: `${row.perFec} ${row.label.toLowerCase()}` }]));

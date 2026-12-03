@@ -89,5 +89,5 @@ def test_a_task_names_its_parent_and_its_scope_or_run():
     (parent,) = CampaignTaskRow.__table__.c.parent_id.foreign_keys
     assert (parent.target_fullname, parent.ondelete) == ("campaign_task.id", "CASCADE")
     assert CampaignTaskRow.__table__.c.parent_id.nullable  # a root has none
-    assert {"ck_campaign_task_scope_of_an_exploration", "ck_campaign_task_run_of_a_simulation", "ck_campaign_task_indexes_not_negative"} <= _names(CampaignTaskRow.__table__)
-    assert [step.value for step in TaskStep] == ["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"]
+    assert {"ck_campaign_task_scope_of_edge_cases", "ck_campaign_task_run_of_a_simulation", "ck_campaign_task_indexes_not_negative"} <= _names(CampaignTaskRow.__table__)
+    assert [step.value for step in TaskStep] == ["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"]

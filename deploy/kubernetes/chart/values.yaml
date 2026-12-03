@@ -37,8 +37,8 @@ images:
 # The deployment tool sets the images it pushed, which are those of the components its worker nodes offer; empty
 # means the code's default, <repository>:<imageTag>, which a worker node without that component never runs.
 workerNodeImages:
-  # Repository scenegems-design-space-exploration-subsystem: component design_space_exploration
-  DESIGN_SPACE_EXPLORATION_IMAGE: ""
+  # Repository scenegems-edge-case-generation-subsystem: component edge_case_generation
+  EDGE_CASE_GENERATION_IMAGE: ""
   # Repository scenegems-scene-generation-subsystem: component scene_generation
   SCENE_GENERATION_IMAGE: ""
   # Repository scenegems-trajectory-generation-subsystem: component trajectory_generation
@@ -111,7 +111,7 @@ workerNodeDefaults:
     - asv_system/usv_navigation
     - control_layer/none
     - simulation_layer/kinematic
-    - design_space_exploration
+    - edge_case_generation
     - scene_generation
     - trajectory_generation
     - monitoring
@@ -119,7 +119,7 @@ workerNodeDefaults:
   # How many jobs of each type run at once (SCENEGEMS_WORKER_NODE_SLOTS, joined as type:slots with commas)
   slots:
     simulation: 2
-    design_space_exploration: 1
+    edge_case_generation: 1
     scene_generation: 1
     trajectory_generation: 1
     monitoring.post_hoc: 1

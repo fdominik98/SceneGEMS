@@ -1,7 +1,7 @@
 """Which tasks a FEC starts and completes, and when it closes, so the outcome does not depend on timing.
 
 A FEC (class) plans a tree of tasks (StageGraph.planned): its root tasks (its replicas of its first
-step; the exploration class's, one per scope and replica; an item campaign's simulation, one per
+step; the edge case generation class's, one per scope and replica; an item campaign's simulation, one per
 replica and run config) and, per task of a step, the next step's replicas. Every task has its own
 seed (case_seed for a root, replica_seed for a child), so what a task gives is a function of its
 seed and not of when it ran:
@@ -20,11 +20,11 @@ seed and not of when it ran:
 Backpressure: a new root task starts only while the stage it starts at has fewer queued jobs (and
 intents) of the campaign than its cap. No other stage holds it back: the slots of every job type fill
 at once, so scenes are generated while simulations wait in their queue, and the root tasks of the FECs
-found so far start while explorations are still queued. A worker node with no CPU left is held by the
+found so far start while edge case generations are still queued. A worker node with no CPU left is held by the
 scheduler (worker_node_eligibility.py), not here. The cap of a stage is the config's or, when that is
-larger, the slots the campaign's worker nodes offer for the stage now (ClusterCaps), the exploration's
+larger, the slots the campaign's worker nodes offer for the stage now (ClusterCaps), the edge case generation's
 too: a cap below the slots would start fewer tasks in a tick than the cluster has free slots for, and
-leave them idle while work is left, so explorations of several scopes run on several machines at once.
+leave them idle while work is left, so edge case generations of several scopes run on several machines at once.
 """
 
 from dataclasses import dataclass, field
@@ -94,7 +94,7 @@ class ClusterCaps:
 
     slots are, per stage, the slots of the stage's job type on the worker nodes that may run the
     campaign's jobs now. The cap of a stage is the larger of the two, so the queue of a stage can
-    always hold a job for every slot, the exploration's too: its tasks (one per scope and replica)
+    always hold a job for every slot, the edge case generation's too: its tasks (one per scope and replica)
     are independent and run on several machines at once.
     """
 

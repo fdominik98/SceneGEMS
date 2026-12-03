@@ -807,7 +807,7 @@
   align-self: flex-start;
 }
 
-/* The exploration's scopes, one box a row */
+/* The edge case generation's scopes, one box a row */
 .wiz-scopes,
 .wiz-scope-list {
   display: flex;
@@ -1558,8 +1558,8 @@ button.wiz-catalog-item:disabled {
   }
 }
 
-/* The design space exploration page: the specification editor gets room to read a metamodel. */
-.wiz-exploration-editor {
+/* The edge case generation page: the specification editor gets room to read a metamodel. */
+.wiz-edge-case-generation-editor {
   display: flex;
   flex-direction: column;
   height: 420px;

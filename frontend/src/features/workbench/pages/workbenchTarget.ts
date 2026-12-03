@@ -8,20 +8,20 @@ import { useUiStore, type WorkbenchView } from "../../../app/uiStore";
  * when it mounts or when a target is queued, and loads or follows it from there.
  */
 
-export type WorkbenchPage = "designSpaceExploration" | "sceneGeneration" | "trajectoryGeneration" | "simulation";
+export type WorkbenchPage = "edgeCaseGeneration" | "sceneGeneration" | "trajectoryGeneration" | "simulation";
 
 /** The pages in the order of the chain: the step panels number them from here ("Step 2 of 4"). */
-export const WORKBENCH_STEP_PAGES: readonly WorkbenchPage[] = ["designSpaceExploration", "sceneGeneration", "trajectoryGeneration", "simulation"];
+export const WORKBENCH_STEP_PAGES: readonly WorkbenchPage[] = ["edgeCaseGeneration", "sceneGeneration", "trajectoryGeneration", "simulation"];
 
 export interface WorkbenchTarget {
   page: WorkbenchPage;
   campaignId: string;
   /** The task of `step` whose output the page shows or follows. */
   taskId: number;
-  step: "design_space_exploration" | "scene_generation" | "trajectory_generation" | "simulation";
+  step: "edge_case_generation" | "scene_generation" | "trajectory_generation" | "simulation";
   /** Simulation outputs. */
   runRecordId?: number;
-  /** The explored FEC to select on the design space exploration page (`explored/0.1/00003`); the task is the exploration's. */
+  /** The generated FEC to select on the edge case generation page (`generated/0.1/00003`); the task is the edge case generation's. */
   fecId?: string;
   /** The task's path in its FEC (`2/1/0.3`), for labels; `taskId` is the control node's database id. */
   taskPath?: string;
@@ -31,7 +31,7 @@ export interface WorkbenchTarget {
 
 /** The workbench view that shows each page: the page ids are the view ids of `uiStore`. */
 export const WORKBENCH_VIEW_OF_PAGE: Record<WorkbenchPage, WorkbenchView> = {
-  designSpaceExploration: "designSpaceExploration",
+  edgeCaseGeneration: "edgeCaseGeneration",
   sceneGeneration: "sceneGeneration",
   trajectoryGeneration: "trajectoryGeneration",
   simulation: "simulation",
@@ -39,7 +39,7 @@ export const WORKBENCH_VIEW_OF_PAGE: Record<WorkbenchPage, WorkbenchView> = {
 
 /** The page an output of a step belongs on. */
 export const WORKBENCH_PAGE_OF_STEP: Record<WorkbenchTarget["step"], WorkbenchPage> = {
-  design_space_exploration: "designSpaceExploration",
+  edge_case_generation: "edgeCaseGeneration",
   scene_generation: "sceneGeneration",
   trajectory_generation: "trajectoryGeneration",
   simulation: "simulation",

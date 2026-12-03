@@ -160,11 +160,11 @@ describe("buildCampaignConfig input", () => {
     });
   });
 
-  it("writes a FEC an exploration of Campaign History found as a functional scenario, without its source (the config has no field for it)", () => {
+  it("writes a FEC an edge case generation of Campaign History found as a functional scenario, without its source (the config has no field for it)", () => {
     const draft = baseDraft();
     draft.steps = ["scene_generation"];
     draft.input.scenarios = [
-      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "explored/00003" }, uploadedAt: null }),
+      scenario({ id: "sc4", name: "Two vessels FEC 3", fileName: "FEC 3 of Two vessels", source: { campaign_id: "x1", entry: "Two vessels", fec_id: "generated/00003" }, uploadedAt: null }),
     ];
     const config = buildCampaignConfig(draft, catalog);
     expect(config.input).toEqual({

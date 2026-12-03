@@ -5,7 +5,7 @@ title: Campaign wizard
 
 # Campaign wizard
 
-The Campaigns section defines and starts campaigns. A campaign runs a consecutive part of the chain design space exploration, scene generation, trajectory generation and simulation, with an optional monitor after each step. The wizard walks through the choices and checks the finished config on the control node before it creates the campaign. Your entries are kept in this browser until the campaign is created or you discard them.
+The Campaigns section defines and starts campaigns. A campaign runs a consecutive part of the chain edge case generation, scene generation, trajectory generation and simulation, with an optional monitor after each step. The wizard walks through the choices and checks the finished config on the control node before it creates the campaign. Your entries are kept in this browser until the campaign is created or you discard them.
 
 ## Presets
 
@@ -39,7 +39,7 @@ Ticking several values of a filter shows the presets with any of them (Steps and
 | Trajectory planning check without simulation | Scene and trajectory generation with the planned trajectories judged |
 | Simulate saved trajectories: kinematic and ArduPilot SITL | Simulation only; pick the trajectories on the Input page |
 | USV Navigation on straight trajectories with low TCPA | One scene per two-vessel FEC without obstacles, low TCPA enforced and straight trajectories, USV Navigation steering the own ship, with the post hoc monitor after every step |
-| Design space exploration: every three-vessel FEC, one scene each | Explores `TS = 2, StaticObstacle = 0` with the control node's default specification, then scene generation, trajectory generation and a kinematic replay with the post hoc monitor, one case of each FEC found |
+| Edge case generation: every three-vessel FEC, one scene each | Generates `TS = 2, StaticObstacle = 0` with the control node's default specification, then scene generation, trajectory generation and a kinematic replay with the post hoc monitor, one case of each FEC found |
 | MOOS-IvP against the planned trajectories | Two runs per two-vessel trajectory set: the planned trajectories replayed, and MOOS-IvP's helm steering the own ship with its COLREGS behaviour. Needs a worker node with the MOOS-IvP layer |
 
 **Save this draft as a preset** stores the current draft on the control node under a name, with a description; tick **Replace a saved preset of the same name** to overwrite one. A preset keeps the steps, scope, domain, trajectories, runs, resources and policy, but no input: uploaded files and picked outputs belong to one campaign, so you pick them again each time. A saved preset can be deleted; the shipped ones cannot.
@@ -52,7 +52,7 @@ Under the header, the wizard lists what the draft still misses before the campai
 
 Above the pages, the campaign map draws the campaign as a graph of what it does, as set so far. The chain runs left to right: the input, each step the campaign runs, one box per simulation run inside the simulation frame (every trajectory set goes through each run), and the review. Arrows show what each part hands on. A step the campaign does not run is a dashed box marked "Not run". Under the chain, a row holds what applies to the whole campaign: Steps, Domain, Resources and Policy.
 
-Each box says in a few words what its page holds (the FECs of the input, the scopes and replicas of the exploration, a step's monitor, a run's stack and repeats, whether the control node accepted the config), so you see what the earlier pages set while you fill in the next one. The review's box lists the tasks planned per FEC, one line per step, such as "2 scene generation", "6 trajectory generation", "24 simulation". A box opens its page; a run's box opens the Simulation page at that run. The boxes of the page shown are highlighted, and a red count marks the problems a page has. In a window too narrow for the whole map, it moves to the page you are on and shades the side that goes on; drag it sideways to see the rest.
+Each box says in a few words what its page holds (the FECs of the input, the scopes and replicas of the edge case generation, a step's monitor, a run's stack and repeats, whether the control node accepted the config), so you see what the earlier pages set while you fill in the next one. The review's box lists the tasks planned per FEC, one line per step, such as "2 scene generation", "6 trajectory generation", "24 simulation". A box opens its page; a run's box opens the Simulation page at that run. The boxes of the page shown are highlighted, and a red count marks the problems a page has. In a window too narrow for the whole map, it moves to the page you are on and shades the side that goes on; drag it sideways to see the rest.
 
 **List** shows the pages as a numbered list in place of the map, and **Map** brings the map back. The choice is kept in this browser. The footer says which page of how many you are on.
 
@@ -69,9 +69,9 @@ The wizard shows only the pages the chosen steps need. Each step the campaign ru
 | Page | Shown when | What it holds |
 |------|------------|---------------|
 | Steps | always | The campaign's name and description, the first and the last step |
-| Input | always | What the first step starts from: catalog FECs and functional scenarios, scenes, or trajectories. A campaign that starts with the exploration takes none: its FECs come from the exploration |
+| Input | always | What the first step starts from: catalog FECs and functional scenarios, scenes, or trajectories. A campaign that starts with the edge case generation takes none: its FECs come from the edge case generation |
 | Domain | always | The cluster's domain configuration, or customized COLREGS constants, vessel types and obstacle types for this campaign only |
-| Design space exploration | design space exploration is a step | The specification, one or several scopes, the maximum number of FECs, and the replicas, timeout and failure budget of the exploration |
+| Edge case generation | edge case generation is a step | The specification, one or several scopes, the maximum number of FECs, and the replicas, timeout and failure budget of the edge case generation |
 | Scene generation | scene generation is a step | The monitor after scene generation, the replicas, timeout and failure budget of scene generation, and the low TCPA option |
 | Trajectory generation | trajectory generation is a step | The trajectory generator and its parameters, the monitor after trajectory generation, and the replicas, timeout and failure budget of trajectory generation |
 | Simulation | simulation is a step | The simulation runs: stack (the kinematic layer, ArduPilot on SITL or Gazebo, or the custom controller on Gazebo, each with replay, or with USV Navigation or MOOS-IvP on the own ship), environment, seed, repeats and monitor, and the replicas, timeout and failure budget shared by all runs |
@@ -83,46 +83,46 @@ A run's **Stack** field opens the catalog of the control node's stacks, with the
 
 ## Steps
 
-Choose **Start with** and **Stop after**. The steps in between run too, so the part is always consecutive: the design space exploration alone or with any steps after it, scene generation alone, scene generation and trajectory generation, scene generation through simulation, trajectory generation alone or with simulation, or simulation alone. A step that is not chosen hides its pages and writes nothing into the config.
+Choose **Start with** and **Stop after**. The steps in between run too, so the part is always consecutive: the edge case generation alone or with any steps after it, scene generation alone, scene generation and trajectory generation, scene generation through simulation, trajectory generation alone or with simulation, or simulation alone. A step that is not chosen hides its pages and writes nothing into the config.
 
 The monitor after each step is chosen on the step's own page:
 
 | Step | Monitor choice |
 |------|----------------|
-| Design space exploration | None: it has no monitor |
+| Edge case generation | None: it has no monitor |
 | Scene generation | No monitor, or the post hoc monitor, which judges each generated scene as a one-scene log (the initial situation) |
 | Trajectory generation | No monitor, or the post hoc monitor, which judges the planned trajectories |
 | Simulation | Set per run on the Simulation page: post hoc, live or none |
 
 Changing the first step removes chosen input items that do not fit it, such as scenes when the campaign now starts with simulation.
 
-## Design space exploration
+## Edge case generation
 
-This page is shown when the design space exploration is a step. It holds:
+This page is shown when the edge case generation is a step. It holds:
 
-- **Metamodel and well-formedness constraints**: the specification editor, with **Load the default**, **Open file...** and an export, as on the [Design Space Exploration](./design-space-exploration) page. An empty editor starts from the control node's default, and a preset that leaves the specification out explores that default. Its **Text** and **Graph** switch shows the specification as a [metamodel graph](./design-space-exploration#text-or-graph); the choice is the same as on the workbench page.
-- **Scopes**: how many objects of each class a model has, such as `TS = 2, StaticObstacle = 0`, checked as you type. **Add a scope** adds another one, up to 20, and **Remove** takes one out. Each scope is explored on its own, and the campaign runs every FEC any of them finds, once. Two scopes with the same entries, in any order, are refused.
-- **Max FECs**: each scope's exploration stops after this many; empty finds every FEC.
-- **Replicas**, **Timeout** and **Failure budget** of the exploration: see [Replicas, tries and timeouts](#replicas-tries-and-timeouts). A replica is the same design space exploration task of a scope again with a different seed. It helps when the FEC cap or the timeout cuts an exploration short, as another seed can find other FECs. The FECs found until the timeout are kept.
+- **Metamodel and well-formedness constraints**: the specification editor, with **Load the default**, **Open file...** and an export, as on the [Edge Case Generation](./edge-case-generation) page. An empty editor starts from the control node's default, and a preset that leaves the specification out takes that default. Its **Text** and **Graph** switch shows the specification as a [metamodel graph](./edge-case-generation#text-or-graph); the choice is the same as on the workbench page.
+- **Scopes**: how many objects of each class a model has, such as `TS = 2, StaticObstacle = 0`, checked as you type. **Add a scope** adds another one, up to 20, and **Remove** takes one out. Each scope runs on its own, and the campaign runs every FEC any of them finds, once. Two scopes with the same entries, in any order, are refused.
+- **Max FECs**: each scope's edge case generation stops after this many; empty finds every FEC.
+- **Replicas**, **Timeout** and **Failure budget** of the edge case generation: see [Replicas, tries and timeouts](#replicas-tries-and-timeouts). A replica is the same edge case generation task of a scope again with a different seed. It helps when the FEC cap or the timeout cuts an edge case generation short, as another seed can find other FECs. The FECs found until the timeout are kept.
 
-How many FECs there are is known only once the exploration ran. The review therefore gives the planned tasks "per explored FEC" in place of a total, or says that the campaign ends with the list of FECs.
+How many FECs there are is known only once the edge case generation ran. The review therefore gives the planned tasks "per generated FEC" in place of a total, or says that the campaign ends with the list of FECs.
 
-### How a campaign that explores runs
+### How a campaign that generates edge cases runs
 
-The campaign starts with one entry in its FEC list called `exploration`. It holds one design space exploration task per scope and replica, and these tasks may run on different machines. As soon as one of them completes, each FEC it found appears as `explored/<scope>.<replica>/<index>` (counted from 0) and runs through the later steps with the replicas of those steps, while the other explorations still run. A FEC that several scopes or replicas find is a FEC of each, and its scenes are generated again with the same seeds, so let the scopes not overlap. A campaign that only explores ends when its last exploration does. An exploration that finds nothing says why, and the campaign ends when none of them finds anything.
+The campaign starts with one entry in its FEC list called `edge_case_generation`. It holds one edge case generation task per scope and replica, and these tasks may run on different machines. As soon as one of them completes, each FEC it found appears as `generated/<scope>.<replica>/<index>` (counted from 0) and runs through the later steps with the replicas of those steps, while the other edge case generations still run. A FEC that several scopes or replicas find is a FEC of each, and its scenes are generated again with the same seeds, so let the scopes not overlap. A campaign that only generates edge cases ends when its last edge case generation does. An edge case generation that finds nothing says why, and the campaign ends when none of them finds anything.
 
 ## Input
 
-The Input page depends on the first step. A campaign that starts with the design space exploration has nothing to choose here: its FECs come from the exploration, with no catalog scope and no input.
+The Input page depends on the first step. A campaign that starts with the edge case generation has nothing to choose here: its FECs come from the edge case generation, with no catalog scope and no input.
 
 ### Scene generation
 
-A functional equivalence class (FEC) is one functional scenario: a scenario of the control node's catalog, a file you add, or a FEC a design space exploration found.
+A functional equivalence class (FEC) is one functional scenario: a scenario of the control node's catalog, a file you add, or a FEC an edge case generation found.
 
 - **Catalog FECs**: pick folders, patterns or FECs from the control node's catalog, in one or several scope entries.
 - **Functional scenarios**: each becomes a FEC of its own named `scenario/<name>`, listed in one table. Give each a name without a slash; names must differ.
   - **Add scenario files**: your own functional scenario files (`.problem` files). Each file is uploaded to the control node when you pick it.
-  - **Choose from Campaign History**: the FECs a design space exploration found, in a campaign or on the Design Space Exploration page. The selector lists the entries that ran the exploration with how many FECs each found; choose one, then add its FECs one by one, the page shown, or all of them. A FEC added twice, or with the same text as a scenario already chosen, is skipped. The campaign keeps the FEC's text; Campaign History does not link the new campaign to the entry the FECs came from.
+  - **Choose from Campaign History**: the FECs an edge case generation found, in a campaign or on the Edge Case Generation page. The selector lists the entries that ran the edge case generation with how many FECs each found; choose one, then add its FECs one by one, the page shown, or all of them. A FEC added twice, or with the same text as a scenario already chosen, is skipped. The campaign keeps the FEC's text; Campaign History does not link the new campaign to the entry the FECs came from.
 
 Use either or both. Scope entries without FECs are ignored while there are functional scenarios.
 
@@ -147,7 +147,7 @@ The control node keeps an uploaded file for 24 hours unless a campaign uses it. 
 
 ## Replicas, tries and timeouts
 
-The pages of the design space exploration, scene generation, trajectory generation and simulation each have the same three fields. They apply to every task of the step.
+The pages of the edge case generation, scene generation, trajectory generation and simulation each have the same three fields. They apply to every task of the step.
 
 | Field | Values | What it does |
 |-------|--------|--------------|
@@ -157,11 +157,11 @@ The pages of the design space exploration, scene generation, trajectory generati
 
 ### Replicas
 
-A task is one step applied to one input: the scene generation of one FEC, the trajectory generation of one scene, one run of one trajectory set, the exploration of one scope. A replica is the same task again with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, none waits for another, and replicas may run on different machines.
+A task is one step applied to one input: the scene generation of one FEC, the trajectory generation of one scene, one run of one trajectory set, the edge case generation of one scope. A replica is the same task again with a different seed. Every replica goes on by itself, with tries of its own and its own tasks of the later steps, none waits for another, and replicas may run on different machines.
 
 | Step | A replica is | Note |
 |------|--------------|------|
-| Design space exploration | The exploration of a scope again | A FEC found twice is a FEC of each replica |
+| Edge case generation | The edge case generation of a scope again | A FEC found twice is a FEC of each replica |
 | Scene generation | Another scene of the FEC | Each scene gets its own trajectory generation tasks |
 | Trajectory generation | Another trajectory set of the scene | The straight generator draws no random numbers, so its replicas come out the same |
 | Simulation | Another simulation of a run on a trajectory set | Where the seed does not change a stack's result, every replica gives the same one |
@@ -174,11 +174,11 @@ A monitor judges each output once and would give the same result again, so it al
 
 ### Tries
 
-A try that fails or times out starts over while the failure budget allows, each time with the same timeout. Generation steps (exploration, scenes, trajectories) take a new seed for each new try; runs, monitors and the calibration keep theirs. Every replica has a budget of its own. The post hoc monitor of a step and the calibration of the repeats get as many tries as their step, with timeouts of their own (**Monitor timeout**, **Calibration timeout**).
+A try that fails or times out starts over while the failure budget allows, each time with the same timeout. Generation steps (edge case generation, scenes, trajectories) take a new seed for each new try; runs, monitors and the calibration keep theirs. Every replica has a budget of its own. The post hoc monitor of a step and the calibration of the repeats get as many tries as their step, with timeouts of their own (**Monitor timeout**, **Calibration timeout**).
 
 | Step | A try fails when | After the last try fails |
 |------|------------------|--------------------------|
-| Design space exploration | It fails or finds no FEC in time. One that ends because there is nothing to find is not tried again | The scope and replica give no FECs |
+| Edge case generation | It fails or finds no FEC in time. One that ends because there is nothing to find is not tried again | The scope and replica give no FECs |
 | Scene generation | It fails, times out or gives no valid scene | The scene goes no further and is not replaced; the other replicas go on |
 | Trajectory generation | It fails, times out or gives no complete plan | The trajectory set goes no further and is not replaced; a campaign that ends with this step keeps the incomplete trajectories of the last try |
 | Simulation | It fails or times out | The run is not replaced |
@@ -189,7 +189,7 @@ A FEC whose tasks all completed is complete. One that lost a task is partial: th
 
 | Step | What the timeout limits |
 |------|-------------------------|
-| Design space exploration | One try of the exploration of one scope. It then ends with the FECs found so far, which counts as a success |
+| Edge case generation | One try of the edge case generation of one scope. It then ends with the FECs found so far, which counts as a success |
 | Scene generation | One try of the scene generator for one scene |
 | Trajectory generation | One try for one scene. The search then stops and returns its best plan; a plan cut short is not complete |
 | Simulation | One try of each run. Empty: each stack's own default, 600 s on the kinematic layer and 1800 s on ArduPilot SITL and Gazebo |
@@ -213,4 +213,4 @@ The review's **Tasks and tries** table has one row per step: its replicas, the t
 
 The review step checks the config on the control node as soon as it is complete and has stopped changing. Reasons the control node gives are listed with the page and the entry they belong to, such as a functional scenario or an input item that no longer exists on the control node. **Create paused** stores the campaign without starting it. **Create and start** also needs a usable machine for every job the steps need; the Resources page lists what is missing. The campaign appears in Campaign History with the kind campaign and the origin wizard.
 
-A draft saved by an earlier version of the wizard opens as a campaign with all three steps, on the Input page in place of the former Scope page. Drafts and loaded configs from before replicas had a quota per scope entry or scenario. Their quota becomes the replicas of scene generation, the largest when they differ, and the review says so. Their single exploration scope becomes the first of the scopes, and the case limit becomes the limit on tasks of the first step.
+A draft saved by an earlier version of the wizard opens as a campaign with all three steps, on the Input page in place of the former Scope page. Drafts and loaded configs from before replicas had a quota per scope entry or scenario. Their quota becomes the replicas of scene generation, the largest when they differ, and the review says so. Their single edge case generation scope becomes the first of the scopes, and the case limit becomes the limit on tasks of the first step.

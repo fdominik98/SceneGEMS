@@ -6,12 +6,12 @@ import { groupFecs } from "./analyticsModel";
 import { overviewFigures } from "./overviewFigures";
 import { bar, byVessels, coverage, drawable, fecs, find, labels, line, map, task, violin, ys } from "../../../test/fixtures/figures";
 
-const STEPS: CampaignStep[] = ["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"];
+const STEPS: CampaignStep[] = ["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"];
 const START = Date.parse("2026-10-26T09:00:00+00:00");
 
 describe("the overview", () => {
   const tasks = new Map<CampaignStep, TaskRow[]>([
-    ["design_space_exploration", []],
+    ["edge_case_generation", []],
     ["scene_generation", [task({ fec_id: "a", finished_at: "2026-10-26T09:30:00+00:00", total_runtime_s: 30 }), task({ fec_id: "a", finished_at: "2026-10-26T10:00:00+00:00", total_runtime_s: 50 }), task({ fec_id: "b", state: "dropped", total_runtime_s: 70 })]],
   ]);
   const input = { fecs, steps: STEPS.slice(0, 2), tasks, grouping: byVessels, startMs: START, endMs: START + 2 * 3_600_000, ended: true, runNames: [], machineUse: null };

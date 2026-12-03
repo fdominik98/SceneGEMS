@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { getCatalogStacks, listCatalogClasses } from "../../domain/cluster/campaignApi";
 import { useSelectedCluster } from "../../domain/cluster/clusterStore";
-import { getDesignSpaceDefault } from "../../domain/cluster/presetsApi";
+import { getEdgeCasesDefault } from "../../domain/cluster/presetsApi";
 import { createOperatorClient, OperatorApiError, type OperatorClient } from "../../domain/cluster/operatorApi";
 
 /** The operator client and catalog queries of the Campaigns section (the wizard); entries are followed in Campaign History. */
@@ -40,12 +40,12 @@ export function useCatalogStacks() {
   });
 }
 
-/** The control node's default design space (specification and scope); null from a control node that has none (404). */
-export function useDesignSpaceDefault() {
+/** The control node's default specification and scope (specification and scope); null from a control node that has none (404). */
+export function useEdgeCasesDefault() {
   const client = useOperatorClient();
   return useQuery({
-    queryKey: ["catalog", client?.baseUrl, "design-space"],
-    queryFn: ({ signal }) => getDesignSpaceDefault(client as OperatorClient, signal),
+    queryKey: ["catalog", client?.baseUrl, "edge-cases"],
+    queryFn: ({ signal }) => getEdgeCasesDefault(client as OperatorClient, signal),
     enabled: client !== null,
     staleTime: 5 * 60_000,
     retry: retryUnlessUnreachable,

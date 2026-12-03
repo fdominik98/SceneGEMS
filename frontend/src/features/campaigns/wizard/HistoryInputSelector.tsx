@@ -20,8 +20,8 @@ function sourceWords(steps: readonly CampaignStep[]): string {
 
 /**
  * The input selector for outputs of Campaign History: one button on the Input page that opens the picker in a
- * dialog of its own, so the page keeps only what was chosen. It serves every first step after the design space
- * exploration: explored FECs for scene generation, scenes for trajectory generation, trajectories for simulation.
+ * dialog of its own, so the page keeps only what was chosen. It serves every first step after the edge case
+ * generation: generated FECs for scene generation, scenes for trajectory generation, trajectories for simulation.
  */
 export function HistoryInputSelector({ client, chosen, chosenNoun, ...picker }: HistoryInputSelectorProps) {
   const [open, setOpen] = useState(false);

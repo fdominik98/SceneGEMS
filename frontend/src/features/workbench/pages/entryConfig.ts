@@ -2,7 +2,7 @@ import { formatLocalDateTime } from "../../../domain/localDateTime";
 import { stringify } from "yaml";
 import type { CampaignConfigFormat2, ConfigArtifactRef, InputItemSource, StepMonitor } from "../../../domain/cluster/campaignApi";
 import type { ArtifactRef, CampaignOrigin } from "../../../domain/cluster/schemas";
-import type { DesignSpaceSection } from "../../../domain/designSpace/designSpaceConfig";
+import type { EdgeCasesSection } from "../../../domain/edgeCases/edgeCasesConfig";
 import type { TrajectoryGenerationParamsWire } from "../../../domain/simulation/wireTypes";
 import type { ClusterRunPlan } from "../cluster/simulationJobs";
 import { defaultReferenceGeofence, type ReferenceGeofence } from "../connection/referenceGeofence";
@@ -21,7 +21,7 @@ import type { WorkbenchPage } from "./workbenchTarget";
 export const ENTRY_FAILURE_BUDGET = 0;
 
 export const WORKBENCH_ORIGIN: Record<WorkbenchPage, CampaignOrigin> = {
-  designSpaceExploration: "design_space_exploration",
+  edgeCaseGeneration: "edge_case_generation",
   sceneGeneration: "scene_generation",
   trajectoryGeneration: "trajectory_generation",
   simulation: "simulation",
@@ -85,7 +85,7 @@ function entryPolicy(seed: number) {
   return { keep_frames: true, seed };
 }
 
-export interface DesignSpaceEntryInput {
+export interface EdgeCasesEntryInput {
   name: string;
   /** The metamodel and the well-formedness constraints. */
   specification: string;
@@ -97,11 +97,11 @@ export interface DesignSpaceEntryInput {
 }
 
 /**
- * Design space exploration alone: no input and no scope (the FECs come from the exploration),
- * the specification inline. The exploration's FECs are closed at once and the entry completes.
+ * Edge case generation alone: no input and no scope (the FECs come from the edge case generation),
+ * the specification inline. The edge case generation's FECs are closed at once and the entry completes.
  */
-export function designSpaceEntryConfig(input: DesignSpaceEntryInput): CampaignConfigFormat2 {
-  const section: Omit<DesignSpaceSection, "scope"> = {
+export function edgeCasesEntryConfig(input: EdgeCasesEntryInput): CampaignConfigFormat2 {
+  const section: Omit<EdgeCasesSection, "scope"> = {
     specification: input.specification,
     scopes: [input.scope.trim()],
     replicas: 1,
@@ -112,8 +112,8 @@ export function designSpaceEntryConfig(input: DesignSpaceEntryInput): CampaignCo
   return {
     format: 4,
     name: input.name,
-    steps: ["design_space_exploration"],
-    design_space_exploration: section,
+    steps: ["edge_case_generation"],
+    edge_case_generation: section,
     policy: entryPolicy(input.seed),
   };
 }

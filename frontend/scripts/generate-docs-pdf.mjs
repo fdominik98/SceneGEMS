@@ -15,7 +15,7 @@ const DOC_IDS = [
   'layout',
   'navigation',
   'workbench-pages',
-  'design-space-exploration',
+  'edge-case-generation',
   'scene-generation',
   'trajectory-generation',
   'simulation',

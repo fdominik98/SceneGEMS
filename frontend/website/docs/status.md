@@ -11,7 +11,7 @@ The bottom panel of each workbench page shows the state of its step in a chip be
 
 | Page | States |
 |------|--------|
-| Design Space Exploration | No input yet, Input incomplete, Ready to explore, Exploring, N FECs found, No FEC found |
+| Edge Case Generation | No input yet, Input incomplete, Ready to generate, Generating, N FECs found, No FEC found |
 | Scene Generation | No input yet, Ready to generate, Generating, Generating the batch, Valid scene, No valid scene |
 | Trajectory Generation | No input yet, Ready to plan, Planning (with the seed step) or Generating, Trajectory ready, Incomplete trajectory, No usable trajectory, Failed |
 | Simulation | No input yet, Ready to run, Queued, Running, Finishing, Finished, Failed, Stopped |
@@ -27,4 +27,4 @@ Status text is colored for quick visual identification. A global error bar at th
 
 ## Loading indicators
 
-Spinners appear while the control node's FEC catalog, the domain configuration or the capabilities load, and during scene generation and while the design space exploration waits for its job.
+Spinners appear while the control node's FEC catalog, the domain configuration or the capabilities load, and during scene generation and while the edge case generation waits for its job.

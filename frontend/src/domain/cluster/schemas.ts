@@ -28,7 +28,7 @@ export const campaignActualStateSchema = z.enum([
 /** partial: every case of the FEC ended and fewer than its quota completed (a control node with tries per step); abandoned: the campaign stopped it. */
 export const classStateSchema = z.enum(["open", "complete", "partial", "abandoned"]);
 export const pipelineStageSchema = z.enum([
-  "explore_design_space",
+  "generate_edge_cases",
   "generate_scene",
   "monitor_scene",
   "generate_trajectories",
@@ -42,15 +42,15 @@ export const taskStateSchema = z.enum(["active", "complete", "dropped", "failed"
 export const verdictStateSchema = z.enum(["passed", "failed", "unmonitored"]);
 
 // Phase 6: partial campaigns (design doc 6.3). The chain a campaign runs a consecutive part of, in order.
-// The design space exploration enumerates the FECs of a specification and scope; it has no monitor and no verdicts.
-export const CAMPAIGN_STEPS = ["design_space_exploration", "scene_generation", "trajectory_generation", "simulation"] as const;
+// The edge case generation enumerates the FECs of a specification and scope; it has no monitor and no verdicts.
+export const CAMPAIGN_STEPS = ["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"] as const;
 export const campaignStepSchema = z.enum(CAMPAIGN_STEPS);
-/** The steps of a config or an entry that names none (format 1, a control node before Phase 6): the chain before the design space exploration. */
+/** The steps of a config or an entry that names none (format 1, a control node before Phase 6): the chain before the edge case generation. */
 export const IMPLIED_STEPS = ["scene_generation", "trajectory_generation", "simulation"] as const;
 /** The step a verdict belongs to: `scene` and `trajectories` verdicts have run index 0. */
 export const verdictStepSchema = z.enum(["scene", "trajectories", "simulation"]);
 export const campaignKindSchema = z.enum(["campaign", "workbench"]);
-export const CAMPAIGN_ORIGINS = ["wizard", "cli", "design_space_exploration", "scene_generation", "trajectory_generation", "simulation", "live_session"] as const;
+export const CAMPAIGN_ORIGINS = ["wizard", "cli", "edge_case_generation", "scene_generation", "trajectory_generation", "simulation", "live_session"] as const;
 export const campaignOriginSchema = z.enum(CAMPAIGN_ORIGINS);
 /** Where a run record came from: a cluster job or a recorded live session. */
 export const runSourceSchema = z.enum(["job", "live_session"]);
@@ -269,7 +269,7 @@ export const campaignRowTotalsSchema = z.object({
   verdicts: z.record(z.string(), z.record(z.string(), z.number().int())),
 });
 
-/** An exploration task that found a FEC, and where in its result. */
+/** An edge case generation task that found a FEC, and where in its result. */
 export const fecFinderSchema = z.object({
   task_id: z.number().int(),
   path: z.string(),
@@ -307,7 +307,7 @@ export const classViewSchema = z.object({
   quota: z.number().int().optional(),
   /**
    * A control node with campaign tasks: the root tasks the FEC starts (`replicas`), its tasks per step and state (`tasks`)
-   * and against the plan (`steps`), and for an explored FEC the exploration tasks that found it. `complete`, `dropped` and
+   * and against the plan (`steps`), and for a generated FEC the edge case generation tasks that found it. `complete`, `dropped` and
    * `in_flight` then count the tasks of every step.
    */
   replicas: z.number().int().optional(),
@@ -436,7 +436,7 @@ export const verdictSchema = z.object({
 
 /**
  * A task: one replica of one step for one FEC. `path` names it within its FEC (`2/1/0.3`: scene replica 2, trajectories
- * replica 1, run 0 replica 3); a root task (the first step's, or the exploration's per scope) has no parent. Its output is
+ * replica 1, run 0 replica 3); a root task (the first step's, or the edge case generation's per scope) has no parent. Its output is
  * the scene or the trajectory data it made; a simulation task's are its run records.
  */
 export const taskViewSchema = z.object({
@@ -447,7 +447,7 @@ export const taskViewSchema = z.object({
   parent_id: z.number().int().nullable(),
   path: z.string(),
   replica_index: z.number().int(),
-  /** The scope an exploration task explores; null for every other step. */
+  /** The scope an edge case generation task runs; null for every other step. */
   scope_index: z.number().int().nullable(),
   /** The run config a simulation task runs; null for every other step. */
   run_index: z.number().int().nullable(),

@@ -127,32 +127,32 @@ function buildItem(item: InputItemDraft): ConfigObject {
 }
 
 /**
- * The design space exploration section: the specification inline, the scopes, the limits of each scope's
- * exploration (`max_fecs` null for every FEC, the timeout of each try), the replicas of each scope and the
- * exploration's own failure budget.
+ * The edge case generation section: the specification inline, the scopes, the limits of each scope's
+ * edge case generation (`max_fecs` null for every FEC, the timeout of each try), the replicas of each scope and the
+ * edge case generation's own failure budget.
  */
-function buildExploration(draft: WizardDraft): ConfigObject {
-  const exploration = draft.exploration;
-  // An empty specification is left out: the control node then explores its default (a preset may name none)
+function buildEdgeCaseGeneration(draft: WizardDraft): ConfigObject {
+  const edgeCaseGeneration = draft.edgeCaseGeneration;
+  // An empty specification is left out: the control node then takes its default (a preset may name none)
   const section: ConfigObject = {};
-  if (exploration.specification.trim().length > 0) {
-    section.specification = normalizeNewlines(exploration.specification);
+  if (edgeCaseGeneration.specification.trim().length > 0) {
+    section.specification = normalizeNewlines(edgeCaseGeneration.specification);
   }
-  section.scopes = exploration.scopes.map((scope) => scope.trim());
-  section.max_fecs = exploration.maxFecs;
-  put(section, "timeout_s", exploration.timeoutS);
-  put(section, "replicas", exploration.replicas);
-  put(section, "failure_budget", exploration.failureBudget);
+  section.scopes = edgeCaseGeneration.scopes.map((scope) => scope.trim());
+  section.max_fecs = edgeCaseGeneration.maxFecs;
+  put(section, "timeout_s", edgeCaseGeneration.timeoutS);
+  put(section, "replicas", edgeCaseGeneration.replicas);
+  put(section, "failure_budget", edgeCaseGeneration.failureBudget);
   return section;
 }
 
 /**
  * The input section: scenario files for a campaign that starts with scene generation, items for one
- * that starts later, none for one that starts with the design space exploration (its FECs come from it).
+ * that starts later, none for one that starts with the edge case generation (its FECs come from it).
  */
 function buildInput(draft: WizardDraft): ConfigObject {
   const input: ConfigObject = {};
-  if (firstStep(draft.steps) === "design_space_exploration") {
+  if (firstStep(draft.steps) === "edge_case_generation") {
     return input;
   }
   if (firstStep(draft.steps) === "scene_generation") {
@@ -337,9 +337,9 @@ function buildPolicy(draft: WizardDraft): ConfigObject {
 
 /**
  * The config the draft describes (format 4: each step has its own replicas, timeout and failure budget, a scope entry lists its
- * FECs under `fecs`, and the exploration lists its `scopes`). Sections of steps the campaign does not run are left out, the
+ * FECs under `fecs`, and the edge case generation lists its `scopes`). Sections of steps the campaign does not run are left out, the
  * monitor's time limit goes in only where the step is monitored post hoc and the calibration's only when a run has repeats. The
- * scope only goes in when the campaign starts with scene generation (one that starts with the design space exploration has
+ * scope only goes in when the campaign starts with scene generation (one that starts with the edge case generation has
  * neither scope nor input). A run with an unknown stack gets the layer only; `checkDraft` reports it.
  */
 export function buildCampaignConfig(draft: WizardDraft, catalog: BuilderCatalog): ConfigObject {
@@ -358,8 +358,8 @@ export function buildCampaignConfig(draft: WizardDraft, catalog: BuilderCatalog)
   if (Object.keys(input).length > 0) {
     config.input = input;
   }
-  if (runsStep(steps, "design_space_exploration")) {
-    config.design_space_exploration = buildExploration(plan);
+  if (runsStep(steps, "edge_case_generation")) {
+    config.edge_case_generation = buildEdgeCaseGeneration(plan);
   }
   const domain = buildDomain(plan);
   if (Object.keys(domain).length > 0) {

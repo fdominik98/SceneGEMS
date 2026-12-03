@@ -66,7 +66,7 @@ function ScenarioRow({
 }
 
 /**
- * Functional scenarios for scene generation, from files or from the FECs a design space exploration of Campaign
+ * Functional scenarios for scene generation, from files or from the FECs an edge case generation of Campaign
  * History found: each is a class of its own (`scenario/<name>`). Uploads go to the control node as soon as they
  * are picked; the history selector opens in a dialog of its own.
  */
@@ -101,8 +101,8 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
     <section className="wiz-subsection wiz-subsection--first" aria-label="Functional scenarios">
       <h4 className="wiz-subhead">Functional scenarios</h4>
       <p className="meta wiz-explain">
-        Optional. A functional scenario becomes a FEC of its own and is generated like a FEC of the catalog: a <code>.problem</code> file you wrote, or a FEC a design
-        space exploration of Campaign History found. Uploaded files are kept for 24 hours; a campaign created with them keeps them.
+        Optional. A functional scenario becomes a FEC of its own and is generated like a FEC of the catalog: a <code>.problem</code> file you wrote, or a FEC an edge
+        case generation of Campaign History found. Uploaded files are kept for 24 hours; a campaign created with them keeps them.
       </p>
       <div className="wiz-sources">
         <UploadControl client={client} kind="functional_scenario" label="Add scenario files" accept=".problem,.txt,text/plain" onUploaded={onUploaded} />
@@ -129,7 +129,7 @@ export function ScenarioFiles({ draft, update, reasons, client, now }: StepProps
                     <Tip tip="The scenario's name in the campaign; its FEC is scenario/ and the name.">Name</Tip>
                   </th>
                   <th>
-                    <Tip tip="Where the scenario's text came from: a file you uploaded, or a FEC a design space exploration found, with the entry it belongs to.">Source</Tip>
+                    <Tip tip="Where the scenario's text came from: a file you uploaded, or a FEC an edge case generation found, with the entry it belongs to.">Source</Tip>
                   </th>
                   <th>
                     <Tip tip={KEPT_TIP}>Kept</Tip>

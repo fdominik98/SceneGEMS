@@ -171,7 +171,7 @@ def test_a_sample_cluster_gives_one_entry_per_worker_node_and_the_pushed_images(
             "node": "pc-2",
             "machine": "lab-pc-2",
             "components": DEFAULT_WORKER_NODE_COMPONENTS.split(","),
-            "slots": {"simulation": 2, "design_space_exploration": 1, "scene_generation": 1, "trajectory_generation": 1, "monitoring.post_hoc": 1, "calibration.deviation": 1},
+            "slots": {"simulation": 2, "edge_case_generation": 1, "scene_generation": 1, "trajectory_generation": 1, "monitoring.post_hoc": 1, "calibration.deviation": 1},
             "labels": {},
             "artifactCacheMaxBytes": 2147483648,
         },
@@ -185,7 +185,7 @@ def test_a_sample_cluster_gives_one_entry_per_worker_node_and_the_pushed_images(
     simulator_images = {"SIMULATION_IMAGE": "scenegems-simulation-subsystem", "SITL_IMAGE": "scenegems-ardupilot-sitl", "GAZEBO_IMAGE": "scenegems-gazebo-harmonic"}
     subsystem_images = {
         "USV_NAVIGATION_IMAGE": "scenegems-usv-navigation",
-        "DESIGN_SPACE_EXPLORATION_IMAGE": "scenegems-design-space-exploration-subsystem",
+        "EDGE_CASE_GENERATION_IMAGE": "scenegems-edge-case-generation-subsystem",
         "SCENE_GENERATION_IMAGE": "scenegems-scene-generation-subsystem",
         "TRAJECTORY_GENERATION_IMAGE": "scenegems-trajectory-generation-subsystem",
         "MONITORING_IMAGE": "scenegems-monitoring-subsystem",

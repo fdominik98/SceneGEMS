@@ -47,7 +47,7 @@ def test_the_export_holds_the_config_the_summary_and_a_csv_per_list(client, work
     fecs = {row["fec_id"]: row for row in rows_of(archive, "fecs.csv")}
     assert set(fecs) == {CLASS_A, CLASS_B}
     assert (fecs[CLASS_A]["replicas"], fecs[CLASS_A]["scene_generation_planned"], fecs[CLASS_A]["scene_generation_complete"], fecs[CLASS_A]["scene_generation_lost"]) == ("2", "2", "1", "1")
-    assert fecs[CLASS_A]["simulation_complete"] == "2" and fecs[CLASS_A]["design_space_exploration_planned"] == "" and fecs[CLASS_B]["scene_generation_in_flight"] == "1"
+    assert fecs[CLASS_A]["simulation_complete"] == "2" and fecs[CLASS_A]["edge_case_generation_planned"] == "" and fecs[CLASS_B]["scene_generation_in_flight"] == "1"
 
     tasks = rows_of(archive, "tasks.csv")
     assert [(row["step"], row["fec_id"], row["path"]) for row in tasks] == [

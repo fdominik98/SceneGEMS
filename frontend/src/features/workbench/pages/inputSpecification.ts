@@ -6,7 +6,7 @@ import type { WorkbenchTarget } from "./workbenchTarget";
 /**
  * The functional scenario a generated scene was made from, so the scene page shows it in its editor
  * when it loads the scene. A task of a scenario class (`scenario/<name>`, a workbench run or an
- * uploaded file) and a task of a FEC a design space exploration found (`explored/0.1/00003`) name their
+ * uploaded file) and a task of a FEC an edge case generation found (`generated/0.1/00003`) name their
  * input artifact; a task of a catalog class gets the class's content from
  * the control node's catalog. Item classes (`item/<n>`) start later in the chain and have no scenario.
  */
@@ -20,10 +20,10 @@ export interface InputSpecification {
 export type SpecificationClient = Pick<OperatorClient, "getTask" | "artifactUrl" | "request">;
 
 const SCENARIO_CLASS_PREFIX = "scenario/";
-const EXPLORED_CLASS_PREFIX = "explored/";
+const GENERATED_CLASS_PREFIX = "generated/";
 const ITEM_CLASS_PREFIX = "item/";
 
-/** A text artifact (a functional scenario, an explored FEC) with LF line endings. A missing artifact rejects with a 404 `OperatorApiError`. */
+/** A text artifact (a functional scenario, a generated FEC) with LF line endings. A missing artifact rejects with a 404 `OperatorApiError`. */
 export async function artifactText(
   client: Pick<OperatorClient, "artifactUrl">,
   sha256: string,
@@ -57,7 +57,7 @@ export async function sceneInputSpecification(
   if (classId.startsWith(ITEM_CLASS_PREFIX)) {
     return null;
   }
-  if (classId.startsWith(SCENARIO_CLASS_PREFIX) || classId.startsWith(EXPLORED_CLASS_PREFIX)) {
+  if (classId.startsWith(SCENARIO_CLASS_PREFIX) || classId.startsWith(GENERATED_CLASS_PREFIX)) {
     if (!detail.input_artifact) {
       return null;
     }

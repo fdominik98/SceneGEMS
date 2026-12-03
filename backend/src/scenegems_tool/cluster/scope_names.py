@@ -7,9 +7,9 @@ no level separator and no path component can ever appear in one.
 
 A worker node's name is bounded tighter, at WORKER_NODE_NAME_MAX characters: the names of its objects in the
 Kubernetes cluster start with it and take at most 63 characters, and with 28 its daemon's Deployment
-(worker-node-<name>) and the Deployment of its pool with the longest subsystem name
-(<name>-design-space-exploration-subsystem) fit whole (cluster/worker_node/instance_scope.py). The daemon, the
-control node's Hello and the release's worker node role check it.
+(worker-node-<name>), the Deployment of every pool (<name>-trajectory-generation-subsystem is the longest) and
+the Pod of a run up to its 9999th attempt (<name>-simulation-subsystem-<job>-9999) fit whole
+(cluster/worker_node/instance_scope.py). The daemon, the control node's Hello and the release's worker node role check it.
 """
 
 import re

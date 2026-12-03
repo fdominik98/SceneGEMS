@@ -44,7 +44,7 @@ from scenegems_tool.persistence.stores.job_executions import JobExecution, execu
 
 PAGE = 500  # rows read from a store at once
 ARTIFACT_CHUNK = 1 << 16  # bytes read from an output's file at once
-STEP_ORDER = ("design_space_exploration", "scene_generation", "trajectory_generation", "simulation")
+STEP_ORDER = ("edge_case_generation", "scene_generation", "trajectory_generation", "simulation")
 COVERAGE_COLUMNS = ("planned", "complete", "lost", "in_flight", "cancelled", "not_reached")
 
 FEC_COLUMNS = ("fec_id", "state", "state_reason", "content_hash", "vessel_count", "obstacle_count", "replicas", "complete", "dropped", "in_flight", "found_by") + tuple(

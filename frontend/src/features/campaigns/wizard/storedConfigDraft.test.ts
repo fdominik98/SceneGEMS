@@ -97,17 +97,17 @@ describe("draftFromStoredConfig", () => {
     expect(config.policy).toMatchObject({ stop: { max_tasks: 40 } });
   });
 
-  it("reads the scopes of a stored format 4 exploration and the outputs its items name by task", () => {
-    const exploring = {
+  it("reads the scopes of a stored format 4 edge case generation and the outputs its items name by task", () => {
+    const edgeCaseCampaign = {
       ...STORED_FORMAT_4,
-      steps: ["design_space_exploration", "scene_generation"],
+      steps: ["edge_case_generation", "scene_generation"],
       scope: [],
-      design_space_exploration: { specification: "class OS.\n", scopes: ["TS = 2", "TS = 3"], replicas: 2, max_fecs: null, timeout_s: 600.0, failure_budget: 2 },
+      edge_case_generation: { specification: "class OS.\n", scopes: ["TS = 2", "TS = 3"], replicas: 2, max_fecs: null, timeout_s: 600.0, failure_budget: 2 },
     };
-    const draft = draftFromStoredConfig(exploring, catalog, { clusterDomain: CLUSTER_DOMAIN });
+    const draft = draftFromStoredConfig(edgeCaseCampaign, catalog, { clusterDomain: CLUSTER_DOMAIN });
     expect(checkDraft(draft, catalog, 0)).toEqual([]);
-    expect(draft.exploration).toMatchObject({ scopes: ["TS = 2", "TS = 3"], replicas: 2, maxFecs: null });
-    expect(plain(buildCampaignConfig(draft, catalog)).design_space_exploration).toEqual({ specification: "class OS.\n", scopes: ["TS = 2", "TS = 3"], max_fecs: null, timeout_s: 600, replicas: 2, failure_budget: 2 });
+    expect(draft.edgeCaseGeneration).toMatchObject({ scopes: ["TS = 2", "TS = 3"], replicas: 2, maxFecs: null });
+    expect(plain(buildCampaignConfig(draft, catalog)).edge_case_generation).toEqual({ specification: "class OS.\n", scopes: ["TS = 2", "TS = 3"], max_fecs: null, timeout_s: 600, replicas: 2, failure_budget: 2 });
 
     const source = { campaign_id: "c-1", task_id: 41, case_id: null, step: "scene_generation", file: null };
     const item = { name: "task 41 scene", ref: { sha256: SHA, size_bytes: 900, kind: "scene", media_type: "application/json", pointer: null }, source };
@@ -115,15 +115,15 @@ describe("draftFromStoredConfig", () => {
     expect(fromTasks.input.items.map((entry) => entry.source)).toEqual([{ campaign_id: "c-1", task_id: 41, step: "scene_generation" }]);
   });
 
-  it("turns the quota of every explored FEC of a stored config before format 4 into the scene generation replicas", () => {
-    const exploring = {
+  it("turns the quota of every generated FEC of a stored config before format 4 into the scene generation replicas", () => {
+    const edgeCaseCampaign = {
       ...STORED_FULL_CHAIN,
-      steps: ["design_space_exploration", "scene_generation"],
+      steps: ["edge_case_generation", "scene_generation"],
       scope: [],
-      design_space_exploration: { specification: "class OS.\n", scope: "TS = 2", max_fecs: 1000, timeout_s: 600.0, quota: 4, failure_budget: 0 },
+      edge_case_generation: { specification: "class OS.\n", scope: "TS = 2", max_fecs: 1000, timeout_s: 600.0, quota: 4, failure_budget: 0 },
     };
-    const draft = draftFromStoredConfig(exploring, catalog, { clusterDomain: CLUSTER_DOMAIN });
-    expect([draft.exploration.scopes, draft.exploration.replicas, draft.scenes.replicas, draft.mergedQuotas]).toEqual([["TS = 2"], 1, 4, null]);
+    const draft = draftFromStoredConfig(edgeCaseCampaign, catalog, { clusterDomain: CLUSTER_DOMAIN });
+    expect([draft.edgeCaseGeneration.scopes, draft.edgeCaseGeneration.replicas, draft.scenes.replicas, draft.mergedQuotas]).toEqual([["TS = 2"], 1, 4, null]);
   });
 
   it("takes the largest of the quotas of a stored config before format 4 as the scene generation replicas, its scenarios' included", () => {

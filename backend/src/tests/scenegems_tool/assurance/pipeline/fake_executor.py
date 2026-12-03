@@ -9,11 +9,11 @@ runs, so a payload that names an artifact nobody stored fails the test.
 What a job returns is scripted with a TaskScript, either for one task (class id, path) or for
 every task under a root (class id, root replica index): an invalid scene, a partial or missing
 trajectory, a failed verdict (of every monitor, or of the scene, trajectory or run monitor alone),
-a failure of some stage (retryable or not), the FECs a design space exploration finds and why it
+a failure of some stage (retryable or not), the FECs an edge case generation finds and why it
 stopped. A script may differ per try of a job (TaskScript.tries: the script of try t, from config
 format 4 on); retryable_failures counts the executions of a job over its attempts and its tries,
 so the first n fail whichever retries them (a job's attempts before format 4, the engine's tries
-from format 4 on). Unscripted tasks pass every stage; an unscripted exploration finds three
+from format 4 on). Unscripted tasks pass every stage; an unscripted edge case generation finds three
 FECs. A root task of an input class gets its input from the artifact store: the scenario's text,
 an item's scene or trajectories, as the worker node resolves them.
 """
@@ -23,7 +23,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Tuple
 
-from scenegems_tool.cluster.fingerprints.components import DESIGN_SPACE_EXPLORATION_IMAGE, MONITORING_IMAGE, SCENE_GENERATION_IMAGE, SIMULATION_IMAGE, TRAJECTORY_GENERATION_IMAGE
+from scenegems_tool.cluster.fingerprints.components import EDGE_CASE_GENERATION_IMAGE, MONITORING_IMAGE, SCENE_GENERATION_IMAGE, SIMULATION_IMAGE, TRAJECTORY_GENERATION_IMAGE
 from scenegems_tool.cluster.protocol.artifacts import ArtifactRef, is_reference, json_pointer, resolve_references, store_results
 from scenegems_tool.cluster.protocol.jobs import JobOutcome, JobType
 from scenegems_tool.cluster.protocol.messages import JobResult
@@ -35,7 +35,7 @@ from tests.scenegems_tool.cluster.stack_images import GAZEBO_IMAGE, SITL_IMAGE
 from tests.scenegems_tool.persistence.stores.builders import make_hello
 
 EXPECTED = {
-    DESIGN_SPACE_EXPLORATION_IMAGE: "fp-exploration",
+    EDGE_CASE_GENERATION_IMAGE: "fp-edge-case-generation",
     SCENE_GENERATION_IMAGE: "fp-scene",
     TRAJECTORY_GENERATION_IMAGE: "fp-trajectory",
     SIMULATION_IMAGE: "fp-execution",
@@ -60,8 +60,8 @@ class TaskScript:
     tier: str = "exact"  # the repeatability tier the simulation reports
     omit_tier: bool = False  # the simulation reports none
     stopped_early_at: Optional[int] = None  # the live monitor's early stop
-    explored: Optional[List[str]] = None  # an exploration task: the FEC texts it finds (three FECs when None)
-    stop_reason: str = "exhausted"  # an exploration task: why the exploration stopped
+    generated_fecs: Optional[List[str]] = None  # an edge case generation task: the FEC texts it finds (three FECs when None)
+    stop_reason: str = "exhausted"  # an edge case generation task: why the edge case generation stopped
     tries: Dict[int, "TaskScript"] = field(default_factory=dict)  # the script of a later try t of every job; this one otherwise
 
     def of_try(self, try_index: int) -> "TaskScript":
@@ -201,14 +201,14 @@ def parent_path(task) -> str:
 
 
 def fec_text(index: int, target_ships: int = 1, obstacles: int = 0) -> str:
-    """A functional scenario as an exploration returns it, as far as the counts read it: the own ship, the target ships and the obstacles."""
+    """A functional scenario as an edge case generation returns it, as far as the counts read it: the own ship, the target ships and the obstacles."""
     lines = [f"// FEC {index}", "declare os.", "OS(os)."]
     lines += [f"TS(ts{number})." for number in range(1, target_ships + 1)]
     lines += [f"StaticObstacle(obst{number})." for number in range(1, obstacles + 1)]
     return "\n".join(lines) + "\n"
 
 
-DEFAULT_EXPLORED = [fec_text(0), fec_text(1), fec_text(2, target_ships=2, obstacles=1)]
+DEFAULT_GENERATED_FECS = [fec_text(0), fec_text(1), fec_text(2, target_ships=2, obstacles=1)]
 
 
 def _seed_of_try(task, try_index: int) -> int:
@@ -218,11 +218,11 @@ def _seed_of_try(task, try_index: int) -> int:
     return try_seed(task.seed, try_index)
 
 
-def _exploration(executor: FakeExecutor, script: TaskScript, task, payload, try_index: int = 0) -> Dict[str, Any]:
-    assert payload["random_seed"] == _seed_of_try(task, try_index), "the exploration runs with the exploration task's seed (strided on a later try)"
-    assert payload["problem"] and payload["scopes"], "the exploration gets the specification and the scope's entries"
-    texts = DEFAULT_EXPLORED if script.explored is None else script.explored
-    from scenegems_tool.subsystems.design_space_exploration.design_space import count_instances
+def _edge_case_generation(executor: FakeExecutor, script: TaskScript, task, payload, try_index: int = 0) -> Dict[str, Any]:
+    assert payload["random_seed"] == _seed_of_try(task, try_index), "the edge case generation runs with the edge case generation task's seed (strided on a later try)"
+    assert payload["problem"] and payload["scopes"], "the edge case generation gets the specification and the scope's entries"
+    texts = DEFAULT_GENERATED_FECS if script.generated_fecs is None else script.generated_fecs
+    from scenegems_tool.subsystems.edge_case_generation.edge_cases import count_instances
 
     counts = [count_instances(text) for text in texts]
     return {
@@ -240,8 +240,8 @@ def _exploration(executor: FakeExecutor, script: TaskScript, task, payload, try_
 
 def _scene(executor: FakeExecutor, script: TaskScript, task, payload, try_index: int = 0) -> Dict[str, Any]:
     assert payload["seed"] == _seed_of_try(task, try_index), "scene generation runs with the task seed (strided on a later try)"
-    if task.class_id.startswith("explored/"):
-        assert payload["functional_scenario_content"] == _input_text(executor, task), "scene generation gets the explored FEC's functional scenario"
+    if task.class_id.startswith("generated/"):
+        assert payload["functional_scenario_content"] == _input_text(executor, task), "scene generation gets the generated FEC's functional scenario"
     if task.class_id.startswith("scenario/"):
         assert payload["functional_scenario_content"] == _input_text(executor, task), "scene generation gets the scenario given as content"
     evaluation_data = {"best_scene": {"case": scene_marker(task)}, "random_seed": payload["seed"]}
@@ -343,7 +343,7 @@ def _calibration(executor: FakeExecutor, script: TaskScript, task, payload, try_
 
 
 RESULTS: Dict[PipelineStage, Callable[..., Dict[str, Any]]] = {
-    PipelineStage.EXPLORE_DESIGN_SPACE: _exploration,
+    PipelineStage.GENERATE_EDGE_CASES: _edge_case_generation,
     PipelineStage.GENERATE_SCENE: _scene,
     PipelineStage.MONITOR_SCENE: lambda *arguments: _monitoring(*arguments, stage=PipelineStage.MONITOR_SCENE),
     PipelineStage.GENERATE_TRAJECTORIES: _trajectories,

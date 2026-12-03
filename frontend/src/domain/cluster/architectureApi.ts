@@ -4,7 +4,7 @@ import type { OperatorClient } from "./operatorApi";
 /**
  * The architecture documents of the Capabilities page (`backend/.../architecture/architecture_model.py`,
  * served by `GET /cluster/catalog/architecture`). One document per part of the system, in the order of
- * the chain: the design space exploration, the scene generation, the trajectory generation, the vessel
+ * the chain: the edge case generation, the scene generation, the trajectory generation, the vessel
  * stack (which simulates) and the monitoring that judges their outputs. Each has a metamodel
  * (the generic layers, interfaces and adapters an implementation fills in) and the concrete
  * implementations with the adapters between them, laid out over the same lanes, and says its place in

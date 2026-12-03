@@ -118,7 +118,7 @@ them). Clicks pass through the drawing to the map; a click near a vessel selects
 ## The workbench pages' panels
 
 The panel under the canvas of the Scene Generation, Trajectory Generation and Simulation pages, and under
-the FEC list of the Design Space Exploration page, is the
+the FEC list of the Edge Case Generation page, is the
 same `StepPanel` (`features/workbench/pages/StepPanel.tsx`): a header with the step ("Step N of M", from
 the page's place in `WORKBENCH_STEP_PAGES` of `pages/workbenchTarget.ts`), a status chip, where
 the run happens and the run button (Stop replaces it while running), a list of what blocks the run
@@ -135,16 +135,18 @@ export from the monitoring panel and the canvas's Export menu.
 
 ## Sections
 
-The left pane has six sections: Workbench (with the views Design Space Exploration, Scene Generation,
+The left pane has six sections: Workbench (with the views Edge Case Generation, Scene Generation,
 Trajectory Generation, Simulation and Connections), Cluster, Domain Configuration (section id `domain`),
 Capabilities, Campaigns and Campaign History (section id `history`). `uiStore` keeps
 `section` and `workbenchView` (persisted; v7: the old workbench view `domainConfig` becomes the
-section `domain`; v9: the former section `results` becomes `history`, which took Results in). Other sections
+section `domain`; v9: the former section `results` becomes `history`, which took Results in). `app/renamedState.ts`, the
+first import of `main.tsx`, carries what a browser stored under the names the edge case generation had before 2026-12 (keys,
+page and step ids, class ids, the wizard's page and draft section) over before any store reads it. Other sections
 open an output on a workbench page through `openInWorkbench(target)` in
 `features/workbench/pages/workbenchTarget.ts`, which shows the page and queues the target for it
 (`takeTarget(page)`). The workbench stays mounted while another section is shown, so its gateway socket and state carry on.
 
-The workbench pages (design doc 6.6, `features/workbench/pages/`): Design Space Exploration, Scene Generation, Trajectory
+The workbench pages (design doc 6.6, `features/workbench/pages/`): Edge Case Generation, Scene Generation, Trajectory
 Generation and Simulation each hold `{input, loaded}` in a persisted page store (`pageStore.ts`): the
 input (from the previous page's output, a Campaign History output or a file, `PageInputPanel`) and
 the target of the latest loaded entry. Every run is a one-step workbench entry (`entryConfig.ts`
@@ -156,21 +158,21 @@ pane is 280px with a plain-language hint per destination (one line, also the ite
 choice is kept per browser) and a bar at the top below 800px. Below 1100px the workbench panes stack
 and scroll as one page.
 
-The Design Space Exploration page (`features/workbench/designSpace/`, view and page id
-`designSpaceExploration`) is the first step of the chain and has no canvas. Its right pane
-(`DesignSpaceSidebar`) holds the specification editor, `DesignSpaceSpecificationEditor`: the one text
+The Edge Case Generation page (`features/workbench/edgeCases/`, view and page id
+`edgeCaseGeneration`) is the first step of the chain and has no canvas. Its right pane
+(`EdgeCasesSidebar`) holds the specification editor, `EdgeCasesSpecificationEditor`: the one text
 for the metamodel and the well-formedness constraints, on `controls/ProblemEditor.tsx` (the `.problem`
-editor setup the scene sidebar uses too), with Load the default (`GET /cluster/catalog/design-space`
-through `presetsApi.getDesignSpaceDefault`, null from a control node without the route), Open file and Export,
-and a Text and Graph switch (`designSpace/graphs/ViewSwitch.tsx`, kept as
-`scenegems:design-space-specification-view`) whose Graph shows `MetamodelGraph` of the text, parsed a moment after
-it changes (`useDebouncedValue`); the editor stays mounted, hidden. The wizard's exploration page uses the same editor.
-Its centre pane (`ExploredFecList`) is a windowed list of the FECs found (fixed row height, texts
+editor setup the scene sidebar uses too), with Load the default (`GET /cluster/catalog/edge-cases`
+through `presetsApi.getEdgeCasesDefault`, null from a control node without the route), Open file and Export,
+and a Text and Graph switch (`edgeCases/graphs/ViewSwitch.tsx`, kept as
+`scenegems:edge-cases-specification-view`) whose Graph shows `MetamodelGraph` of the text, parsed a moment after
+it changes (`useDebouncedValue`); the editor stays mounted, hidden. The wizard's edge case generation page uses the same editor.
+Its centre pane (`GeneratedFecList`) is a windowed list of the FECs found (fixed row height, texts
 fetched lazily for the selected and visible rows through `fecTexts.ts`), each with its counts and its
-relations in words (`domain/designSpace/fecRelations.ts`), and the selected FEC as `ModelGraph` or its text
-(switch kept as `scenegems:design-space-fec-view`, Graph by default).
+relations in words (`domain/edgeCases/fecRelations.ts`), and the selected FEC as `ModelGraph` or its text
+(switch kept as `scenegems:edge-cases-fec-view`, Graph by default).
 
-The graphs know no specification by its names. `domain/designSpace/problemModel.ts` (`readProblem`) parses a
+The graphs know no specification by its names. `domain/edgeCases/problemModel.ts` (`readProblem`) parses a
 `.problem` text with the editor's Lezer parser (`language/refineryProblem/problem.grammar`, compiled by the Vite
 Lezer plugin, so the node tests run the real grammar) and walks the syntax tree into the metamodel (classes with
 abstract, superclasses and features: kind, multiplicity as written, opposite, subsets, and whether the type is a
@@ -181,7 +183,7 @@ binary links with `?` as possible and a pair in both directions as one two-way l
 first line). It never throws; a text with errors gives what parsed. This grammar copy reads `module m.`, `atom a.` and
 `multi a.` (contextual keywords) as functions without body; `readProblem` reads them back. `relationWords` and
 `describeLink` say a link in words ("ts1 overtaking to port os"), which `fecRelations.ts` uses for a row (links only,
-values left out, summaries cached by text). `designSpace/graphs/` draws them with React Flow: `metamodelLayout.ts`
+values left out, summaries cached by text). `edgeCases/graphs/` draws them with React Flow: `metamodelLayout.ts`
 (pure: class and enum cards, inheritance, reference and containment edges, an opposite pair as one edge with a name
 at each end; layers by inheritance depth, barycenter sweeps, rows of at most six, enums below) and `modelLayout.ts`
 (pure: object cards, links; the object with the most links in the middle and flattened rings by link distance, spaced
@@ -192,26 +194,26 @@ view and the paper's FEC figure: a dark outline, the name on a colored header, a
 edges are plain dark lines with their name beside them, a two-way link with an arrowhead at both ends. An object that
 is a vessel takes the vessel's color of the rest of the console (`shipColorOfName` in `scene/shipColors.ts`, by id, any
 case); other cards take a token by the place of their class among the classes (`pg-tone-<n>`), enums the danger token. Its `StepPanel`
-(`DesignSpaceExplorationControls`) has the specification summary and the scope (`ScopeInput`, checked
-as typed by `domain/designSpace/designSpaceScope.ts`) under Input, Seed, Max FECs (empty: every FEC)
+(`EdgeCaseGenerationControls`) has the specification summary and the scope (`ScopeInput`, checked
+as typed by `domain/edgeCases/edgeCasesScope.ts`) under Input, Seed, Max FECs (empty: every FEC)
 and Timeout under Setup, and under Result what was found and what the stop reason means
-(`domain/designSpace/explorationResult.ts`), the entry, the ZIP export and "Next: Scene Generation".
-Stores: `useExplorationPageStore` (in `PAGE_STORES`), `useExplorationInputStore` (persisted as
-`scenegems:design-space-exploration`: specification, label, scope, max FECs, timeout) and
-`useExplorationStore` (not persisted: progress, result, FECs, texts, selection).
-`WorkbenchJobDriver.exploreDesignSpace` creates the entry from `designSpaceEntryConfig`
-(`steps: [design_space_exploration]` and the `design_space_exploration` section, no scope and no input)
-with origin `design_space_exploration`, waits for the task of the FEC `exploration`, follows its
-`explore_design_space` job's status and progress, and loads the job's result, or the entry's FECs when
-the job is gone (`entryLoader.exploredFecsOfTask`); it asks for no findings, since no monitor judges this step. A target of the page
-names the exploration task and optionally a FEC (`fecId`). A found FEC reaches the scene page through
+(`domain/edgeCases/edgeCaseGenerationResult.ts`), the entry, the ZIP export and "Next: Scene Generation".
+Stores: `useEdgeCaseGenerationPageStore` (in `PAGE_STORES`), `useEdgeCaseGenerationInputStore` (persisted as
+`scenegems:edge-case-generation`: specification, label, scope, max FECs, timeout) and
+`useEdgeCaseGenerationStore` (not persisted: progress, result, FECs, texts, selection).
+`WorkbenchJobDriver.generateEdgeCases` creates the entry from `edgeCasesEntryConfig`
+(`steps: [edge_case_generation]` and the `edge_case_generation` section, no scope and no input)
+with origin `edge_case_generation`, waits for the task of the FEC `edge_case_generation`, follows its
+`generate_edge_cases` job's status and progress, and loads the job's result, or the entry's FECs when
+the job is gone (`entryLoader.generatedFecsOfTask`); it asks for no findings, since no monitor judges this step. A target of the page
+names the edge case generation task and optionally a FEC (`fecId`). A found FEC reaches the scene page through
 `pages/sceneSpecificationHandoff.ts` (`sendToScenePage({label, text})`): from "Next: Scene Generation",
-from the scene page's "Exploration page" button and from Campaign History. A scene of a task whose FEC
-is `explored/<scope>.<replica>/<index>` finds its functional scenario through the task's `input_artifact`
+from the scene page's "Edge case generation page" button and from Campaign History. A scene of a task whose FEC
+is `generated/<scope>.<replica>/<index>` finds its functional scenario through the task's `input_artifact`
 (`pages/inputSpecification.ts`).
 
 A config or an entry that names no steps means scene generation, trajectory generation and simulation
-(`IMPLIED_STEPS` in `domain/cluster/schemas.ts`), never the exploration.
+(`IMPLIED_STEPS` in `domain/cluster/schemas.ts`), never the edge case generation.
 
 The cluster sections work on the cluster selected in the left pane. `domain/cluster/clusterStore.ts`
 keeps the list (name and operator URL, per browser). A control node's operator API listens on its
@@ -251,10 +253,10 @@ of `configBuilder.ts`) and saves the draft as one without its input (`presetConf
 
 The wizard's dialogs share `DialogLayer.tsx`: a fixed layer under the scrollbars' layer, the focus kept inside and given
 back on close, Escape and a click beside it close. Outputs of Campaign History reach the Input page through one
-selector for every first step after the exploration (`HistoryInputSelector.tsx`: a button, then `HistoryPicker.tsx` in
+selector for every first step after the edge case generation (`HistoryInputSelector.tsx`: a button, then `HistoryPicker.tsx` in
 the dialog): the entries that ran a fitting step (`stepPlan.sourceStepsFor`), read 100 at a time with "Show older
 entries", each with its output count (one `listOutputs` row per step for the total; an entry with none cannot be
-chosen), then the outputs of the chosen entry. A scene generation start takes the FECs a design space exploration
+chosen), then the outputs of the chosen entry. A scene generation start takes the FECs an edge case generation
 found (`functional_scenario` artifacts) as functional scenarios with a `source` kept in the draft only
 (`inputItems.scenariosFromOutputs`), a later start takes items (`itemsFromOutputs`); both skip what the draft holds.
 The page lists what was chosen in a table (`ScenarioFiles.tsx`, `ItemInput.tsx`).
@@ -267,12 +269,12 @@ tagged by hand: a stack's values are the fields the control node reports, a pres
 (`presetFacts`) against the stacks and the FEC catalog, so saved presets sort like shipped ones. The
 filters and the grouping are kept per browser and per catalog.
 
-The wizard has a page per step the campaign runs (Design space exploration, Scene generation, Trajectory generation, Simulation), each
-with that step's monitor where it has one. The exploration page (`wizard/ExplorationStep.tsx`) has the specification editor and
-the scopes (one or more, where the workbench page has one), the limits and the replicas of the exploration; a campaign that
-explores names no catalog FECs and no input (`configBuilder.ts` writes the `design_space_exploration` section instead, and
+The wizard has a page per step the campaign runs (Edge case generation, Scene generation, Trajectory generation, Simulation), each
+with that step's monitor where it has one. The edge case generation page (`wizard/EdgeCaseGenerationStep.tsx`) has the specification editor and
+the scopes (one or more, where the workbench page has one), the limits and the replicas of the edge case generation; a campaign that
+generates names no catalog FECs and no input (`configBuilder.ts` writes the `edge_case_generation` section instead, and
 `presetDraft.ts` reads it back, filling a preset's missing specification from the control node's default), and the review says the
-tasks per explored FEC, since the FECs are not known before the exploration ran. Above the pages, the campaign map (`wizard/CampaignMap.tsx`, React Flow) draws the
+tasks per generated FEC, since the FECs are not known before the edge case generation ran. Above the pages, the campaign map (`wizard/CampaignMap.tsx`, React Flow) draws the
 draft: the chain from the input to the review with a box per simulation run in a frame, the steps not run as
 dashed boxes, and a row of the settings of the whole campaign. `campaignMapModel.ts` (pure) builds the boxes,
 their facts, the problem counts the stepper used and the layout; each box opens its page (a run's box scrolls to
@@ -294,9 +296,9 @@ analytics and the coverage per FEC with a column per step, the machine use, the 
 the entry's details. A step's tab (`StepOutputs.tsx`) reads
 `listStepTasks` through `useStepTasks`: a findings line (`StepFindings.tsx`), a filter bar
 (`OutputFilters.tsx`; state, monitor result, retried, sort and order all go to the control node) and one table of
-tasks with seed, state and flags, tries, runtime and the monitor result summary. The exploration's tab
-(`ExploredFecOutputs.tsx`) lists the exploration tasks and the FECs they found, each with the task
-that found it (`found_by` of the entry's FECs; entries explored before 2026-12 merged them, so theirs may name
+tasks with seed, state and flags, tries, runtime and the monitor result summary. The edge case generation's tab
+(`GeneratedFecOutputs.tsx`) lists the edge case generation tasks and the FECs they found, each with the task
+that found it (`found_by` of the entry's FECs; entries from before 2026-12 merged them, so theirs may name
 several tasks). "Open in workbench" and "Watch live" call
 `openInWorkbench(outputTarget(...))`. A task opens on `task/TaskView.tsx` (`historyStore.taskId`): its parents,
 one line per try of its jobs with the job's log (`task/TaskTries.tsx`), its monitor result with every rule's
@@ -346,7 +348,7 @@ turns instance samples and frames into encounter view frames (the workbench's jo
 
 `features/capabilities/` draws the architecture documents of the selected cluster's control node
 (`GET /cluster/catalog/architecture`, schemas in `domain/cluster/architectureApi.ts`). One document per
-part of the system, in the order of the chain (design space exploration, scene generation, trajectory
+part of the system, in the order of the chain (edge case generation, scene generation, trajectory
 generation, the vessel stack that simulates, monitoring), each with a metamodel (the generic layers,
 interfaces and adapters) and the concrete implementations over the same lanes, and with its place in the
 chain: `role` (step or support), `step`, `takes`, `gives` and the `job_types` that run it (all with

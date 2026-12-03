@@ -63,7 +63,7 @@ def test_the_catalog_lists_the_campaign_layers_and_the_subsystems():
         "simulation_layer/ardupilot_sim",
         "simulation_layer/gazebo",
         "simulation_layer/real_vessel",
-        "design_space_exploration",
+        "edge_case_generation",
         "scene_generation",
         "trajectory_generation",
         "monitoring",

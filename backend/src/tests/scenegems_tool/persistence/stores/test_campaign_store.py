@@ -18,7 +18,7 @@ from scenegems_tool.persistence.schema import (
     TaskStep,
     VerdictState,
 )
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID, CampaignStateConflict, CampaignTotals, ClassSpec, NewRunRecord, NewVerdict, UnknownCampaign
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID, CampaignStateConflict, CampaignTotals, ClassSpec, NewRunRecord, NewVerdict, UnknownCampaign
 from tests.scenegems_tool.persistence.stores.builders import CONFIG_HASH, START, make_class_spec, sha256_of
 from tests.scenegems_tool.persistence.stores.conftest import CLASS_A, CLASS_B, SIMULATION, TRAJECTORIES, new_child, new_root
 
@@ -51,10 +51,10 @@ def test_a_class_has_replicas_and_no_quota_or_failure_budget(stores):
     assert not any(hasattr(found, name) for found in (record, coverage) for name in ("quota", "failure_budget"))
 
 
-def test_a_class_keeps_the_exploration_tasks_that_found_it(stores):
+def test_a_class_keeps_the_edge_case_generation_tasks_that_found_it(stores):
     found_by = ({"task_id": 4, "path": "0.1", "scope_index": 0, "replica_index": 1, "index": 2},)
-    spec = ClassSpec("explored/00000", sha256_of("explored"), 2, 0, 1, found_by=found_by)
-    created = stores.campaigns.create_campaign("explored", {}, CONFIG_HASH, [spec])
+    spec = ClassSpec("generated/00000", sha256_of("generated_fecs"), 2, 0, 1, found_by=found_by)
+    created = stores.campaigns.create_campaign("generated_fecs", {}, CONFIG_HASH, [spec])
     (record,) = stores.tasks.list_classes(created.campaign_id)
     assert record.found_by == found_by
 
@@ -276,16 +276,18 @@ def test_campaign_totals_count_tasks_by_step_and_state_and_verdicts_by_step(stor
     assert stores.campaigns.campaign_totals([]) == {}
 
 
-def test_campaign_totals_count_the_exploration_tasks_under_their_own_step(stores):
-    exploring = stores.campaigns.create_campaign("explore", {"name": "explore"}, CONFIG_HASH, [make_class_spec(EXPLORATION_CLASS_ID, replicas=1, vessels=0), make_class_spec(CLASS_A, replicas=1)])
-    (exploration,) = stores.tasks.create_tasks(exploring.campaign_id, [new_root(EXPLORATION_CLASS_ID, 0, seed=7, step=TaskStep.DESIGN_SPACE_EXPLORATION)])
-    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].tasks == {TaskStep.DESIGN_SPACE_EXPLORATION: {TaskState.ACTIVE: 1}}
-    stores.tasks.move_task(exploration.task_id, exploration.version, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
-    (scenario,) = stores.tasks.create_tasks(exploring.campaign_id, [new_root(CLASS_A, 0, seed=0)])
+def test_campaign_totals_count_the_edge_case_generation_tasks_under_their_own_step(stores):
+    edge_case_campaign = stores.campaigns.create_campaign(
+        "edge cases", {"name": "edge cases"}, CONFIG_HASH, [make_class_spec(EDGE_CASE_GENERATION_CLASS_ID, replicas=1, vessels=0), make_class_spec(CLASS_A, replicas=1)]
+    )
+    (edge_case_generation,) = stores.tasks.create_tasks(edge_case_campaign.campaign_id, [new_root(EDGE_CASE_GENERATION_CLASS_ID, 0, seed=7, step=TaskStep.EDGE_CASE_GENERATION)])
+    assert stores.campaigns.campaign_totals([edge_case_campaign.campaign_id])[edge_case_campaign.campaign_id].tasks == {TaskStep.EDGE_CASE_GENERATION: {TaskState.ACTIVE: 1}}
+    stores.tasks.move_task(edge_case_generation.task_id, edge_case_generation.version, stage=PipelineStage.VERDICT, state=TaskState.COMPLETE)
+    (scenario,) = stores.tasks.create_tasks(edge_case_campaign.campaign_id, [new_root(CLASS_A, 0, seed=0)])
     stores.tasks.move_task(scenario.task_id, scenario.version, state=TaskState.FAILED, reason="generate_scene job failed")
-    # No scene task completed: the exploration's complete task must not read as one
-    assert stores.campaigns.campaign_totals([exploring.campaign_id])[exploring.campaign_id].tasks == {
-        TaskStep.DESIGN_SPACE_EXPLORATION: {TaskState.COMPLETE: 1},
+    # No scene task completed: the edge case generation's complete task must not read as one
+    assert stores.campaigns.campaign_totals([edge_case_campaign.campaign_id])[edge_case_campaign.campaign_id].tasks == {
+        TaskStep.EDGE_CASE_GENERATION: {TaskState.COMPLETE: 1},
         TaskStep.SCENE_GENERATION: {TaskState.FAILED: 1},
     }
 

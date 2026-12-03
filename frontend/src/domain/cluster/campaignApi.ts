@@ -314,7 +314,7 @@ export interface StepLimitsFields {
  * The parts of a format 2, 3 or 4 config that formats after the first add (formats 3 and 4 name a scope
  * entry's FECs `fecs`, format 2 `classes`). Format 4 gives each step its replicas and limits
  * (`StepLimitsFields`; `execution` also `calibration_timeout_s`, and no `timeout_s` means each stack's
- * own), lists the exploration's scopes under `design_space_exploration.scopes`, limits the tasks of the
+ * own), lists the edge case generation's scopes under `edge_case_generation.scopes`, limits the tasks of the
  * first step with `policy.stop.max_tasks` and names an item's output by `task_id`; it takes no `quota`,
  * no `failure_budget` of a scope entry or functional scenario and no `domain.scene_generation_timeout_s`.
  * The rest (`domain`, `resources`, `policy`, ...) are as in format 1 and stay loose here; the wizard's

@@ -132,9 +132,9 @@ describe("rightPaneShown", () => {
     expect(ui.rightPaneShown("sceneGeneration", false)).toBe(true);
   });
 
-  it("always shows the design space exploration page's specification pane, the first workbench view", () => {
-    expect(ui.rightPaneShown("designSpaceExploration", false)).toBe(true);
-    expect(ui.WORKBENCH_VIEWS[0]).toBe("designSpaceExploration");
+  it("always shows the edge case generation page's specification pane, the first workbench view", () => {
+    expect(ui.rightPaneShown("edgeCaseGeneration", false)).toBe(true);
+    expect(ui.WORKBENCH_VIEWS[0]).toBe("edgeCaseGeneration");
   });
 
   it("hides the monitoring panel of the trajectory and simulation pages when asked", () => {

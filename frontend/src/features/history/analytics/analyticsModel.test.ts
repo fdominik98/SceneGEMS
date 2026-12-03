@@ -85,7 +85,7 @@ describe("the encounters of a FEC", () => {
 });
 
 describe("the groups of FECs", () => {
-  const fecs = [fec("exploration", 0), fec("a", 3), fec("b", 2), fec("c", 2), fec("d", 4)];
+  const fecs = [fec("edge_case_generation", 0), fec("a", 3), fec("b", 2), fec("c", 2), fec("d", 4)];
   const encounters = new Map<string, EncounterCode[]>([
     ["a", ["CrS", "HO", "HO"]],
     ["b", ["HO"]],
@@ -93,7 +93,7 @@ describe("the groups of FECs", () => {
   ]);
   const members = (by: Parameters<typeof groupFecs>[2]) => groupFecs(fecs, encounters, by).groups.map((group) => [group.label, [...group.fecs].sort()]);
 
-  it("are the vessel counts in order, without the exploration's own entry", () => {
+  it("are the vessel counts in order, without the edge case generation's own entry", () => {
     expect(members("vessels")).toEqual([
       ["2", ["b", "c"]],
       ["3", ["a"]],

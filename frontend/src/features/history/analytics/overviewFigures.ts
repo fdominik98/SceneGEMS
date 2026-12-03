@@ -1,7 +1,7 @@
 import type { MachineUse, TaskRow } from "../../../domain/cluster/historyApi";
 import { jobTypeLabel } from "../../../domain/cluster/jobTypeLabels";
 import type { CampaignStep, ClassView } from "../../../domain/cluster/schemas";
-import { exploredFecLabel } from "../../../domain/designSpace/explorationResult";
+import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { stepTotals, type StepTotal } from "../campaignModel";
 import { failureGroups, STAGE_LABELS, STEP_LABELS } from "../historyModel";
 import { jobTypesOf, measureValue, orderedWorkerNodes } from "../resourceModel";
@@ -42,7 +42,7 @@ export interface OverviewInput {
 }
 
 function tasksPerFec(steps: readonly CampaignStep[]): CampaignStep[] {
-  return steps.filter((step) => step !== "design_space_exploration");
+  return steps.filter((step) => step !== "edge_case_generation");
 }
 
 /** Hours since the campaign started, of a time the control node sent. */
@@ -118,7 +118,7 @@ function stateFigures({ fecs, steps, grouping, ended }: OverviewInput): Figure[]
       { id: "tasks_by_state", title: "Planned tasks by state", note: "How many of the planned tasks completed, overall and in each step, and where the others are. Waiting tasks can still start, those not reached never do." },
       [...(perStep.length > 1 ? [{ name: "All steps", totals: perStep }] : []), ...perStep.map((total) => ({ name: STEP_LABELS[total.step], totals: [total] }))]
     ),
-    stateFigure({ id: "tasks_by_state_and_group", title: "Planned tasks by state and group", note: "The same of the steps after the design space exploration together, by group of FECs." }, perGroup, GROUPING_AXES[grouping.by]),
+    stateFigure({ id: "tasks_by_state_and_group", title: "Planned tasks by state and group", note: "The same of the steps after the edge case generation together, by group of FECs." }, perGroup, GROUPING_AXES[grouping.by]),
   ];
 }
 
@@ -280,7 +280,7 @@ function coverageMapFigure({ fecs, steps, grouping }: OverviewInput): Figure[] {
     for (const fec of members) {
       shown.forEach((step, row) => {
         const coverage = fec.steps?.[step];
-        cells.push({ row, column, value: share(coverage?.complete ?? 0, coverage?.planned ?? 0), name: exploredFecLabel(fec.fec_id), detail: `${coverage?.complete ?? 0} of ${coverage?.planned ?? 0}` });
+        cells.push({ row, column, value: share(coverage?.complete ?? 0, coverage?.planned ?? 0), name: generatedFecLabel(fec.fec_id), detail: `${coverage?.complete ?? 0} of ${coverage?.planned ?? 0}` });
       });
       column += 1;
     }

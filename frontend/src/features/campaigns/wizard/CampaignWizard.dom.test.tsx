@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../useCampaignData", () => {
   const idle = { data: undefined, error: null, isLoading: false, refetch: () => Promise.resolve() };
-  return { useOperatorClient: () => mocks.client, useCatalogClasses: () => idle, useCatalogStacks: () => idle, useDesignSpaceDefault: () => idle, retryUnlessUnreachable: () => false };
+  return { useOperatorClient: () => mocks.client, useCatalogClasses: () => idle, useCatalogStacks: () => idle, useEdgeCasesDefault: () => idle, retryUnlessUnreachable: () => false };
 });
 // The preset bar reads the control node's presets; these tests start from an empty draft
 vi.mock("./useCampaignPresets", () => {
@@ -256,20 +256,20 @@ describe("creating the campaign", () => {
     );
   });
 
-  it("plans the exploration's tasks and those of each explored FEC", async () => {
+  it("plans the edge case generation's tasks and those of each generated FEC", async () => {
     const draft = emptyDraft();
-    draft.name = "explore";
-    draft.steps = ["design_space_exploration", "scene_generation"];
-    draft.exploration = { ...draft.exploration, specification: "class OS.", scopes: ["TS = 2", "TS = 3"], replicas: 3 };
+    draft.name = "edge cases";
+    draft.steps = ["edge_case_generation", "scene_generation"];
+    draft.edgeCaseGeneration = { ...draft.edgeCaseGeneration, specification: "class OS.", scopes: ["TS = 2", "TS = 3"], replicas: 3 };
     draft.scenes.replicas = 4;
     mocks.validateCampaignConfig.mockResolvedValue(VALID);
     useWizardStore.setState({ step: "review", draft });
     renderWizard();
     const tasks = screen.getByRole("region", { name: "Tasks and tries" });
-    expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per explored FEC" })).toBeVisible();
-    expect(within(tasks).getByRole("row", { name: "Design space exploration 3 6 in all, before the FECs up to 3 600 s" })).toBeVisible();
+    expect(within(tasks).getByRole("columnheader", { name: "Planned tasks per generated FEC" })).toBeVisible();
+    expect(within(tasks).getByRole("row", { name: "Edge case generation 3 6 in all, before the FECs up to 3 600 s" })).toBeVisible();
     expect(within(tasks).getByRole("row", { name: "Scene generation 4 4 up to 3 60 s" })).toBeVisible();
-    expect(await screen.findByText(/its FECs come from the design space exploration/i)).toHaveTextContent("4 scene generation tasks per explored FEC");
+    expect(await screen.findByText(/its FECs come from the edge case generation/i)).toHaveTextContent("4 scene generation tasks per generated FEC");
   });
 
   it("does not check the control node while a later start has no input, and says what is missing", async () => {

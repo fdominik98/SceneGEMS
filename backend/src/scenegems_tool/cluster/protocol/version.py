@@ -42,9 +42,14 @@ Version 12: MOOS-IvP is an ASV system (the component asv_system/moos_ivp), and t
 ardupilot and gazebo_custom runners have the mode moos_ivp, with a moos_ivp block of helm parameters in their payloads.
 
 Version 13: a worker node's resources carry cpu_usage, the busy share of the machine's CPU time since its previous report.
+
+Version 14: the design space exploration is the edge case generation. The job type, the component and the subsystem are
+edge_case_generation, the image is scenegems-edge-case-generation-subsystem, and the pooled service is
+edge-case-generation-subsystem-<number>, whose request is the task generate-edge-cases and whose result comes on the
+stream edge_cases under the key edge-cases.
 """
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 
 
 class ProtocolVersionMismatch(ValueError):

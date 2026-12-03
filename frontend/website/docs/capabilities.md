@@ -13,7 +13,7 @@ The page opens on **Overview**. It draws the chain, one card per step in the ord
 
 | Step | Takes | Gives |
 |------|-------|-------|
-| Design space exploration | a specification and a scope | FECs |
+| Edge case generation | a specification and a scope | FECs |
 | Scene generation | a FEC | a scene |
 | Trajectory generation | a scene | trajectories |
 | Simulation, done by the vessel stack | trajectories | a simulated run |

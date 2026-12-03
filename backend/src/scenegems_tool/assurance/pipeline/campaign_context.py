@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from sqlalchemy.orm import Session
 
 from scenegems_tool.assurance.campaign.campaign_config import CampaignConfig, CampaignStep, FunctionalScenarioInput, InputItem, campaign_config_from_dict
-from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, input_source_of, is_explored_class
+from scenegems_tool.assurance.campaign.campaign_inputs import input_of_class, input_source_of, is_generated_class
 from scenegems_tool.assurance.campaign.class_catalog import ClassCatalog
 from scenegems_tool.assurance.pipeline.payload_builder import PayloadBuilder, environment_of, required_fingerprints, stack_key
 from scenegems_tool.assurance.pipeline.stage_graph import StageGraph
@@ -21,8 +21,8 @@ class CampaignContext:
     graph: StageGraph
     builder: PayloadBuilder
     content_hashes: Dict[str, str] = field(default_factory=dict)  # class id to the content hash the campaign pinned
-    explored: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # explored class id to the reference of its functional scenario artifact
-    found_by: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # explored class id to the exploration task that found it (every one, before 2026-12)
+    generated_fecs: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # generated class id to the reference of its functional scenario artifact
+    found_by: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)  # generated class id to the edge case generation task that found it (every one, before 2026-12)
 
     @property
     def campaign_id(self) -> str:
@@ -42,15 +42,15 @@ class CampaignContext:
         return input_of_class(self.config, class_id)
 
     def task_input(self, class_id: str) -> Tuple[Optional[str], Optional[Dict]]:
-        """What a new root task of the class records as its input: (input_artifact, input_source); (None, None) for a catalog class and for an exploration task.
+        """What a new root task of the class records as its input: (input_artifact, input_source); (None, None) for a catalog class and for an edge case generation task.
 
-        An explored FEC's source is the exploration task that found it (the first, for a campaign explored before 2026-12).
+        A generated FEC's source is the edge case generation task that found it (the first, for a campaign from before 2026-12).
         """
-        if is_explored_class(class_id):
+        if is_generated_class(class_id):
             source = None
             found = self.found_by.get(class_id) or []
             if found:
-                source = {"campaign_id": self.campaign_id, "task_id": found[0]["task_id"], "step": CampaignStep.DESIGN_SPACE_EXPLORATION.value}
+                source = {"campaign_id": self.campaign_id, "task_id": found[0]["task_id"], "step": CampaignStep.EDGE_CASE_GENERATION.value}
             return self.content_hashes.get(class_id), source
         found_input = self.input_of(class_id)
         if found_input is None:
@@ -87,7 +87,7 @@ class CampaignContexts:
             self._campaigns[campaign.campaign_id] = campaign
 
     def forget_classes(self, campaign_id: str) -> None:
-        """The campaign's classes changed (its explorations added their FECs): they are read again for the next context."""
+        """The campaign's classes changed (its edge case generations added their FECs): they are read again for the next context."""
         self._classes.pop(campaign_id, None)
 
     def campaign_ids(self):
@@ -106,11 +106,11 @@ class CampaignContexts:
             cached = (config, StageGraph(config), PayloadBuilder(config, self._catalog))
             self._configs[(campaign_id, version)] = cached
         config, graph, builder = cached
-        hashes, explored, found_by = self._classes_of(campaign_id, graph, session)
-        return CampaignContext(campaign=campaign, config=config, graph=graph, builder=builder, content_hashes=hashes, explored=explored, found_by=found_by)
+        hashes, generated_fecs, found_by = self._classes_of(campaign_id, graph, session)
+        return CampaignContext(campaign=campaign, config=config, graph=graph, builder=builder, content_hashes=hashes, generated_fecs=generated_fecs, found_by=found_by)
 
     def _classes_of(self, campaign_id: str, graph: StageGraph, session: Session):
-        """The content hashes of the campaign's classes and, for a campaign that explores, the references of the explored FECs' artifacts and who found them."""
+        """The content hashes of the campaign's classes and, for a campaign that generates edge cases, the references of the generated FECs' artifacts and who found them."""
         cached = self._classes.get(campaign_id)
         if cached is not None:
             return cached
@@ -118,9 +118,9 @@ class CampaignContexts:
         hashes = {record.class_id: record.content_hash for record in records}
         references: Dict[str, Dict[str, Any]] = {}
         found_by: Dict[str, List[Dict[str, Any]]] = {}
-        if graph.explores:
+        if graph.generates_edge_cases:
             for record in records:
-                if not is_explored_class(record.class_id):
+                if not is_generated_class(record.class_id):
                     continue
                 found_by[record.class_id] = [dict(entry) for entry in record.found_by or ()]
                 artifact = self._stores.artifacts.get(record.content_hash, session=session)

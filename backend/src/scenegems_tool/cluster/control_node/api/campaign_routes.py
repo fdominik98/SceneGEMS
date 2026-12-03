@@ -7,7 +7,7 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
 
     POST CAMPAIGNS_PATH/validate           the same body as create, nothing is created: 200 with {"valid": true, "name", "config_hash",
                                            "fecs" (fec_id, content hash, counts, replicas), "tasks_planned" (per step, over the FECs;
-                                           an exploring campaign's later steps plan none before its FECs are found),
+                                           an edge case campaign's later steps plan none before its FECs are found),
                                            "runs" (index, name, repeatability tier, warnings)}, or the 422 create answers
     POST CAMPAIGNS_PATH?name=&start=&kind=&origin=       create from a config; 201 with the campaign. The body is the config as
                                            YAML text (Content-Type application/yaml, text/yaml or application/x-yaml;
@@ -33,15 +33,15 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
     GET  <id>                              the campaign with its FECs (fecs: replicas, task counts in all, per step and state (tasks) and
                                            per step planned, complete, lost, in flight, cancelled and not reached (steps), found_by,
                                            state, verdicts per run and state) and totals (fecs, fecs_open, fecs_complete, fecs_partial,
-                                           fecs_abandoned, ...). The class of a design space exploration (exploration) is listed in fecs and
+                                           fecs_abandoned, ...). The class of an edge case generation (edge_case_generation) is listed in fecs and
                                            left out of the totals
-    GET  <id>/fecs                         the FECs alone; an explored FEC (explored/<scope>.<replica>/<index>) names the exploration task
+    GET  <id>/fecs                         the FECs alone; a generated FEC (generated/<scope>.<replica>/<index>) names the edge case generation task
                                            that found it (found_by, a list of one: task_id, path, scope_index, replica_index, index in that
-                                           task's result). Campaigns explored before 2026-12 have explored/<index>, each FEC with every task
+                                           task's result). Campaigns from before 2026-12 have generated/<index>, each FEC with every task
                                            that found it
     GET  <id>/tasks?step=&fec_id=&state=&parent_id=&limit=&offset=      tasks by FEC and path (with step, also in path order within
                                            it). Without step a row is the task: FEC, step, parent, path, replica, scope or run index, seed,
-                                           stage, state, reason, output_artifact, input. With step (design_space_exploration,
+                                           stage, state, reason, output_artifact, input. With step (edge_case_generation,
                                            scene_generation, trajectory_generation or simulation; 422 for a step the campaign does not run)
                                            a row adds the output as an artifact reference, whether it is valid and complete, the task's
                                            verdict in short and, for the simulation, the first repeat's run record (run_record_id, its state
@@ -55,7 +55,7 @@ routes set. Without Postgres stores the control node mounts unavailable_router i
     GET  <id>/tasks/<task id>              the task with its progress, its chain of parents (parents, root first), every try of its jobs
                                            (jobs: try_index, outcome, outcome_reason, the job's state), its run records, its verdict (null
                                            while it has none) and its children
-    GET  <id>/findings?step=               (422 for design_space_exploration, which no monitor judges)
+    GET  <id>/findings?step=               (422 for edge_case_generation, which no monitor judges)
                                            the summary of a step for Results: tasks by state, outputs, verdicts, failed rules, encounter_types (vessel
                                            pairs by the first encounter type of each), FECs (fecs), durations; statistics only for a step the config
                                            does not monitor
@@ -108,7 +108,7 @@ from fastapi.responses import StreamingResponse
 from scenegems_tool.cluster.control_node.api.campaign_export import CampaignExport, zip_stream
 from scenegems_tool.cluster.control_node.api.campaign_views import (
     DEFAULT_STEP_NAMES,
-    EXPLORATION_STEP_NAME,
+    EDGE_CASE_GENERATION_STEP_NAME,
     STEP_NAMES,
     VERDICT_COLUMNS,
     campaign_detail_view,
@@ -273,8 +273,8 @@ def _validated_config(text: str, artifacts: Any = None, stores: Optional[Assuran
 
 
 def _step_kind(step: str) -> StepKind:
-    """The verdict step of an API step name (scene_generation, trajectory_generation, simulation); the design space exploration has none."""
-    if step == EXPLORATION_STEP_NAME:
+    """The verdict step of an API step name (scene_generation, trajectory_generation, simulation); the edge case generation has none."""
+    if step == EDGE_CASE_GENERATION_STEP_NAME:
         raise HTTPException(status_code=422, detail=f"{step} has no monitor result summaries; its outputs are the FECs it found")
     if step not in STEP_NAMES:
         raise HTTPException(status_code=422, detail=f"step is one of {', '.join(STEP_NAMES)}, not {step!r}")
@@ -465,7 +465,7 @@ def _step_of_campaign(stores: AssuranceStores, campaign_id: str, step: str) -> d
     return config
 
 
-GENERATION_STEPS = (TaskStep.DESIGN_SPACE_EXPLORATION, TaskStep.SCENE_GENERATION, TaskStep.TRAJECTORY_GENERATION)  # their new tries take a new seed
+GENERATION_STEPS = (TaskStep.EDGE_CASE_GENERATION, TaskStep.SCENE_GENERATION, TaskStep.TRAJECTORY_GENERATION)  # their new tries take a new seed
 
 
 def _newest_try_seed(output: Any) -> int:

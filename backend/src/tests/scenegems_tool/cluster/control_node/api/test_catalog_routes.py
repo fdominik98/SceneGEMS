@@ -344,12 +344,12 @@ def test_the_architecture_is_served_as_the_five_documents_in_chain_order(operato
     response = operator.get(ARCHITECTURE)
     assert response.status_code == 200
     body = response.json()
-    assert [document["id"] for document in body["documents"]] == ["design_space_exploration", "scene_generation", "trajectory_generation", "vessel_stack", "monitoring"]
+    assert [document["id"] for document in body["documents"]] == ["edge_case_generation", "scene_generation", "trajectory_generation", "vessel_stack", "monitoring"]
     stack = body["documents"][3]
     assert stack["combinations"] and stack["metamodel_nodes"]
     assert (stack["role"], stack["step"], stack["takes"], stack["job_types"]) == ("step", "Simulation", "trajectories", ["simulation"])
-    exploration = body["documents"][0]
-    assert (exploration["role"], exploration["gives"], exploration["job_types"]) == ("step", "FECs", ["design_space_exploration"])
+    edge_case_generation = body["documents"][0]
+    assert (edge_case_generation["role"], edge_case_generation["gives"], edge_case_generation["job_types"]) == ("step", "FECs", ["edge_case_generation"])
 
 
 def test_the_architecture_is_served_from_the_files_written_at_startup(operator, tmp_path, monkeypatch):
@@ -389,13 +389,13 @@ def test_the_domain_presets_are_the_control_nodes_files(operator):
     assert [preset["name"] for preset in listed["colregs_constants"] if preset["default"]] == ["general_maritime_constants"]
 
 
-# Design space
+# Edge cases
 
 
-def test_the_design_space_default_is_the_shipped_specification_and_scope(operator):
-    from scenegems_tool.subsystems.design_space_exploration.design_space import DEFAULT_SCOPE, default_specification, parse_scope
+def test_the_edge_cases_default_is_the_shipped_specification_and_scope(operator):
+    from scenegems_tool.subsystems.edge_case_generation.edge_cases import DEFAULT_SCOPE, default_specification, parse_scope
 
-    response = operator.get(f"{CATALOG_PATH}/design-space")
+    response = operator.get(f"{CATALOG_PATH}/edge-cases")
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"specification", "scope"}

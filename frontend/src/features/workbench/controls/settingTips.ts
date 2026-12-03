@@ -1,4 +1,4 @@
-import { SCOPE_FORM, SCOPE_PLACEHOLDER } from "../../../domain/designSpace/designSpaceScope";
+import { SCOPE_FORM, SCOPE_PLACEHOLDER } from "../../../domain/edgeCases/edgeCasesScope";
 import type { TrajectoryGenerationParams } from "../../../domain/trajectoryGeneration/trajectoryGenerationStore";
 import { SIMULATION_SPEED_MAX, SIMULATION_SPEED_MIN } from "./simulationInitConfig";
 
@@ -82,13 +82,13 @@ export const LIVE_PREVIEW_TITLE =
 
 export const FEC_SELECT_TITLE = "Select for the run: one FEC selected gives a scene of it, several a batch with a scene of each.";
 
-// Design Space Exploration
+// Edge Case Generation
 
-export const EXPLORATION_SCOPE_TITLE = `How many objects of each class a FEC has: ${SCOPE_FORM}, such as ${SCOPE_PLACEHOLDER}. The exploration finds the FECs of the specification within these counts.`;
+export const EDGE_CASE_GENERATION_SCOPE_TITLE = `How many objects of each class a FEC has: ${SCOPE_FORM}, such as ${SCOPE_PLACEHOLDER}. The edge case generation finds the FECs of the specification within these counts.`;
 
-export const MAX_FECS_TITLE = "Stop after this many FECs; empty explores every FEC of the design space.";
+export const MAX_FECS_TITLE = "Stop after this many FECs; empty generates every FEC within the scope.";
 
-export const EXPLORATION_TIMEOUT_TITLE = "How long the search may run, in seconds (1 to 86400); the FECs found until then are kept.";
+export const EDGE_CASE_GENERATION_TIMEOUT_TITLE = "How long the search may run, in seconds (1 to 86400); the FECs found until then are kept.";
 
 // Simulation
 

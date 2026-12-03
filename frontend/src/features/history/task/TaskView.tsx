@@ -17,7 +17,7 @@ import { VerdictCard } from "./VerdictCard";
 
 /** The role a task's own output is downloaded under, per step. */
 const OUTPUT_ROLES: Record<TaskDetail["step"], string> = {
-  design_space_exploration: "exploration",
+  edge_case_generation: "edgeCaseGeneration",
   scene_generation: "scene",
   trajectory_generation: "trajectory_data",
   simulation: "run",
@@ -203,7 +203,7 @@ export function TaskView({ campaignId, taskId, onBack, onOpenTask, onOpenEntry }
 
       <EntrySection name="task-outputs" title="Outputs" hint={hasOutput ? undefined : "none"} defaultOpen>
         {!hasOutput ? (
-          <p className="meta">{detail.step === "design_space_exploration" ? "The FECs an exploration task found are among the entry's FECs." : `The task has no ${nouns.one}${detail.state === "active" ? " yet" : ""}.`}</p>
+          <p className="meta">{detail.step === "edge_case_generation" ? "The FECs an edge case generation task found are among the entry's FECs." : `The task has no ${nouns.one}${detail.state === "active" ? " yet" : ""}.`}</p>
         ) : (
           <>
             {detail.output_artifact !== null && (

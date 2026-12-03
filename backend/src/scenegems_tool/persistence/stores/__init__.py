@@ -16,7 +16,7 @@ stores take an optional session, so several calls commit together (store_session
     store_session.py      the caller's session or a transaction of the method's own
     campaign_records.py   snapshots of campaigns, classes, tasks and their paths, task outputs, pipeline jobs, cursor positions
     campaign_store.py     campaigns with config versions and classes, kinds, states, events, totals, deletion
-    task_store.py         classes with their counts and states, trees of tasks and their optimistic moves, task outputs, explored FECs
+    task_store.py         classes with their counts and states, trees of tasks and their optimistic moves, task outputs, generated FECs
     pipeline_store.py     intents and links of a task's jobs (one per try), how each try ended, the cursor over the job events
     result_records.py     run records, verdicts, coverage and findings
     result_store.py       run records and task verdicts, written once, queries, coverage per class and step, findings per step
@@ -31,8 +31,8 @@ from scenegems_tool.persistence.stores.artifact_records import UPLOAD_ROLE, Arti
 from scenegems_tool.persistence.stores.assurance_stores import AssuranceStores
 from scenegems_tool.persistence.stores.calibration_store import CalibrationResult, CalibrationStore, NewCalibrationResult
 from scenegems_tool.persistence.stores.campaign_records import (
-    EXPLORATION_CLASS_ID,
-    EXPLORED_CLASS_PREFIX,
+    EDGE_CASE_GENERATION_CLASS_ID,
+    GENERATED_CLASS_PREFIX,
     START_OF_EVENTS,
     CampaignEventRecord,
     CampaignRecord,
@@ -43,7 +43,7 @@ from scenegems_tool.persistence.stores.campaign_records import (
     ConfigVersionRecord,
     CursorPosition,
     EventBatch,
-    ExploredRecord,
+    GeneratedFecRecord,
     IntentOutcome,
     NewTask,
     OutputArtifact,
@@ -68,8 +68,8 @@ from scenegems_tool.persistence.stores.worker_node_store import WorkerNodeStore
 
 __all__ = [
     "ENGINE_CURSOR",
-    "EXPLORATION_CLASS_ID",
-    "EXPLORED_CLASS_PREFIX",
+    "EDGE_CASE_GENERATION_CLASS_ID",
+    "GENERATED_CLASS_PREFIX",
     "START_OF_EVENTS",
     "TERMINAL_EVENT_KINDS",
     "UNSET",
@@ -102,7 +102,7 @@ __all__ = [
     "CursorPosition",
     "DomainStore",
     "EventBatch",
-    "ExploredRecord",
+    "GeneratedFecRecord",
     "ExpiredLease",
     "IdempotencyKeyMismatch",
     "IntentOutcome",

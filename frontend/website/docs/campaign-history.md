@@ -5,7 +5,7 @@ title: Campaign History
 
 # Campaign History
 
-Campaign History lists every entry of the selected cluster, ongoing and finished: the campaigns made in the wizard or on the command line, and every run of the workbench (design space exploration, scene generation, trajectory generation, simulation). Each entry runs one or more consecutive steps of the chain design space exploration, scene generation, trajectory generation, simulation. The page shows what each step made, what its monitor found and how the work went, and every output can be opened on the workbench page of its subsystem. It took in the former Results page.
+Campaign History lists every entry of the selected cluster, ongoing and finished: the campaigns made in the wizard or on the command line, and every run of the workbench (edge case generation, scene generation, trajectory generation, simulation). Each entry runs one or more consecutive steps of the chain edge case generation, scene generation, trajectory generation, simulation. The page shows what each step made, what its monitor found and how the work went, and every output can be opened on the workbench page of its subsystem. It took in the former Results page.
 
 ## Tasks
 
@@ -19,7 +19,7 @@ A task is named by its path in that tree, counted from 1:
 | `3 / 1` | Trajectory replica 1 of scene 3 |
 | `3 / 1 / run 2` | Run 2 on the trajectories of `3 / 1` |
 | `3 / 1 / run 2, replica 4` | Replica 4 of that run |
-| `scope 1, replica 2` | An exploration task: replica 2 of scope 1 |
+| `scope 1, replica 2` | An edge case generation task: replica 2 of scope 1 |
 
 A task that fails, times out or gives no usable result starts over with a new **try**, up to the step's failure budget. A task whose last try fails ends **failed** (a job failed) or **dropped** (the step gave no output a later step can use), and its children are never started.
 
@@ -56,7 +56,7 @@ The rest of the page are sections that all look and work the same. A click on a 
 - **Tasks per step**: a tab per executed step with the step's tasks, see below.
 - **Why tasks did not complete**: shown when tasks were dropped or failed. It groups them by the stage they stopped at and the reason they share, the most frequent first, so one line says what many rows of the tables say one by one: "12 failed in trajectory generation" with the error, "8 dropped in scene generation" because no valid scene was found. **Open a task** shows one task of the reason with its tries and their logs. It reads at most 200 dropped and 200 failed tasks.
 - **Analytics** (campaigns only): figures per step and rule, see below.
-- **Coverage per FEC** (campaigns only): each FEC with its state, its complete tasks against the planned ones, and per step the tasks complete of planned, queued or running, waiting, lost and not reached, then the monitor results per run. A FEC is **complete** when every planned task completed, **partial** when every task ended and some were lost, and **abandoned** when the campaign was stopped before its tasks ended. A campaign that explores lists the FECs it found as `explored/<index>`; its exploration tasks are in their tile and tab.
+- **Coverage per FEC** (campaigns only): each FEC with its state, its complete tasks against the planned ones, and per step the tasks complete of planned, queued or running, waiting, lost and not reached, then the monitor results per run. A FEC is **complete** when every planned task completed, **partial** when every task ended and some were lost, and **abandoned** when the campaign was stopped before its tasks ended. A campaign that generates edge cases lists the FECs it found as `generated/<index>`; its edge case generation tasks are in their tile and tab.
 - **Machine use**: the CPU, the memory, the disk and the slots of the worker nodes over the entry's run, with a play head.
 - **Activity log**: the entry's events.
 - **Config and entry details**: who made the entry, its input, the base seed, the id, the times and the runs, then its config versions as YAML.
@@ -71,7 +71,7 @@ The table shows 20 tasks a page:
 
 | Column | Description |
 |--------|-------------|
-| FEC | The FEC of the task: a catalog FEC by its name with its folder under it, an explored FEC as "FEC 3", a scenario given as content, or the input item of an entry that started at a later step |
+| FEC | The FEC of the task: a catalog FEC by its name with its folder under it, a generated FEC as "FEC 3", a scenario given as content, or the input item of an entry that started at a later step |
 | Task | The task's path, a link to the task's own view. A simulation task whose run was repeated says how many repeats it has |
 | Seed | The seed the task was planned with. The tooltip has the seed of its newest try when that differs |
 | State | In progress, complete, dropped, failed or cancelled, with the reason, and flags for what is off: **not valid** (the step gave no usable output), **incomplete** (the best trajectory set the planner found: it ends early or still fails a COLREGS rule), **N tries** (the step's job started over), **sensitive** (a repeat of the run may be judged the other way) and **stopped early** (the live monitor ended the run) |
@@ -117,11 +117,11 @@ Below are sections like those of the entry:
 - **Children**: the tasks of the next step that this task started, by state, each a link.
 - **Task details**: the FEC's id, the seed, the task's id, the config version, the times and where its input came from.
 
-### The exploration tab
+### The edge case generation tab
 
-The tab of the design space exploration has two tables. The first lists the **exploration tasks**, one per scope and replica, with the seed, the state and why the task stopped (its scope was exhausted, or it reached its limit of FECs or its time limit), its tries, its runtime and how many FECs it found. The second lists the **FECs found** as the tasks complete; **Found by** names the task. A FEC that several tasks found is a FEC of each. Entries explored before December 2026 merged them: there it is one FEC, and **Found by** names every task that found it.
+The tab of the edge case generation has two tables. The first lists the **edge case generation tasks**, one per scope and replica, with the seed, the state and why the task stopped (its scope was exhausted, or it reached its limit of FECs or its time limit), its tries, its runtime and how many FECs it found. The second lists the **FECs found** as the tasks complete; **Found by** names the task. A FEC that several tasks found is a FEC of each. Entries from before December 2026 merged them: there it is one FEC, and **Found by** names every task that found it.
 
-**Open in workbench** on a task shows that exploration on the Design Space Exploration page; on a FEC it shows the exploration of the task that found it, with the FEC selected. **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `explored/0.0/00003`. The step has no monitor, so there are no findings.
+**Open in workbench** on a task shows that edge case generation on the Edge Case Generation page; on a FEC it shows the edge case generation of the task that found it, with the FEC selected. **To scene generation** puts the FEC's text into the Scene Generation page's editor under its label, such as `generated/0.0/00003`. The step has no monitor, so there are no findings.
 
 ### Exporting an entry
 

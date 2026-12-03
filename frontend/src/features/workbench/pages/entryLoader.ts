@@ -1,7 +1,7 @@
 import { readResultField } from "../../../domain/cluster/clusterJobs";
 import type { ConfigArtifactRef } from "../../../domain/cluster/campaignApi";
 import { createFramesApi, parseFrames, runFramesFlow, type FramesPhase } from "../../../domain/cluster/framesApi";
-import { exploredFecId, exploredFecsOfResult, parseExplorationResult, type ExplorationResult, type ExploredFec } from "../../../domain/designSpace/explorationResult";
+import { generatedFecId, generatedFecsOfResult, parseEdgeCaseGenerationResult, type EdgeCaseGenerationResult, type GeneratedFec } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { OperatorApiError, type OperatorClient } from "../../../domain/cluster/operatorApi";
 import { classViewSchema, type ClassView, type PipelineStage, type TaskDetail, type TaskRunRecord } from "../../../domain/cluster/schemas";
 import { buildFramesFromTrajectoryData, parseScenarioFile } from "../../../domain/sceneGeneration/parseEvaluationDataFile";
@@ -87,16 +87,16 @@ export interface LoadedRun {
   taskPath: string;
 }
 
-export interface LoadedExploration {
-  step: "design_space_exploration";
-  /** The exploration job's result, null when the control node reports none (the job did not end). */
-  result: ExplorationResult | null;
-  /** The explored FECs in index order. */
-  fecs: ExploredFec[];
+export interface LoadedEdgeCaseGeneration {
+  step: "edge_case_generation";
+  /** The edge case generation job's result, null when the control node reports none (the job did not end). */
+  result: EdgeCaseGenerationResult | null;
+  /** The generated FECs in index order. */
+  fecs: GeneratedFec[];
   taskPath: string;
 }
 
-export type LoadedOutput = LoadedExploration | LoadedScene | LoadedTrajectories | LoadedRun;
+export type LoadedOutput = LoadedEdgeCaseGeneration | LoadedScene | LoadedTrajectories | LoadedRun;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -348,29 +348,29 @@ async function loadRun(client: LoaderClient, target: WorkbenchTarget, detail: Ta
   return { step: "simulation", runRecord, scenario, frames, monitored, setup: runSetupOf(runRecord), input, taskPath: detail.path };
 }
 
-/** The campaign's FECs (the exploration's own class and the explored ones). */
+/** The campaign's FECs (the edge case generation's own class and the generated ones). */
 export async function campaignFecs(client: Pick<OperatorClient, "request">, campaignId: string, signal?: AbortSignal): Promise<ClassView[]> {
   return (await client.request("GET", `/cluster/campaigns/${encodeURIComponent(campaignId)}/fecs`, classViewSchema.array(), { signal })).data;
 }
 
 /**
- * The FECs an exploration task found, from the campaign's FECs (each names its finders): in the order the task found
+ * The FECs an edge case generation task found, from the campaign's FECs (each names its finders): in the order the task found
  * them, without their artifacts (the FEC list names only their hashes) and under the ids the task's result gives them. For a task whose job result is gone.
  */
-export function exploredFecsOfTask(fecs: readonly ClassView[], taskId: number): ExploredFec[] {
-  const found: ExploredFec[] = [];
+export function generatedFecsOfTask(fecs: readonly ClassView[], taskId: number): GeneratedFec[] {
+  const found: GeneratedFec[] = [];
   for (const fec of fecs) {
     const finder = (fec.found_by ?? []).find((entry) => entry.task_id === taskId);
     if (finder) {
-      found.push({ fecId: exploredFecId(finder.path, finder.index), index: finder.index, vesselCount: fec.vessel_count, obstacleCount: fec.obstacle_count, artifact: null });
+      found.push({ fecId: generatedFecId(finder.path, finder.index), index: finder.index, vesselCount: fec.vessel_count, obstacleCount: fec.obstacle_count, artifact: null });
     }
   }
   return found.sort((a, b) => a.index - b.index);
 }
 
-async function loadExploration(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedExploration> {
-  const job = stageJob(detail, "explore_design_space");
-  let result: ExplorationResult | null = null;
+async function loadEdgeCaseGeneration(client: LoaderClient, target: WorkbenchTarget, detail: TaskDetail, options: LoaderOptions): Promise<LoadedEdgeCaseGeneration> {
+  const job = stageJob(detail, "generate_edge_cases");
+  let result: EdgeCaseGenerationResult | null = null;
   if (job !== null && job.job_id !== null) {
     const view = await client.getJob(job.job_id, options.signal).catch((error: unknown) => {
       if (error instanceof OperatorApiError && error.status === 404) {
@@ -378,14 +378,14 @@ async function loadExploration(client: LoaderClient, target: WorkbenchTarget, de
       }
       throw error;
     });
-    result = view === null ? null : parseExplorationResult(view.result);
+    result = view === null ? null : parseEdgeCaseGenerationResult(view.result);
   }
   if (detail.state === "active" && result === null) {
-    throw new EntryEndedError("The exploration has not ended yet.", false);
+    throw new EntryEndedError("The edge case generation has not ended yet.", false);
   }
   // The task's result names what it found, with each FEC's artifact; without it (the job is gone) the campaign's FECs name their finders
-  const fecs = result !== null ? exploredFecsOfResult(result, detail.path) : exploredFecsOfTask(await gone(() => campaignFecs(client, target.campaignId, options.signal), "The entry"), detail.task_id);
-  return { step: "design_space_exploration", result, fecs, taskPath: detail.path };
+  const fecs = result !== null ? generatedFecsOfResult(result, detail.path) : generatedFecsOfTask(await gone(() => campaignFecs(client, target.campaignId, options.signal), "The entry"), detail.task_id);
+  return { step: "edge_case_generation", result, fecs, taskPath: detail.path };
 }
 
 /** Fetches the output a target names. Rejects with `EntryEndedError` (`gone`) when the entry or output was deleted. */
@@ -393,8 +393,8 @@ export async function loadEntryOutput(client: LoaderClient, target: WorkbenchTar
   const detail = await gone(() => client.getTask(target.campaignId, target.taskId, options.signal), "The entry");
   requireStep(detail, target);
   switch (target.step) {
-    case "design_space_exploration":
-      return loadExploration(client, target, detail, options);
+    case "edge_case_generation":
+      return loadEdgeCaseGeneration(client, target, detail, options);
     case "scene_generation":
       return loadScene(client, target, detail, options);
     case "trajectory_generation":

@@ -1,13 +1,13 @@
 """The tasks of a campaign, the stages each passes through, the jobs they run, and a task's bookkeeping of them.
 
 A campaign runs a tree of tasks per FEC. A task is one replica of one step (config.steps). The
-first step's tasks are the roots: per FEC its replicas (the class's replicas), the exploration's
+first step's tasks are the roots: per FEC its replicas (the class's replicas), the edge case generation's
 one per scope and replica, the simulation's (an item campaign) one per run config and replica. A
 task that succeeds spawns the next step's replicas (config.replicas_of) as its children: per run
 config and replica for the simulation. Each task passes the stages of its step:
 
-    design_space_exploration:
-      explore_design_space    design_space_exploration job over the task's scope; the FECs it finds
+    edge_case_generation:
+      generate_edge_cases     edge_case_generation job over the task's scope; the FECs it finds
                               join the campaign once the task is complete
     scene_generation:
       generate_scene          scene_generation job
@@ -26,7 +26,7 @@ config and replica for the simulation. Each task passes the stages of its step:
                               simulation's monitor section (live) or as unmonitored (empty)
 
 A format 1 config runs the full chain without the scene and trajectory monitors. A root task's first
-job takes the FEC's input: the class content, a functional scenario's reference or an explored FEC's
+job takes the FEC's input: the class content, a functional scenario's reference or a generated FEC's
 (scene generation), an item's reference (later steps). A scene or trajectory task spawns its children
 as soon as its output exists, beside its monitor, which needs only the output, not the children: a
 monitor is a job of the task it judges (and a calibration of its simulation task), with no replicas.
@@ -37,7 +37,7 @@ same seed). Every repeat gets a run record.
 Each job of a task has tries; from config format 4 on a job whose try fails starts over as a new try,
 a job of its own (pipeline_job.try_index), within the failure budget of its step (STEP_OF_STAGE: a
 monitor and a calibration count under the step they judge). Try 0 has the job's idempotency key,
-try t the key with :try:<t>. A new try of a generation job (exploration, scene, trajectories) gets the
+try t the key with :try:<t>. A new try of a generation job (edge case generation, scene, trajectories) gets the
 seed try_seed(task seed, t) in its seed field (SEED_FIELDS); the other jobs keep their payload as it was.
 
 A task's progress (campaign_task.progress) records what the engine has handled:
@@ -50,7 +50,7 @@ A task's progress (campaign_task.progress) records what the engine has handled:
               verdict until the coverage controller completes the task), tier (the stack's
               repeatability tier), calibrated
     verdicts  a monitored scene or trajectory task's pending verdict, by its step (scene, trajectories)
-    explored  an exploration task's FECs: their functional scenario artifacts and counts, in the order found
+    generated_fecs  an edge case generation task's FECs: their functional scenario artifacts and counts, in the order found
 
 A task is ready when its step's output exists, its verdict (when its step is monitored) is pending
 and, for a simulation with repeats, its calibration is through. The coverage controller then
@@ -64,13 +64,13 @@ from scenegems_tool.assurance.campaign.campaign_config import ArdupilotStackConf
 from scenegems_tool.cluster.fingerprints.components import JOB_TYPE_COMPONENTS, MONITORING, ComponentId, ordered, stack_components
 from scenegems_tool.cluster.protocol.jobs import JobType
 from scenegems_tool.persistence.schema import MonitorImplementation, PipelineStage, StepKind, TaskStep
-from scenegems_tool.persistence.stores import EXPLORATION_CLASS_ID
+from scenegems_tool.persistence.stores import EDGE_CASE_GENERATION_CLASS_ID
 
 # Later stages run first, so started tasks finish depth first and their artifacts live briefly. These
 # are the offsets without the scene and trajectory monitors; stage_priority_offsets puts those between
 # their neighbours.
 STAGE_PRIORITY_OFFSET = {
-    PipelineStage.EXPLORE_DESIGN_SPACE: 0,
+    PipelineStage.GENERATE_EDGE_CASES: 0,
     PipelineStage.GENERATE_SCENE: 0,
     PipelineStage.GENERATE_TRAJECTORIES: 1,
     PipelineStage.SIMULATE: 2,
@@ -78,7 +78,7 @@ STAGE_PRIORITY_OFFSET = {
     PipelineStage.CALIBRATE: 4,
 }
 STAGE_JOB_TYPES = {
-    PipelineStage.EXPLORE_DESIGN_SPACE: JobType.DESIGN_SPACE_EXPLORATION,
+    PipelineStage.GENERATE_EDGE_CASES: JobType.EDGE_CASE_GENERATION,
     PipelineStage.GENERATE_SCENE: JobType.SCENE_GENERATION,
     PipelineStage.MONITOR_SCENE: JobType.MONITORING_POST_HOC,
     PipelineStage.GENERATE_TRAJECTORIES: JobType.TRAJECTORY_GENERATION,
@@ -93,7 +93,7 @@ PER_RUN_STAGES = (PipelineStage.SIMULATE, PipelineStage.MONITOR, PipelineStage.C
 GENERATION_MONITORS = {PipelineStage.MONITOR_SCENE: StepKind.SCENE, PipelineStage.MONITOR_TRAJECTORIES: StepKind.TRAJECTORIES}
 # The step whose failure budget a stage's tries use, and whose task runs it: a monitor and a calibration count under the step whose outputs they judge
 STEP_OF_STAGE = {
-    PipelineStage.EXPLORE_DESIGN_SPACE: CampaignStep.DESIGN_SPACE_EXPLORATION,
+    PipelineStage.GENERATE_EDGE_CASES: CampaignStep.EDGE_CASE_GENERATION,
     PipelineStage.GENERATE_SCENE: CampaignStep.SCENE_GENERATION,
     PipelineStage.MONITOR_SCENE: CampaignStep.SCENE_GENERATION,
     PipelineStage.GENERATE_TRAJECTORIES: CampaignStep.TRAJECTORY_GENERATION,
@@ -104,14 +104,14 @@ STEP_OF_STAGE = {
 }
 # The stage a task of each step starts at
 FIRST_STAGE_OF_STEP = {
-    CampaignStep.DESIGN_SPACE_EXPLORATION: PipelineStage.EXPLORE_DESIGN_SPACE,
+    CampaignStep.EDGE_CASE_GENERATION: PipelineStage.GENERATE_EDGE_CASES,
     CampaignStep.SCENE_GENERATION: PipelineStage.GENERATE_SCENE,
     CampaignStep.TRAJECTORY_GENERATION: PipelineStage.GENERATE_TRAJECTORIES,
     CampaignStep.SIMULATION: PipelineStage.SIMULATE,
 }
 # The payload field that holds the seed of a generation stage; a new try sets it to try_seed(task seed, try). The other stages keep theirs
 SEED_FIELDS = {
-    PipelineStage.EXPLORE_DESIGN_SPACE: "random_seed",
+    PipelineStage.GENERATE_EDGE_CASES: "random_seed",
     PipelineStage.GENERATE_SCENE: "seed",
     PipelineStage.GENERATE_TRAJECTORIES: "seed",
 }
@@ -144,7 +144,7 @@ def stage_priority_offsets(scene_monitored: bool = False, trajectories_monitored
         chain.append(PipelineStage.MONITOR_TRAJECTORIES)
     chain += [PipelineStage.SIMULATE, PipelineStage.MONITOR, PipelineStage.CALIBRATE]
     offsets = {stage: offset for offset, stage in enumerate(chain)}
-    offsets[PipelineStage.EXPLORE_DESIGN_SPACE] = 0  # the explorations have slots of their own, so they compete with no other stage
+    offsets[PipelineStage.GENERATE_EDGE_CASES] = 0  # the edge case generations have slots of their own, so they compete with no other stage
     return offsets
 
 
@@ -201,7 +201,7 @@ class Step:
         return cls(stage, run_index, repeat_index)
 
 
-EXPLORATION_STEP = Step(PipelineStage.EXPLORE_DESIGN_SPACE)
+EDGE_CASE_GENERATION_STEP = Step(PipelineStage.GENERATE_EDGE_CASES)
 SCENE_STEP = Step(PipelineStage.GENERATE_SCENE)
 SCENE_MONITOR_STEP = Step(PipelineStage.MONITOR_SCENE)
 TRAJECTORIES_STEP = Step(PipelineStage.GENERATE_TRAJECTORIES)
@@ -217,7 +217,7 @@ class TaskProgress:
         self.runs: Dict[str, Dict[str, Any]] = {run: dict(state) for run, state in progress.get("runs", {}).items()}
         self.verdicts: Dict[str, Dict[str, Any]] = {step: dict(pending) for step, pending in progress.get("verdicts", {}).items()}
         self.tries: Dict[str, int] = {step: int(try_index) for step, try_index in progress.get("tries", {}).items()}
-        self.explored: Optional[List[Dict[str, Any]]] = None if progress.get("explored") is None else [dict(fec) for fec in progress["explored"]]
+        self.generated_fecs: Optional[List[Dict[str, Any]]] = None if progress.get("generated_fecs") is None else [dict(fec) for fec in progress["generated_fecs"]]
 
     def to_json(self) -> Dict[str, Any]:
         progress: Dict[str, Any] = {"steps": dict(self.steps), "runs": {run: dict(state) for run, state in sorted(self.runs.items(), key=lambda item: int(item[0]))}}
@@ -225,8 +225,8 @@ class TaskProgress:
             progress["verdicts"] = {step: dict(pending) for step, pending in self.verdicts.items()}
         if self.tries:
             progress["tries"] = dict(self.tries)
-        if self.explored is not None:
-            progress["explored"] = [dict(fec) for fec in self.explored]
+        if self.generated_fecs is not None:
+            progress["generated_fecs"] = [dict(fec) for fec in self.generated_fecs]
         return progress
 
     def handled(self, step: Step) -> bool:
@@ -270,7 +270,7 @@ class TaskProgress:
 
 @dataclass(frozen=True)
 class TaskSpec:
-    """A task to start: its step, its replica index and its scope (an exploration) or run (a simulation)."""
+    """A task to start: its step, its replica index and its scope (an edge case generation) or run (a simulation)."""
 
     step: CampaignStep
     replica_index: int
@@ -285,9 +285,9 @@ class StageGraph:
         self.config = config
         self.steps = tuple(config.steps)
         self.first_step: CampaignStep = config.first_step
-        self.explores = config.runs_step(CampaignStep.DESIGN_SPACE_EXPLORATION)
-        # The steps of a scenario's tasks: all but the exploration, whose tasks belong to the class exploration
-        self.task_steps = tuple(step for step in self.steps if step != CampaignStep.DESIGN_SPACE_EXPLORATION)
+        self.generates_edge_cases = config.runs_step(CampaignStep.EDGE_CASE_GENERATION)
+        # The steps of a scenario's tasks: all but the edge case generation, whose tasks belong to the class edge_case_generation
+        self.task_steps = tuple(step for step in self.steps if step != CampaignStep.EDGE_CASE_GENERATION)
         self.first_task_step: Optional[CampaignStep] = self.task_steps[0] if self.task_steps else None
         # Runs exist only when the campaign simulates; a format 2 config keeps the default execution section otherwise
         self.runs: tuple = config.execution.runs if config.runs_step(CampaignStep.SIMULATION) else ()
@@ -304,37 +304,37 @@ class StageGraph:
     # The tree
 
     def root_step(self, class_id: Optional[str] = None) -> Optional[CampaignStep]:
-        """The step of a class's root tasks: the exploration for the exploration class, else the first step a scenario runs (None when the campaign only explores)."""
-        if class_id == EXPLORATION_CLASS_ID and self.explores:
-            return CampaignStep.DESIGN_SPACE_EXPLORATION
+        """The step of a class's root tasks: the edge case generation for the edge case generation class, else the first step a scenario runs (None when the campaign only generates edge cases)."""
+        if class_id == EDGE_CASE_GENERATION_CLASS_ID and self.generates_edge_cases:
+            return CampaignStep.EDGE_CASE_GENERATION
         return self.first_task_step
 
     def first_stage(self, class_id: Optional[str] = None) -> Optional[PipelineStage]:
-        """The stage a new root task of the class starts at (None when the campaign only explores)."""
+        """The stage a new root task of the class starts at (None when the campaign only generates edge cases)."""
         step = self.root_step(class_id)
         return None if step is None else FIRST_STAGE_OF_STEP[step]
 
     def next_step(self, step: CampaignStep) -> Optional[CampaignStep]:
-        """The step after a task's step, whose replicas it spawns when it succeeds; None for the last step (and after the exploration, whose FECs are classes)."""
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION or step not in self.task_steps:
+        """The step after a task's step, whose replicas it spawns when it succeeds; None for the last step (and after the edge case generation, whose FECs are classes)."""
+        if step == CampaignStep.EDGE_CASE_GENERATION or step not in self.task_steps:
             return None
         position = self.task_steps.index(step)
         return self.task_steps[position + 1] if position + 1 < len(self.task_steps) else None
 
     def _of_step(self, step: CampaignStep, replicas: int, scopes: int = 1) -> List[TaskSpec]:
-        """The specs of one step's replicas, in start order: per scope (exploration) or per replica and run (simulation)."""
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
+        """The specs of one step's replicas, in start order: per scope (edge case generation) or per replica and run (simulation)."""
+        if step == CampaignStep.EDGE_CASE_GENERATION:
             return [TaskSpec(step, replica, scope_index=scope) for scope in range(scopes) for replica in range(replicas)]
         if step == CampaignStep.SIMULATION:
             return [TaskSpec(step, replica, run_index=run) for replica in range(replicas) for run in range(len(self.runs))]
         return [TaskSpec(step, replica) for replica in range(replicas)]
 
     def roots(self, class_id: str, replicas: int) -> List[TaskSpec]:
-        """A class's root tasks in start order: its replicas of its root step; the exploration's per scope; an item campaign's simulation per replica and run."""
+        """A class's root tasks in start order: its replicas of its root step; the edge case generation's per scope; an item campaign's simulation per replica and run."""
         step = self.root_step(class_id)
         if step is None:
             return []
-        return self._of_step(step, replicas, len(self.config.exploration_scopes))
+        return self._of_step(step, replicas, len(self.config.edge_case_generation_scopes))
 
     def children(self, step: CampaignStep) -> List[TaskSpec]:
         """The tasks a succeeded task of the step spawns: the next step's replicas (per run config for the simulation)."""
@@ -347,7 +347,7 @@ class StageGraph:
 
         if self.root_step(class_id) is None:
             return {}
-        return tasks_of_fec(self.config, replicas, class_id == EXPLORATION_CLASS_ID and self.explores)
+        return tasks_of_fec(self.config, replicas, class_id == EDGE_CASE_GENERATION_CLASS_ID and self.generates_edge_cases)
 
     # The stages of a task
 
@@ -427,8 +427,8 @@ class StageGraph:
 
     def stage_of(self, step: CampaignStep, progress: TaskProgress, run_index: Optional[int] = None) -> PipelineStage:
         """The earliest stage of the task with work left; verdict once it is ready."""
-        if step == CampaignStep.DESIGN_SPACE_EXPLORATION:
-            return PipelineStage.VERDICT if progress.handled(EXPLORATION_STEP) else PipelineStage.EXPLORE_DESIGN_SPACE
+        if step == CampaignStep.EDGE_CASE_GENERATION:
+            return PipelineStage.VERDICT if progress.handled(EDGE_CASE_GENERATION_STEP) else PipelineStage.GENERATE_EDGE_CASES
         if step == CampaignStep.SCENE_GENERATION:
             return self._generation_stage(progress, SCENE_STEP, StepKind.SCENE, self.scene_monitored, PipelineStage.MONITOR_SCENE)
         if step == CampaignStep.TRAJECTORY_GENERATION:

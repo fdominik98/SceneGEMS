@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sceneSelectionMode, useBatchGenerationStore } from "../../../domain/sceneGeneration/batchGenerationStore";
-import { FEC_ROW_HEIGHT, visibleRange } from "../designSpace/explorationModel";
+import { FEC_ROW_HEIGHT, visibleRange } from "../edgeCases/edgeCaseGenerationModel";
 import { catalogText, loadCatalogTexts, useCatalogTexts } from "./catalogTexts";
 import { copyLabel, placeOfInput, runButtonLabel } from "./sceneSelection";
 
@@ -19,7 +19,7 @@ describe("what a run of the selection does", () => {
     expect(placeOfInput({ label: "3vessel_0obstacle_scenarios/fec5" }, catalog)).toEqual({ kind: "select", classId: "3vessel_0obstacle_scenarios/fec5" });
     expect(placeOfInput({ label: copyLabel("3vessel_0obstacle_scenarios/fec5") }, catalog)).toEqual({ kind: "editor" });
     expect(placeOfInput({ label: "3vessel_0obstacle_scenarios/fec5 (edited)" }, catalog)).toEqual({ kind: "editor" });
-    expect(placeOfInput({ label: "explored/00003" }, catalog)).toEqual({ kind: "editor" });
+    expect(placeOfInput({ label: "generated/00003" }, catalog)).toEqual({ kind: "editor" });
     // Without the catalog nothing is known to be one of its FECs
     expect(placeOfInput({ label: "3vessel_0obstacle_scenarios/fec5" }, null)).toEqual({ kind: "editor" });
   });

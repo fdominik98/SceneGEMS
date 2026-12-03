@@ -6,7 +6,7 @@ from kubernetes.client.exceptions import ApiException
 from scenegems_tool.cluster.scope_names import WORKER_NODE_NAME_MAX
 from scenegems_tool.cluster.worker_node.instance_scope import INSTANCE_LABEL, KUBERNETES_NAME_MAX, WORKER_NODE_LABEL, InstanceScope
 from scenegems_tool.cluster.worker_node.launchers.kubernetes_api import Kind
-from scenegems_tool.cluster.worker_node.launchers.pooled.design_space_exploration_pool import DesignSpaceExplorationPool
+from scenegems_tool.cluster.worker_node.launchers.pooled.edge_case_generation_pool import EdgeCaseGenerationPool
 from scenegems_tool.cluster.worker_node.launchers.pooled.monitoring_pool import MonitoringPool
 from scenegems_tool.cluster.worker_node.launchers.pooled.scene_generation_pool import SceneGenerationPool
 from scenegems_tool.cluster.worker_node.launchers.pooled.service_pools import ServicePools
@@ -15,7 +15,7 @@ from scenegems_tool.cluster.worker_node.launchers.pooled.trajectory_generation_p
 from scenegems_tool.cluster.worker_node.subsystem import Subsystem
 
 POOL_CLASSES = [
-    (DesignSpaceExplorationPool, "design_space_exploration"),
+    (EdgeCaseGenerationPool, "edge_case_generation"),
     (SceneGenerationPool, "scene_generation"),
     (TrajectoryGenerationPool, "trajectory_generation"),
     (MonitoringPool, "monitoring"),
@@ -123,20 +123,18 @@ def test_the_monitoring_pool_is_sized_by_slots_and_named_by_scope(release_images
     assert (pool.service_name, pool.service_topic) == ("monitoring-subsystem-2", "scenegems/service/virtual/real/monitoring-subsystem-2")
 
 
-def test_the_design_space_exploration_pool_is_sized_by_slots(release_images, fake_cluster, cluster_place, mqtt_connection, geofence):
-    scope = InstanceScope.pooled("m1", "n1", "design_space_exploration")
-    pool = DesignSpaceExplorationPool.for_scope(scope, mqtt_connection.with_topic_root("scenegems"), geofence, 2, cluster_place, fake_cluster.api(), "design-space-exploration-subsystem-2")
+def test_the_edge_case_generation_pool_is_sized_by_slots(release_images, fake_cluster, cluster_place, mqtt_connection, geofence):
+    scope = InstanceScope.pooled("m1", "n1", "edge_case_generation")
+    pool = EdgeCaseGenerationPool.for_scope(scope, mqtt_connection.with_topic_root("scenegems"), geofence, 2, cluster_place, fake_cluster.api(), "edge-case-generation-subsystem-2")
     deployment = pool.build_deployment()
     container = deployment["spec"]["template"]["spec"]["containers"][0]
-    assert deployment["metadata"]["name"] == "n1-design-space-exploration-subsystem" and container["resources"]["limits"] == {
-        "cpu": "3"
-    }, "a core per generator it runs at once, and one for the service"
+    assert deployment["metadata"]["name"] == "n1-edge-case-generation-subsystem" and container["resources"]["limits"] == {"cpu": "3"}, "a core per generator it runs at once, and one for the service"
     assert "command" not in container and "args" not in container, "the image's own service"
     assert (environment_of(deployment)["WORKER_COUNT"], environment_of(deployment)["MQTT_SERVICE_NAME"]) == (
         "2",
-        "design-space-exploration-subsystem-2",
+        "edge-case-generation-subsystem-2",
     ), "the pool size is also what the generators share the memory by"
-    assert DesignSpaceExplorationPool.default_service_name == "design-space-exploration-subsystem" and DesignSpaceExplorationPool.subsystem is Subsystem.DESIGN_SPACE_EXPLORATION
+    assert EdgeCaseGenerationPool.default_service_name == "edge-case-generation-subsystem" and EdgeCaseGenerationPool.subsystem is Subsystem.EDGE_CASE_GENERATION
 
 
 def test_the_simulation_pool_gets_what_it_needs_to_create_the_pods_of_its_runs(release_images, monkeypatch, fake_cluster, cluster_place, mqtt_connection, geofence):
@@ -248,19 +246,19 @@ def settled(pools) -> None:
 
 
 def test_the_pools_of_the_subsystems_start_together_each_once(pools, fake_cluster):
-    pools.start([Subsystem.DESIGN_SPACE_EXPLORATION, Subsystem.SCENE_GENERATION, Subsystem.TRAJECTORY_GENERATION, Subsystem.MONITORING, Subsystem.SIMULATION])
+    pools.start([Subsystem.EDGE_CASE_GENERATION, Subsystem.SCENE_GENERATION, Subsystem.TRAJECTORY_GENERATION, Subsystem.MONITORING, Subsystem.SIMULATION])
     settled(pools)
     scene = pools.get(Subsystem.SCENE_GENERATION)
     assert scene.service_name == "scene-generation-subsystem-4" and scene.workers == 2
     assert pools.get(Subsystem.TRAJECTORY_GENERATION).service_name == "trajectory-generation-subsystem-4"
     monitoring = pools.get(Subsystem.MONITORING)
     assert isinstance(monitoring, MonitoringPool) and (monitoring.service_name, monitoring.workers) == ("monitoring-subsystem-4", 2)
-    exploration = pools.get(Subsystem.DESIGN_SPACE_EXPLORATION)
-    assert isinstance(exploration, DesignSpaceExplorationPool) and (exploration.service_name, exploration.workers) == ("design-space-exploration-subsystem-4", 2)
+    edge_case_generation = pools.get(Subsystem.EDGE_CASE_GENERATION)
+    assert isinstance(edge_case_generation, EdgeCaseGenerationPool) and (edge_case_generation.service_name, edge_case_generation.workers) == ("edge-case-generation-subsystem-4", 2)
     simulation = pools.get(Subsystem.SIMULATION)
     assert isinstance(simulation, SimulationPool) and (simulation.service_name, simulation.workers, simulation.worker_node_id) == ("simulation-subsystem-4", 2, "n1")
     assert fake_cluster.names(Kind.DEPLOYMENT) == sorted(
-        ["worker-node-n1", "n1-design-space-exploration-subsystem", "n1-scene-generation-subsystem", "n1-trajectory-generation-subsystem", "n1-monitoring-subsystem", "n1-simulation-subsystem"]
+        ["worker-node-n1", "n1-edge-case-generation-subsystem", "n1-scene-generation-subsystem", "n1-trajectory-generation-subsystem", "n1-monitoring-subsystem", "n1-simulation-subsystem"]
     )
     pools.start([Subsystem.SCENE_GENERATION])
     assert pools.get(Subsystem.SCENE_GENERATION) is scene, "a pool that is there is left alone"

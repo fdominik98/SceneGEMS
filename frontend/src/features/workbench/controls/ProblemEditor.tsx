@@ -13,7 +13,7 @@ const EXTENSIONS: Record<Theme, ProblemExtensions> = {
 interface ProblemEditorProps {
   value: string;
   onChange?: (value: string) => void;
-  /** Shows the text without letting it be changed (an explored FEC). */
+  /** Shows the text without letting it be changed (a generated FEC). */
   readOnly?: boolean;
   /** The accessible name of the editor's text. */
   ariaLabel?: string;
@@ -22,7 +22,7 @@ interface ProblemEditorProps {
 
 /**
  * An editor of a Refinery `.problem` text (a FEC specification, or the metamodel and the
- * well-formedness constraints a design space exploration starts from), set up as the scene
+ * well-formedness constraints an edge case generation starts from), set up as the scene
  * page's specification editor is, in the theme's colors.
  */
 export function ProblemEditor({ value, onChange, readOnly = false, ariaLabel, className }: ProblemEditorProps) {

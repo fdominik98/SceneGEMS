@@ -12,15 +12,15 @@ export interface StatedQuotas {
   scope: readonly { named: boolean; quota: unknown }[];
   /** Each functional scenario's quota. */
   scenarios: readonly unknown[];
-  /** The quota of every FEC the exploration finds. */
-  exploration: unknown;
+  /** The quota of every FEC the edge case generation finds. */
+  edgeCaseGeneration: unknown;
 }
 
 /**
  * The quotas that said how often a FEC of the campaign ran (null for an emptied box): the scope entries'
  * and the functional scenarios' when it starts with scene generation (an entry that names nothing counts
- * only when there is nothing else), the exploration's when scene generation follows it. A later start has
- * items of one case each, and an exploration alone runs no cases.
+ * only when there is nothing else), the edge case generation's when scene generation follows it. A later start has
+ * items of one case each, and an edge case generation alone runs no cases.
  */
 export function quotasThatCount(steps: readonly CampaignStep[], stated: StatedQuotas): (number | null)[] {
   let values: unknown[] = [];
@@ -28,8 +28,8 @@ export function quotasThatCount(steps: readonly CampaignStep[], stated: StatedQu
     const named = stated.scope.filter((entry) => entry.named);
     const entries = named.length > 0 || stated.scenarios.length > 0 ? named : stated.scope;
     values = [...entries.map((entry) => entry.quota), ...stated.scenarios];
-  } else if (firstStep(steps) === "design_space_exploration" && runsStep(steps, "scene_generation")) {
-    values = [stated.exploration];
+  } else if (firstStep(steps) === "edge_case_generation" && runsStep(steps, "scene_generation")) {
+    values = [stated.edgeCaseGeneration];
   }
   return values.filter((value): value is number | null => typeof value === "number" || value === null);
 }
