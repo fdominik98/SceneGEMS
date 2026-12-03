@@ -10,6 +10,7 @@ import {
   TASK_TABLE_VIEWS_KEPT,
   taskTableKey,
   useHistoryStore,
+  withFigureGrid,
   withRecentRuleFilter,
   withTaskTableView,
   type TaskTableView,
@@ -80,6 +81,24 @@ describe("the stored history view", () => {
     useHistoryStore.getState().setAnalytics({ groupBy: "role" });
     expect(useHistoryStore.getState().analytics).toEqual({ ...DEFAULT_ANALYTICS_CHOICE, groupBy: "role" });
     useHistoryStore.getState().setAnalytics(DEFAULT_ANALYTICS_CHOICE);
+  });
+
+  it("brings back the grids of the figures, and drops what is no number of columns", () => {
+    const grids = (stored: unknown) => mergeStoredHistoryView({ figureGrids: stored }, current).figureGrids;
+    expect(grids({ machine_use: 2, by_group: 0, map: "3", rules: 1.5 })).toEqual({ machine_use: 2 });
+    expect([undefined, null, [2], "2"].map(grids)).toEqual([{}, {}, {}, {}]);
+  });
+
+  it("keeps the grid of a figure until the figure chooses itself again", () => {
+    const { setFigureGrid } = useHistoryStore.getState();
+    setFigureGrid("machine_use", 2);
+    setFigureGrid("by_group", 5);
+    setFigureGrid("machine_use", 3);
+    expect(useHistoryStore.getState().figureGrids).toEqual({ machine_use: 3, by_group: 5 });
+    setFigureGrid("machine_use", null);
+    expect(useHistoryStore.getState().figureGrids).toEqual({ by_group: 5 });
+    expect(withFigureGrid({ by_group: 5 }, "other", null)).toEqual({ by_group: 5 });
+    setFigureGrid("by_group", null);
   });
 
   it("brings back the rows per page, the tables and the rule filters used before, and drops what is not a filter", () => {

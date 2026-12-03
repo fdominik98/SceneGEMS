@@ -154,13 +154,20 @@ function widestTick(scale: ValueScale, style: FigureStyle): number {
   return Math.max(0, ...scale.ticks.map((tick) => textWidth(tick.text, style.tickSize, style.typeface)));
 }
 
-export function plotHeight(figure: Figure, panel: FigurePanel, namesRoom: number, style: FigureStyle): number {
+/** The height of a plot, and of a lower one among many. */
+const PLOT_HEIGHT = 190;
+const LOW_PLOT_HEIGHT = 120;
+/** A panel of a chosen grid that is as wide as this has a plot of full height. */
+const FULL_PANEL_WIDTH = 340;
+
+export function plotHeight(figure: Figure, panel: FigurePanel, panelWidth: number, namesRoom: number, style: FigureStyle): number {
   const side = sideAxis(panel);
   if (side) {
     const height = side.categories.length * rowHeight(panel, side, figure.series.length, namesRoom, style);
     return panel.kind === "bar" || panel.kind === "map" ? height : Math.max(60, height);
   }
-  return figure.panels.length > 2 ? 120 : 190;
+  const full = figure.panels.length <= 2 || (figure.grid !== undefined && panelWidth >= FULL_PANEL_WIDTH);
+  return full ? PLOT_HEIGHT : LOW_PLOT_HEIGHT;
 }
 
 /** The lines of the title of a vertical value axis, beside the plot. */

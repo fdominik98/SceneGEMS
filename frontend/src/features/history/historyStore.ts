@@ -29,7 +29,7 @@ export function taskTableKey(campaignId: string, step: CampaignStep): string {
  * What Campaign History shows: the list, or one entry of a cluster with the step tab it shows, or one task of that entry.
  * Persisted per browser (`scenegems:history-view`), so a reload comes back to the same entry, and so are the choices
  * of the tables: the rows per page of the list and of the task tables, each step's task table per entry (its
- * filters, rule filter, order and page), the rule filters applied last and what the analytics show.
+ * filters, rule filter, order and page), the rule filters applied last, what the analytics show and the grids of the figures.
  * The list's filters and page are kept in memory only, so Back from an entry returns to the same view.
  * Other sections open an entry with `showHistoryEntry` (`showHistory.ts`).
  */
@@ -62,9 +62,13 @@ export interface HistoryViewState {
   /** The view and the choices of the analytics, for every campaign. */
   analytics: AnalyticsChoice;
   setAnalytics: (change: Partial<AnalyticsChoice>) => void;
+  /** How many panels of a figure are beside each other, by the figure's `gridKey`; a figure not in it chooses itself. */
+  figureGrids: Record<string, number>;
+  /** Null lets the figure choose again. */
+  setFigureGrid: (key: string, columns: number | null) => void;
 }
 
-type PersistedHistoryView = Pick<HistoryViewState, "clusterId" | "entryId" | "step" | "taskId" | "taskPageSize" | "taskTableViews" | "recentRuleFilters" | "analytics"> & { listPageSize: number };
+type PersistedHistoryView = Pick<HistoryViewState, "clusterId" | "entryId" | "step" | "taskId" | "taskPageSize" | "taskTableViews" | "recentRuleFilters" | "analytics" | "figureGrids"> & { listPageSize: number };
 
 /** The views with `key` set to `view` as the newest change, at most `TASK_TABLE_VIEWS_KEPT` of them. */
 export function withTaskTableView(views: Record<string, TaskTableView>, key: string, view: TaskTableView): Record<string, TaskTableView> {
@@ -105,6 +109,21 @@ export function readTaskTableView(stored: TaskTableView | undefined): TaskTableV
   };
 }
 
+/** The stored grids, those that are no number of columns left out. */
+function readFigureGrids(stored: unknown): Record<string, number> {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(stored).filter(([, columns]) => Number.isInteger(columns) && columns > 0));
+}
+
+/** The grids with the one of `key` changed, or without it. */
+export function withFigureGrid(grids: Record<string, number>, key: string, columns: number | null): Record<string, number> {
+  const { [key]: _replaced, ...others } = grids;
+  void _replaced;
+  return columns === null ? others : { ...others, [key]: columns };
+}
+
 function positiveSize(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
 }
@@ -112,7 +131,7 @@ function positiveSize(value: unknown, fallback: number): number {
 /** The stored view over the store's initial state; version 1 stored only the open entry, so the rest keeps its default. */
 export function mergeStoredHistoryView<T extends HistoryViewState>(persisted: unknown, current: T): T {
   const stored = (persisted ?? {}) as Partial<PersistedHistoryView>;
-  const { listPageSize, taskPageSize, taskTableViews, recentRuleFilters, analytics, ...view } = stored;
+  const { listPageSize, taskPageSize, taskTableViews, recentRuleFilters, analytics, figureGrids, ...view } = stored;
   return {
     ...current,
     ...view,
@@ -121,6 +140,7 @@ export function mergeStoredHistoryView<T extends HistoryViewState>(persisted: un
     taskTableViews: typeof taskTableViews === "object" && taskTableViews !== null && !Array.isArray(taskTableViews) ? taskTableViews : current.taskTableViews,
     recentRuleFilters: Array.isArray(recentRuleFilters) ? recentRuleFilters.filter(isRuleFilter).slice(0, RECENT_RULE_FILTERS_KEPT) : current.recentRuleFilters,
     analytics: readAnalyticsChoice(analytics),
+    figureGrids: readFigureGrids(figureGrids),
   };
 }
 
@@ -150,6 +170,8 @@ export const useHistoryStore = create<HistoryViewState>()(
       rememberRuleFilter: (filter) => set((state) => ({ recentRuleFilters: withRecentRuleFilter(state.recentRuleFilters, filter) })),
       analytics: DEFAULT_ANALYTICS_CHOICE,
       setAnalytics: (change) => set((state) => ({ analytics: { ...state.analytics, ...change } })),
+      figureGrids: {},
+      setFigureGrid: (key, columns) => set((state) => ({ figureGrids: withFigureGrid(state.figureGrids, key, columns) })),
     }),
     {
       name: "scenegems:history-view",
@@ -164,6 +186,7 @@ export const useHistoryStore = create<HistoryViewState>()(
         taskTableViews: state.taskTableViews,
         recentRuleFilters: state.recentRuleFilters,
         analytics: state.analytics,
+        figureGrids: state.figureGrids,
       }),
       merge: mergeStoredHistoryView,
     }

@@ -6,6 +6,7 @@ const SCENE: FigureScene = {
   width: 480,
   height: 200,
   hits: [],
+  plots: [],
   shapes: [
     { kind: "path", commands: [["M", 10, 10.123456], ["L", 50, 10], ["Z"]], fill: "series-0", fillOpacity: 0.35, stroke: "text", strokeWidth: 1.25 },
     { kind: "text", x: 12, y: 100, text: 'a < b & "c"', size: 11, color: "muted", anchor: "middle", rotated: true },

@@ -37,6 +37,8 @@ export function formatValue(value: number, format: ValueFormat): string {
       return `${plain(value * 100, value > 0 && value < 0.1 ? 1 : 0)}%`;
     case "seconds":
       return `${plain(value, size < 10 ? 2 : size < 100 ? 1 : 0)} s`;
+    case "minutes":
+      return `${plain(value, 2)} min`;
     case "hours":
       return `${plain(value, 2)} h`;
     default:
@@ -95,10 +97,12 @@ export function valueScale(values: readonly number[], axis: ValueAxis, targetTic
   }
   const nice = low === high ? { min: low, max: low + 1, ticks: [low, low + 1] } : buildNiceScale(low, high, targetTicks);
   const decimals = tickDecimals(nice.ticks);
+  const [min, max] = axis.exact && low < high ? [low, high] : [nice.min, nice.max];
+  const near = (max - min) * 1e-6;
   return {
-    min: nice.min,
-    max: nice.max,
-    ticks: nice.ticks.map((value) => ({ value, text: plain(value, decimals) })),
-    at: (value) => (value - nice.min) / (nice.max - nice.min),
+    min,
+    max,
+    ticks: nice.ticks.filter((value) => value >= min - near && value <= max + near).map((value) => ({ value, text: plain(value, decimals) })),
+    at: (value) => (value - min) / (max - min),
   };
 }

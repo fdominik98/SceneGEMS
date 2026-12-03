@@ -1,4 +1,3 @@
-import { sideAxis } from "./figureAxes";
 import type { Figure } from "./figureTypes";
 
 /** A name as a part of the name of a file: lower case letters, digits and underscores. */
@@ -30,8 +29,7 @@ export function figureDiagrams(figure: Figure): Figure[] {
       panels: [panel],
       scaledWith: figure.panels,
       columns: undefined,
-      // Names down the left take as much room as beside another panel
-      wide: figure.wide && sideAxis(panel) !== null,
+      grid: 1,
     };
   });
 }

@@ -3,8 +3,13 @@ import type { MachineUse, WorkerNodeUse } from "../../domain/cluster/historyApi"
 import { jobTypeLabel } from "../../domain/cluster/jobTypeLabels";
 import { describeOperatorError } from "../../domain/cluster/operatorApi";
 import { encounterPlaybackReducer, initialPlaybackState, type PlaybackRange } from "../encounter/encounterPlayback";
-import { MetricTimeSeriesChart } from "../workbench/metrics/MetricTimeSeriesChart";
+import { clampTimeWindow, zoomTimeWindow, type TimeWindow } from "../workbench/metrics/metricChartViewport";
 import { formatClock } from "../workbench/scene/encounterGeometry";
+import { FigureCard } from "./analytics/FigureCard";
+import type { FigureTimeline } from "./analytics/figureTimeline";
+import { machineFigures, runUnit } from "./analytics/machineFigures";
+import { SaveAllButton } from "./analytics/SaveAllButton";
+import { useLaidOutFigures, useSaveFigures } from "./analytics/useFigures";
 import {
   defaultSpeed,
   emptyReason,
@@ -12,8 +17,6 @@ import {
   jobTypesOf,
   MEASURE_ORDER,
   MEASURES,
-  measureDomain,
-  measureSeries,
   orderedWorkerNodes,
   RESOURCE_SPEEDS,
   runLengthS,
@@ -22,14 +25,18 @@ import {
   type MachineMeasure,
 } from "./resourceModel";
 import { useMachineUse } from "./useHistoryData";
+import "./analytics/analytics.css";
+
+const ZOOM_IN_FACTOR = 0.8;
 
 /**
- * The machine use over an entry's run: per worker node a chart of the chosen measure (CPU, load,
- * memory, disk, slots in use or this entry's own jobs, the last two per job type or all added up),
- * all on one time axis with one play head, and a table of every value at the play head. Play
- * replays the run at the chosen speed; while the entry runs the panel follows its newest samples.
+ * The machine use over an entry's run: a figure of the chosen measure (CPU, load, memory, disk,
+ * slots in use or this entry's own jobs, the last two per job type or all added up) with a diagram
+ * per worker node, all on one time axis with one play head, and a table of every value at the play
+ * head. Play replays the run at the chosen speed; while the entry runs the panel follows its newest
+ * samples. The figures are saved like those of the analytics.
  */
-export function ResourceUsage({ campaignId, running }: { campaignId: string; running: boolean }) {
+export function ResourceUsage({ campaignId, name, running }: { campaignId: string; name: string; running: boolean }) {
   const query = useMachineUse(campaignId, running);
   if (query.isLoading) {
     return (
@@ -50,7 +57,7 @@ export function ResourceUsage({ campaignId, running }: { campaignId: string; run
   if (reason !== null) {
     return <p className="meta">{reason}</p>;
   }
-  return <MachineReplay use={query.data} stale={query.error !== null} />;
+  return <MachineReplay use={query.data} name={name} stale={query.error !== null} />;
 }
 
 function useRunPlayback(lengthS: number, live: boolean) {
@@ -95,7 +102,26 @@ function useRunPlayback(lengthS: number, live: boolean) {
   return { state, actions };
 }
 
-function MachineReplay({ use, stale }: { use: MachineUse; stale: boolean }) {
+/** The stretch of the run the figures show, the whole run unless it is zoomed into. */
+function useRunWindow(lengthS: number) {
+  const base = useMemo<TimeWindow>(() => ({ start: 0, end: lengthS }), [lengthS]);
+  const [zoom, setZoom] = useState<TimeWindow | null>(null);
+  const view = useMemo(() => (zoom ? clampTimeWindow(zoom, base) : base), [zoom, base]);
+  const isWhole = (window: TimeWindow) => window.start <= base.start && window.end >= base.end;
+  return {
+    view,
+    zoomed: zoom !== null,
+    zoomAround: (t: number, zoomIn: boolean) => {
+      const next = zoomTimeWindow(view, base, t, zoomIn ? ZOOM_IN_FACTOR : 1 / ZOOM_IN_FACTOR);
+      setZoom(isWhole(next) ? null : next);
+    },
+    // Several moves of a drag may come before the next drawing
+    pan: (by: number) => setZoom((current) => current && clampTimeWindow({ start: current.start + by, end: current.end + by }, base)),
+    reset: () => setZoom(null),
+  };
+}
+
+function MachineReplay({ use, name, stale }: { use: MachineUse; name: string; stale: boolean }) {
   const lengthS = runLengthS(use);
   const bucketS = use.bucket_s ?? 5;
   const { state, actions } = useRunPlayback(lengthS, use.live);
@@ -104,8 +130,22 @@ function MachineReplay({ use, stale }: { use: MachineUse; stale: boolean }) {
   const jobTypes = useMemo(() => jobTypesOf(use), [use]);
   const nodes = useMemo(() => orderedWorkerNodes(use), [use]);
   const info = MEASURES[measure];
-  const shownJobType = info.perJobType && jobType !== null && jobTypes.includes(jobType) ? jobType : null;
+  const shownJobType = jobType !== null && jobTypes.includes(jobType) ? jobType : null;
   const cursor = state.cursor;
+  const { view, zoomed, zoomAround, pan, reset } = useRunWindow(lengthS);
+  const figures = useMemo(() => machineFigures(use, shownJobType, view), [use, shownJobType, view]);
+  const laidOut = useLaidOutFigures(useMemo(() => figures.flatMap(({ figure }) => figure ?? []), [figures]));
+  const { busy, error, saveAll } = useSaveFigures(laidOut, `${name} machine use`);
+  const shown = figures.find((entry) => entry.measure === measure)!;
+  const figure = laidOut.find((entry) => entry.id === shown.figure?.id);
+  const unitS = runUnit(lengthS).seconds;
+  const timeline: FigureTimeline = {
+    cursor: cursor / unitS,
+    onSeek: (time) => actions.seek(time * unitS),
+    onZoom: (around, zoomIn) => zoomAround(around * unitS, zoomIn),
+    onPan: (by) => pan(by * unitS),
+    onReset: reset,
+  };
 
   return (
     <div className="machine-use">
@@ -172,19 +212,27 @@ function MachineReplay({ use, stale }: { use: MachineUse; stale: boolean }) {
           </label>
         )}
         <span className="meta">One bucket is {formatClock(bucketS)}: CPU and load are its means, memory and slots its peaks, disk its lowest.</span>
+        {zoomed && (
+          <button type="button" className="link-btn" onClick={reset}>
+            Show the whole run
+          </button>
+        )}
+        {laidOut.length > 0 && <SaveAllButton figures={laidOut} of="Every measure over the time that is shown" busy={busy} onSave={() => void saveAll()} />}
       </div>
+      {error && (
+        <p className="meta warning" role="alert">
+          {error}
+        </p>
+      )}
       <PlayHeadTable nodes={nodes} cursor={cursor} bucketS={bucketS} />
-      <div className="machine-use-charts">
-        {nodes.map((node) => (
-          <NodeChart key={node.worker_node_id} node={node} measure={measure} jobType={shownJobType} cursor={cursor} lengthS={lengthS} onSeek={actions.seek} />
-        ))}
-      </div>
+      {figure && <FigureCard figure={figure} timeline={timeline} />}
+      {shown.missing.map((node) => (
+        <p key={node.name} className="meta machine-use-note">
+          {node.name}: {node.reason}.
+        </p>
+      ))}
     </div>
   );
-}
-
-function nodeTitle(node: WorkerNodeUse): string {
-  return node.machine ? `${node.name} on ${node.machine}` : node.name;
 }
 
 function PlayHeadTable({ nodes, cursor, bucketS }: { nodes: readonly WorkerNodeUse[]; cursor: number; bucketS: number }) {
@@ -238,63 +286,5 @@ function Lines({ lines }: { lines: readonly string[] }) {
         </span>
       ))}
     </>
-  );
-}
-
-const MISSING: Record<MachineMeasure, string> = {
-  cpu: "No CPU in use reported: this worker node runs an older release.",
-  load: "No samples over this run.",
-  memory: "No samples over this run.",
-  disk: "No samples over this run.",
-  slots: "No slots in use reported over this run.",
-  entry_jobs: "No samples over this run.",
-};
-
-function NodeChart({
-  node,
-  measure,
-  jobType,
-  cursor,
-  lengthS,
-  onSeek,
-}: {
-  node: WorkerNodeUse;
-  measure: MachineMeasure;
-  jobType: string | null;
-  cursor: number;
-  lengthS: number;
-  onSeek: (t: number) => void;
-}) {
-  const info = MEASURES[measure];
-  const points = useMemo(() => measureSeries(node, measure, jobType), [node, measure, jobType]);
-  const domain = useMemo(() => measureDomain(node, measure, jobType, points), [node, measure, jobType, points]);
-  const idle = node.campaign_executions === 0;
-  const title = nodeTitle(node);
-  const measured = `${info.label}${jobType ? ` of ${jobTypeLabel(jobType)}` : ""}`;
-  return (
-    <section className={idle ? "machine-use-node machine-use-node--idle" : "machine-use-node"} aria-label={title}>
-      <p className="machine-use-node-name">{title}</p>
-      {points.length === 0 || lengthS <= 0 ? (
-        <div className="metrics-chart-panel">
-          <div className="metrics-chart-header">
-            <h3 className="metrics-chart-title">{measured}</h3>
-          </div>
-          <p className="meta metrics-chart-empty">{node.samples.length === 0 ? "No samples over this run: the worker node did not report while the entry ran." : MISSING[measure]}</p>
-        </div>
-      ) : (
-        <MetricTimeSeriesChart
-          title={measured}
-          unit={info.unit}
-          points={points}
-          cursor={cursor}
-          seriesLabel={title}
-          yDomain={domain}
-          valueDecimals={info.decimals}
-          timeDomain={[0, lengthS]}
-          onSeek={onSeek}
-        />
-      )}
-      {idle && <p className="meta machine-use-note">Ran none of this entry's jobs.</p>}
-    </section>
   );
 }

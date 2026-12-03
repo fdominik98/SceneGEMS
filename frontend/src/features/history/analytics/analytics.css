@@ -104,11 +104,6 @@
   font-size: var(--font-size-xs);
 }
 
-/* One diagram of a wide figure, about as wide as in its file. */
-.figure-one {
-  max-width: 560px;
-}
-
 .figure-drawing {
   position: relative;
   min-width: 0;
@@ -123,6 +118,23 @@
 
 .figure-highlight {
   fill: rgb(var(--accent-rgb) / 0.08);
+}
+
+/* A figure with a play head: a click moves it, a drag moves the time axis while it is zoomed into. */
+.figure-drawing--timeline svg {
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.figure-ahead {
+  fill: var(--bg-panel);
+  fill-opacity: 0.6;
+}
+
+.figure-play-head {
+  stroke: var(--accent);
+  stroke-width: 1.5;
 }
 
 .figure-tooltip {

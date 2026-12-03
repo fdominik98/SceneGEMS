@@ -338,6 +338,12 @@ entry (and the problem texts of FECs no monitor result tells the encounters of),
 - `figureTable.ts` is a figure's numbers as a table, the view for who cannot read the drawing.
 - `figureDiagrams.ts` makes the panels of a figure into figures of their own for the choice of diagrams of
   `FigureCard.tsx`; `scaledWith` keeps the value scale of the whole figure (`saveDiagrams` is the archive of all).
+- `figureGrid.ts` is the choice of the grid of a figure of several panels: `historyStore.figureGrids` keeps the columns by
+  the figure's `gridKey` (or id), `useLaidOutFigures` (`useFigures.ts`) puts them on the figures as `Figure.grid`, which
+  `layoutFigure` obeys in a drawing as wide as it needs, so the page, every file and "Save all" follow it.
+- `machineFigures.ts` makes the figures of the machine use (`../ResourceUsage.tsx`), a measure each with a line panel per
+  worker node over a stretch of the run. `FigureCard.tsx` takes a `timeline` (`figureTimeline.ts`) for its play head, which
+  `FigureDrawing.tsx` lays over the plots of the scene (`FigureScene.plots`); it is never in a file.
 
 `features/cluster/instances/` is the instance browser of a worker node (pools and leased jobs, from
 `domain/cluster/observableInstances.ts`) with the viewers; a worker node card's "Instances" opens it.

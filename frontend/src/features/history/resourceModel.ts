@@ -13,19 +13,17 @@ export type MachineMeasure = "cpu" | "load" | "memory" | "disk" | "slots" | "ent
 
 export interface MeasureInfo {
   label: string;
-  unit: string;
-  decimals: number;
   /** Counted per job type: the panel offers a job type to show, or all of them added up. */
   perJobType: boolean;
 }
 
 export const MEASURES: Record<MachineMeasure, MeasureInfo> = {
-  cpu: { label: "CPU in use", unit: "%", decimals: 0, perJobType: false },
-  load: { label: "Load per CPU", unit: "", decimals: 2, perJobType: false },
-  memory: { label: "Memory in use", unit: "GB", decimals: 1, perJobType: false },
-  disk: { label: "Disk free", unit: "GB", decimals: 1, perJobType: false },
-  slots: { label: "Slots in use", unit: "", decimals: 0, perJobType: true },
-  entry_jobs: { label: "This entry's jobs", unit: "", decimals: 1, perJobType: true },
+  cpu: { label: "CPU in use", perJobType: false },
+  load: { label: "Load per CPU", perJobType: false },
+  memory: { label: "Memory in use", perJobType: false },
+  disk: { label: "Disk free", perJobType: false },
+  slots: { label: "Slots in use", perJobType: true },
+  entry_jobs: { label: "This entry's jobs", perJobType: true },
 };
 
 export const MEASURE_ORDER: readonly MachineMeasure[] = ["cpu", "load", "memory", "disk", "slots", "entry_jobs"];
@@ -190,6 +188,11 @@ export function defaultSpeed(lengthS: number, seconds = 60): number {
 /** The worker nodes that ran the entry's jobs first, each group by name. */
 export function orderedWorkerNodes(use: MachineUse): WorkerNodeUse[] {
   return [...use.worker_nodes].sort((a, b) => Number(b.campaign_executions > 0) - Number(a.campaign_executions > 0) || a.name.localeCompare(b.name));
+}
+
+/** A worker node with the machine it runs on. */
+export function nodeTitle(node: WorkerNodeUse): string {
+  return node.machine ? `${node.name} on ${node.machine}` : node.name;
 }
 
 /** What the panel says when there is nothing to replay; null when there is. */

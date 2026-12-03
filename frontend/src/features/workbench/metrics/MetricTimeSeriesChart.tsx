@@ -19,8 +19,6 @@ export interface MetricTimeSeriesChartProps {
   accentColor?: string;
   /** A click on the plot moves the play head to that time. */
   onSeek?: (t: number) => void;
-  /** The time axis (seconds) when it is not the series' own first to last point, so that several charts line up. */
-  timeDomain?: [number, number];
 }
 
 const HEIGHT = 132;
@@ -73,7 +71,6 @@ export function MetricTimeSeriesChart({
   valueDecimals = 1,
   accentColor = "var(--accent)",
   onSeek,
-  timeDomain,
 }: MetricTimeSeriesChartProps) {
   const clipId = useId();
   const [hostRef, measuredWidth] = useWidth();
@@ -84,8 +81,8 @@ export function MetricTimeSeriesChart({
 
   const first = points[0];
   const last = points[points.length - 1];
-  const startT = timeDomain ? timeDomain[0] : first?.t;
-  const endT = timeDomain ? timeDomain[1] : last?.t;
+  const startT = first?.t;
+  const endT = last?.t;
   const base = useMemo<TimeWindow | null>(
     () => (startT !== undefined && endT !== undefined && endT > startT ? { start: startT, end: endT } : null),
     [endT, startT]

@@ -1,3 +1,4 @@
+import { fillsPage } from "./figureGrid";
 import { layoutFigure } from "./figureLayout";
 import type { FigureScene } from "./figureScene";
 import { PAPER_STYLE } from "./figureStyle";
@@ -28,5 +29,5 @@ export function paperFigure(figure: Figure): Figure {
 
 /** The drawing of a figure for a paper. */
 export function paperScene(figure: Figure): FigureScene {
-  return layoutFigure(paperFigure(figure), figure.wide ? PAGE_WIDTH : COLUMN_WIDTH, PAPER_STYLE);
+  return layoutFigure(paperFigure(figure), fillsPage(figure) ? PAGE_WIDTH : COLUMN_WIDTH, PAPER_STYLE);
 }

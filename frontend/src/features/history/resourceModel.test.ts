@@ -9,6 +9,7 @@ import {
   measureDomain,
   measureSeries,
   measureValue,
+  nodeTitle,
   orderedWorkerNodes,
   runLengthS,
   sampleAt,
@@ -131,6 +132,7 @@ describe("the replay", () => {
 
   it("puts the worker nodes that ran the entry's jobs first", () => {
     expect(orderedWorkerNodes(use()).map((node) => node.name)).toEqual(["worker-a", "worker-b"]);
+    expect(orderedWorkerNodes(use()).map(nodeTitle)).toEqual(["worker-a on lab-pc-1", "worker-b"]);
   });
 
   it("says why there is nothing to replay", () => {

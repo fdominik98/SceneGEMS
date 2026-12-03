@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useHistoryStore } from "../historyStore";
 import { saveDiagrams, saveFigure } from "./exportFigure";
 import { FigureCard } from "./FigureCard";
 import { layoutFigure } from "./figureLayout";
@@ -29,6 +30,7 @@ const FIGURE: Figure = {
   ],
 };
 
+beforeEach(() => useHistoryStore.setState({ figureGrids: {} }));
 afterEach(() => [saveFigure, saveDiagrams].forEach((save) => vi.mocked(save).mockReset()));
 
 describe("a figure of the analytics", () => {
@@ -80,14 +82,15 @@ describe("a figure of the analytics", () => {
     ]);
   });
 
-  it("has no choice of diagrams when it is one", () => {
+  it("has no choice of diagrams or of a grid when it is one", () => {
     render(<FigureCard figure={FIGURE} />);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
   describe("of several diagrams", () => {
     const BY_GROUP: Figure = { ...FIGURE, title: "Failed rules by group", wide: true, columns: 2, panels: ["8(b)", "16"].map((title) => ({ ...FIGURE.panels[0]!, title: `Rule ${title}` })) };
-    const choose = async (option: string) => userEvent.selectOptions(screen.getByRole("combobox", { name: "Diagrams of Failed rules by group" }), option);
+    const choose = async (option: string) => userEvent.selectOptions(choices(), option);
+    const choices = () => screen.getByRole("combobox", { name: "Diagrams of Failed rules by group" });
     const drawn = () => within(screen.getByRole("img"));
 
     it("shows, lists and saves the one that is chosen", async () => {
@@ -121,9 +124,45 @@ describe("a figure of the analytics", () => {
       await choose("Rule 16");
       rerender(<FigureCard figure={{ ...BY_GROUP, panels: ["8(b)", "17(b)"].map((title) => ({ ...FIGURE.panels[0]!, title: `Rule ${title}` })) }} />);
       expect(drawn().getByText("Rule 17(b)")).toBeInTheDocument();
-      expect(screen.getByRole("combobox")).toHaveDisplayValue("All diagrams in one");
+      expect(choices()).toHaveDisplayValue("All diagrams in one");
       rerender(<FigureCard figure={BY_GROUP} />);
-      expect(screen.getByRole("combobox")).toHaveDisplayValue("Rule 16");
+      expect(choices()).toHaveDisplayValue("Rule 16");
+    });
+
+    it("keeps the chosen one when the figure is of something else with the same diagrams", async () => {
+      const { rerender } = render(<FigureCard figure={BY_GROUP} />);
+      await choose("Rule 16");
+      rerender(<FigureCard figure={{ ...BY_GROUP, id: "other", note: "Other numbers." }} />);
+      expect(choices()).toHaveDisplayValue("Rule 16");
+      expect(drawn().queryByText("Rule 8(b)")).not.toBeInTheDocument();
+    });
+
+    it("offers the grids they can be in, and remembers the chosen one until it is left to the figure again", async () => {
+      render(<FigureCard figure={BY_GROUP} />);
+      const grid = screen.getByRole("combobox", { name: "Grid of Failed rules by group" });
+      expect(within(grid).getAllByRole("option").map((option) => option.textContent)).toEqual(["Automatic grid", "1 column, 2 rows", "2 columns, 1 row"]);
+      expect(grid).toHaveDisplayValue("Automatic grid");
+      await userEvent.selectOptions(grid, "1 column, 2 rows");
+      expect(useHistoryStore.getState().figureGrids).toEqual({ rules: 1 });
+      await userEvent.selectOptions(grid, "Automatic grid");
+      expect(useHistoryStore.getState().figureGrids).toEqual({});
+    });
+
+    it("is drawn and saved in its grid, and has none to choose while one diagram is shown", async () => {
+      const inGrid = { ...BY_GROUP, gridKey: "by_group", grid: 1 };
+      const { rerender } = render(<FigureCard figure={BY_GROUP} />);
+      const height = () => Number(screen.getByRole("img").getAttribute("height"));
+      const beside = height();
+      rerender(<FigureCard figure={inGrid} />);
+      expect(height()).toBeGreaterThan(beside * 1.5);
+      const grid = screen.getByRole("combobox", { name: /^Grid of/ });
+      expect(grid).toHaveDisplayValue("1 column, 2 rows");
+      await userEvent.selectOptions(grid, "2 columns, 1 row");
+      expect(useHistoryStore.getState().figureGrids).toEqual({ by_group: 2 });
+      await userEvent.click(screen.getByRole("button", { name: "Save Failed rules by group as SVG" }));
+      expect(vi.mocked(saveFigure).mock.calls).toEqual([[inGrid, "svg"]]);
+      await choose("Rule 16");
+      expect(screen.queryByRole("combobox", { name: /^Grid of/ })).not.toBeInTheDocument();
     });
   });
 

@@ -93,6 +93,20 @@ describe("a figure for a paper", () => {
     expect(PAPER_STYLE.tickSize).toBeGreaterThan(SCREEN_STYLE.tickSize);
   });
 
+  it("has the grid that was chosen for it, with every text inside and apart", () => {
+    const names = ["8(b): Course Held After the Manoeuvre", "8(c): No New Situation While Manoeuvring", "16: Give-Way Vessel Takes Early and Substantial Action", "17(a)(i): Stand-On Vessel Keeps Course and Speed", "17(c): Stand-On Vessel Does Not Turn to Port"];
+    const overTime = (title: string): LinePanel => lines(title, { x: { kind: "value", label: "Time since the start (h)", format: "hours", domain: [0.27, 1.265], exact: true }, y: { label: "Memory in use (GB)", format: "number", domain: [0, 31.3] }, lines: [{ series: 0, points: [{ x: 0.27, y: 2 }, { x: 1.265, y: 30 }] }] });
+    for (const panel of [lines, overTime]) {
+      for (const grid of [1, 2, 3, 4, 5]) {
+        const scene = paperScene(figure(names.map((name) => panel(name)), { wide: true, columns: 3, grid }));
+        expect(new Set(scene.plots.map(({ box }) => Math.round(box.x))).size).toBe(grid);
+        expect(scene.width).toBe(grid === 1 ? 430 : Math.max(720, scene.width));
+        expectInside(scene);
+        expectApart(scene);
+      }
+    }
+  });
+
   it("leaves little room around the plot and at the ends of its axis", () => {
     const scene = paperScene(figure([violins]));
     expectInside(scene);

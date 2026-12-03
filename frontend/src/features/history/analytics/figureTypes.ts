@@ -5,7 +5,7 @@
  */
 
 /** How the values of an axis are written. */
-export type ValueFormat = "number" | "percent" | "seconds" | "hours";
+export type ValueFormat = "number" | "percent" | "seconds" | "minutes" | "hours";
 
 export interface FigureSeries {
   name: string;
@@ -24,6 +24,8 @@ export interface ValueAxis {
   log?: boolean;
   /** What the axis has to cover; by default its values (from zero, unless it is a log axis). */
   domain?: [number, number];
+  /** Ends where its domain does rather than at the next round value: a stretch of time that is zoomed into. */
+  exact?: boolean;
 }
 
 export interface CategoryAxis {
@@ -149,8 +151,12 @@ export interface Figure {
   panels: FigurePanel[];
   /** Panels its own share their value scale with, although they are not drawn: those of the figure it is one diagram of. */
   scaledWith?: FigurePanel[];
-  /** The most panels beside each other. */
+  /** The most panels beside each other, as far as there is room for them. */
   columns?: number;
+  /** The panels beside each other as they were chosen, which then make the figure as wide as they need. */
+  grid?: number;
+  /** Names what the choice of its grid is remembered for, when several figures share it; its id by default. */
+  gridKey?: string;
   /** Takes the whole width of the page: many panels or long names. */
   wide?: boolean;
 }

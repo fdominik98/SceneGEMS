@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { saveBlob } from "../../../components/saveBlob";
 import fontUrl from "./figure_font.ttf?url";
 import { snakeCase } from "./figureDiagrams";
+import { fillsPage } from "./figureGrid";
 import { layoutFigure } from "./figureLayout";
 import type { FigureScene } from "./figureScene";
 import { sceneSvg } from "./figureSvg";
@@ -21,14 +22,14 @@ export const FORMAT_INFO: Record<FigureFormat, { label: string; tip: string; end
   png: { label: "PNG", tip: "The figure as on the page, as a picture of 384 dots per inch", ending: ".png" },
 };
 
-/** The widths of the exported figures in CSS pixels, whatever the width of the page: 5 and 7.5 inches. */
+/** The widths of the exported figures in CSS pixels, whatever the width of the page: 5 and 7.5 inches, or as wide as a chosen grid needs. */
 const EXPORT_WIDTH = 480;
 const WIDE_EXPORT_WIDTH = 720;
 /** Pixels of the PNG per CSS pixel: 384 dots per inch. */
 const PNG_SCALE = 4;
 
 export function exportScene(figure: Figure): FigureScene {
-  return layoutFigure(figure, figure.wide ? WIDE_EXPORT_WIDTH : EXPORT_WIDTH);
+  return layoutFigure(figure, fillsPage(figure) ? WIDE_EXPORT_WIDTH : EXPORT_WIDTH);
 }
 
 let fontLoad: Promise<TrueTypeFont> | null = null;

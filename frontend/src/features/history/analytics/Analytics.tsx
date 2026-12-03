@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { TaskRow } from "../../../domain/cluster/historyApi";
 import { describeOperatorError } from "../../../domain/cluster/operatorApi";
 import type { CampaignConfig, CampaignDetail, CampaignStep } from "../../../domain/cluster/schemas";
@@ -9,15 +9,16 @@ import { useHistoryStore } from "../historyStore";
 import { useMachineUse } from "../useHistoryData";
 import type { AnalyticsChoice } from "./analyticsChoice";
 import { GROUPING_LABELS, GROUPINGS, groupFecs, ruleResults, runFacts, SUBJECT_LABELS, SUBJECTS, type Grouping } from "./analyticsModel";
-import { saveFigures } from "./exportFigure";
 import { FigureCard } from "./FigureCard";
 import { groupingNote } from "./figureParts";
 import type { Figure } from "./figureTypes";
 import { generationFigures } from "./generationFigures";
 import { overviewFigures } from "./overviewFigures";
 import { ruleFigures } from "./ruleFigures";
+import { SaveAllButton } from "./SaveAllButton";
 import { simulationFigures } from "./simulationFigures";
 import { useAllRunRecords, useAllTasks, useAllVerdicts, useFecEncounters } from "./useAnalyticsData";
+import { useLaidOutFigures, useSaveFigures } from "./useFigures";
 import "./analytics.css";
 
 const OVERVIEW = "overview";
@@ -78,29 +79,14 @@ interface ViewFrameProps {
 
 /** A view: one row of its choices, what its figures are made of and the button that saves them all, then the figures. */
 function ViewFrame({ controls, summary, note, figures, name, empty, children }: ViewFrameProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const saveAll = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveFigures(figures, name);
-    } catch (caught) {
-      setError(`The figures were not saved: ${caught instanceof Error ? caught.message : String(caught)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const laidOut = useLaidOutFigures(figures);
+  const { busy, error, saveAll } = useSaveFigures(laidOut, name);
   return (
     <>
       <div className="analytics-controls">
         {controls}
         {children === undefined && summary && <span className="meta">{summary}</span>}
-        {children === undefined && figures.length > 0 && (
-          <button type="button" className="analytics-save" onClick={() => void saveAll()} disabled={busy} title="Every figure of this view as SVG, paper SVG, PDF and PNG, in a ZIP archive">
-            {busy ? "Making the files..." : `Save all ${figures.length} figures`}
-          </button>
-        )}
+        {children === undefined && figures.length > 0 && <SaveAllButton figures={laidOut} of="Every figure of this view" busy={busy} onSave={() => void saveAll()} />}
       </div>
       {children === undefined && note && <p className="meta analytics-note">{note}</p>}
       {error && (
@@ -112,7 +98,7 @@ function ViewFrame({ controls, summary, note, figures, name, empty, children }: 
         (figures.length === 0 ? (
           <p className="meta">{empty}</p>
         ) : (
-          sectionsOf(figures).map((section) => (
+          sectionsOf(laidOut).map((section) => (
             <section key={section.title ?? ""} className="figure-section" aria-label={section.title}>
               {section.title && <h4 className="figure-section-title">{section.title}</h4>}
               <div className="figure-grid">

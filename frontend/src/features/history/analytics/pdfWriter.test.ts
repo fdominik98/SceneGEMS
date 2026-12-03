@@ -12,6 +12,7 @@ const SCENE: FigureScene = {
   width: 480,
   height: 200,
   hits: [],
+  plots: [],
   shapes: [
     { kind: "path", commands: [["M", 10, 10], ["L", 50, 10], ["C", 60, 10, 60, 30, 50, 30], ["Z"]], fill: "series-0", fillOpacity: 0.35, stroke: "series-0", strokeWidth: 1.25 },
     { kind: "path", commands: [["M", 0, 100], ["L", 480, 100]], stroke: "grid", strokeWidth: 1 },

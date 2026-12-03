@@ -3,7 +3,7 @@ import { boxes, extentOf, figureOf, pathsOf, textAt, textsOf, textsOutside, word
 import { MIN_VIOLIN_VALUES } from "./drawViolins";
 import { layoutFigure } from "./figureLayout";
 import { hitAt, markerPath, type FigureScene } from "./figureScene";
-import type { BarPanel, LinePanel, MapPanel, ScatterPanel, ViolinPanel } from "./figureTypes";
+import type { BarPanel, Figure, LinePanel, MapPanel, ScatterPanel, ViolinPanel } from "./figureTypes";
 
 function linePanel(overrides: Partial<LinePanel> = {}): LinePanel {
   return {
@@ -22,6 +22,57 @@ function violinPanel(overrides: Partial<ViolinPanel> = {}): ViolinPanel {
 function expectInside(scene: FigureScene): void {
   expect(textsOutside(scene)).toEqual([]);
 }
+
+describe("the grid of a figure", () => {
+  const several = (count: number, overrides: Partial<Figure> = {}) => figureOf(Array.from({ length: count }, (_, index) => linePanel({ title: `Panel ${index + 1}` })), ["Runs"], { columns: 3, ...overrides });
+  /** How many plots are beside each other, row by row. */
+  const rows = (scene: FigureScene) => {
+    const counts = new Map<number, number>();
+    scene.plots.forEach(({ box }) => counts.set(Math.round(box.y), (counts.get(Math.round(box.y)) ?? 0) + 1));
+    return [...counts.values()];
+  };
+
+  it("is as many columns as fit, up to what the figure says", () => {
+    expect(rows(layoutFigure(several(5), 900))).toEqual([3, 2]);
+    expect(rows(layoutFigure(several(5), 450))).toEqual([2, 2, 1]);
+  });
+
+  it("is the chosen one whether it fits or not, in a drawing as wide as it needs", () => {
+    for (const grid of [1, 2, 3, 4, 5]) {
+      const scene = layoutFigure(several(5, { grid }), 480);
+      expect(rows(scene)[0]).toBe(grid);
+      expect(rows(scene)).toHaveLength(Math.ceil(5 / grid));
+      expect(scene.width).toBeGreaterThanOrEqual(480);
+      expectInside(scene);
+    }
+    expect(layoutFigure(several(5, { grid: 2 }), 480).width).toBe(480);
+    expect(layoutFigure(several(5, { grid: 5 }), 480).width).toBeGreaterThan(900);
+    expect(rows(layoutFigure(several(2, { grid: 6 }), 480))).toEqual([2]);
+  });
+
+  it("has higher plots where its panels are wide, and lower ones where they are many beside each other", () => {
+    const height = (grid: number | undefined, width: number) => layoutFigure(several(5, { grid }), width).plots[0]!.box.height;
+    expect(height(1, 480)).toBeGreaterThan(height(5, 480));
+    expect(height(2, 900)).toBe(height(1, 480));
+    expect(height(undefined, 900)).toBe(height(5, 480));
+  });
+
+  it("leaves room for the names beside its panels, which are drawn once", () => {
+    const map: MapPanel = { kind: "map", rows: { categories: ["8(b): Course Held After the Manoeuvre", "16: Early Action"] }, columns: { categories: ["2", "3"] }, value: { label: "Share", format: "percent" }, cells: [{ row: 0, column: 0, value: 0.5 }] };
+    const scene = layoutFigure(figureOf(Array.from({ length: 3 }, () => map), ["Share"], { grid: 3 }), 480);
+    expect(scene.width).toBeGreaterThan(layoutFigure(several(3, { grid: 3 }), 480).width);
+    expect(words(scene).filter((word) => word === "16: Early Action")).toHaveLength(1);
+    expectInside(scene);
+  });
+
+  it("tells where the plots are, with the scale along the bottom of those over values", () => {
+    const over = linePanel({ x: { kind: "value", label: "Time (h)", format: "hours", domain: [0, 2], exact: true }, lines: [{ series: 0, points: [{ x: 0, y: 0 }, { x: 2, y: 1 }] }] });
+    const [first, second] = layoutFigure(figureOf([over, linePanel()], ["Runs"], { grid: 2 }), 720).plots;
+    expect(first!.x).toMatchObject({ min: 0, max: 2 });
+    expect(second!.x).toBeNull();
+    expect(second!.box.x).toBeGreaterThan(first!.box.x + first!.box.width);
+  });
+});
 
 describe("a line figure", () => {
   it("draws the axes with their titles, a line and a marker per value", () => {

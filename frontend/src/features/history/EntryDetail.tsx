@@ -279,8 +279,8 @@ export function EntryDetail({ campaignId, step: rememberedStep, onStep, onBack, 
           <CoverageTable classes={fecs} runNames={names} steps={steps.filter((entry) => entry !== "edge_case_generation")} ended={final} />
         </EntrySection>
       )}
-      <EntrySection name="machine-use" title="Machine use" hint="CPU, memory, disk and slots of the worker nodes over the run">
-        <ResourceUsage campaignId={campaignId} running={!final} />
+      <EntrySection name="machine-use" title="Machine use" hint="CPU, memory, disk and slots of the worker nodes over the run, as figures">
+        <ResourceUsage campaignId={campaignId} name={detail.name} running={!final} />
       </EntrySection>
       <EntrySection name="events" title="Activity log" hint={`${plural(events.length, "event")}${final ? "" : feed.source === "live" ? ", live" : ", polled"}`}>
         <EventsFeed events={events} />

@@ -3,9 +3,9 @@ import { drawLines } from "./drawLines";
 import { cellOpacity, drawMap } from "./drawMap";
 import { drawScatter } from "./drawScatter";
 import { drawViolins } from "./drawViolins";
-import { drawBottomTitle, drawCategories, drawValueAxis, isHorizontal, NAMES_SHARE, outerMargins, panelValues, plotHeight, sideAxis, sideMargins, valueAxis, type PanelFrame } from "./figureAxes";
+import { bottomScale, drawBottomTitle, drawCategories, drawValueAxis, isHorizontal, NAMES_SHARE, outerMargins, panelValues, plotHeight, sideAxis, sideMargins, valueAxis, type PanelFrame } from "./figureAxes";
 import { valueScale, type ValueScale } from "./figureScale";
-import { baseline, markerPath, rectangle, segment, seriesColor, text, type Box, type Drawing, type FigureScene } from "./figureScene";
+import { baseline, markerPath, rectangle, segment, seriesColor, text, type Box, type Drawing, type FigureScene, type Plot } from "./figureScene";
 import { SCREEN_STYLE, type FigureStyle } from "./figureStyle";
 import type { Figure, FigurePanel, FigureSeries } from "./figureTypes";
 import { textWidth, wrapText } from "./textMetrics";
@@ -119,11 +119,24 @@ function haveSameNames(panels: readonly FigurePanel[]): boolean {
   return names[0] !== "null" && names.every((of) => of === names[0]);
 }
 
-/** The figure's drawing at a width. Its height follows from what it shows. Its panels share their value scale, so they can be compared. */
-export function layoutFigure(figure: Figure, width: number, style: FigureStyle = SCREEN_STYLE): FigureScene {
+/** The width a figure is drawn at where there is room for `width`: more when the grid that was chosen for its panels needs it. */
+export function figureWidth(figure: Figure, width: number, style: FigureStyle = SCREEN_STYLE): number {
+  if (figure.grid === undefined) {
+    return width;
+  }
+  const columns = Math.min(figure.grid, figure.panels.length);
+  const panels = columns * style.minPanelWidth + (columns - 1) * style.panelGap;
+  return Math.max(width, Math.ceil(columns > 1 && haveSameNames(figure.panels) ? panels / (1 - SHARED_NAMES_SHARE) : panels));
+}
+
+/** The figure's drawing at a width, or at the least one of its grid. Its height follows from what it shows. Its panels share their value scale, so they can be compared. */
+export function layoutFigure(figure: Figure, room: number, style: FigureStyle = SCREEN_STYLE): FigureScene {
   const { panelGap, panelRowGap, lineHeight } = style;
   const out: Drawing = { shapes: [], hits: [] };
-  const columns = Math.max(1, Math.min(figure.columns ?? 1, figure.panels.length, Math.floor((width + panelGap) / (style.minPanelWidth + panelGap))));
+  const plots: Plot[] = [];
+  const width = figureWidth(figure, room, style);
+  const fitting = Math.min(figure.columns ?? 1, Math.floor((width + panelGap) / (style.minPanelWidth + panelGap)));
+  const columns = Math.max(1, Math.min(figure.grid ?? fitting, figure.panels.length));
   const panelWidth = (width - panelGap * (columns - 1)) / columns;
   // What panels beside each other have in common is drawn once, left of the first: their names, and in the paper's style their values
   const sharedNames = columns > 1 && haveSameNames(figure.panels);
@@ -133,7 +146,7 @@ export function layoutFigure(figure: Figure, width: number, style: FigureStyle =
   const scales = figure.panels.map((panel) => valueScale(sharedValues, valueAxis(panel), isHorizontal(panel) ? Math.min(MAX_TICKS, Math.max(3, Math.floor(panelWidth / 110))) : 5));
   const first = figure.panels[0];
   const legend = first?.kind === "map" ? drawColorKey(figure, scales[0]!, first.value.label, width, style, out) : drawLegend(figure, width, style, out);
-  const heights = figure.panels.map((panel) => plotHeight(figure, panel, namesRoom, style));
+  const heights = figure.panels.map((panel) => plotHeight(figure, panel, panelWidth, namesRoom, style));
   const sides = figure.panels.map((panel, index) => sideMargins(panel, panelWidth, heights[index]!, scales[index]!, namesRoom, style));
   const left = Math.max(...sides.map((entry) => entry.left));
   const right = Math.max(...sides.map((entry) => entry.right));
@@ -160,8 +173,9 @@ export function layoutFigure(figure: Figure, width: number, style: FigureStyle =
       drawCategories(frame, panel, !shared || column === 0);
       drawBottomTitle(frame, panel, bottom);
       drawMarks(frame, panel);
+      plots.push({ box: plot, x: bottomScale(panel, plot.width) });
     });
     y += top + height + bottom + panelRowGap;
   }
-  return { width, height: Math.ceil(y - panelRowGap + 2), shapes: out.shapes, hits: out.hits };
+  return { width, height: Math.ceil(y - panelRowGap + 2), shapes: out.shapes, hits: out.hits, plots };
 }

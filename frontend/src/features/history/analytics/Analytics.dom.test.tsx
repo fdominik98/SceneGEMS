@@ -104,7 +104,7 @@ beforeEach(() => {
   ];
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
   vi.mocked(saveFigures).mockReset();
-  useHistoryStore.setState({ analytics: DEFAULT_ANALYTICS_CHOICE });
+  useHistoryStore.setState({ analytics: DEFAULT_ANALYTICS_CHOICE, figureGrids: {} });
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -182,6 +182,20 @@ describe("the analytics of a campaign", () => {
     vi.mocked(saveFigures).mockRejectedValueOnce(new Error("no room"));
     await user.click(screen.getByRole("button", { name: `Save all ${SCENE_FIGURES.length} figures` }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The figures were not saved: no room");
+  });
+
+  it("draw and save a figure of several diagrams in the grid that was chosen for it", async () => {
+    const user = userEvent.setup();
+    const first = renderAnalytics();
+    await user.click(screen.getByRole("tab", { name: "Rules" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Grid of Failed rules by group, as a map" }), "1 column, 2 rows");
+    expect(useHistoryStore.getState().figureGrids).toEqual({ rules_failure_map: 1 });
+    first.unmount();
+    renderAnalytics();
+    expect(await screen.findByRole("combobox", { name: "Grid of Failed rules by group, as a map" })).toHaveDisplayValue("1 column, 2 rows");
+    await user.click(screen.getByRole("button", { name: /^Save all/ }));
+    const [figures] = vi.mocked(saveFigures).mock.calls[0]!;
+    expect(figures.flatMap((figure) => (figure.grid === undefined ? [] : [[figure.gridKey, figure.grid]]))).toEqual([["rules_failure_map", 1]]);
   });
 
   it("read again what did not load", async () => {

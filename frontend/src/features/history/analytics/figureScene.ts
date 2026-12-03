@@ -1,3 +1,4 @@
+import type { ValueScale } from "./figureScale";
 import type { FigureSeries } from "./figureTypes";
 
 /** The drawing of a figure: paths and texts in CSS pixels from the top left, their colors as roles. */
@@ -50,18 +51,26 @@ export interface Hit {
   rows: HitRow[];
 }
 
-export interface FigureScene {
-  width: number;
-  height: number;
-  shapes: Shape[];
-  hits: Hit[];
-}
-
 export interface Box {
   x: number;
   y: number;
   width: number;
   height: number;
+}
+
+/** Where the plot of a panel is, with the scale along its bottom when its places are values. */
+export interface Plot {
+  box: Box;
+  x: ValueScale | null;
+}
+
+export interface FigureScene {
+  width: number;
+  height: number;
+  shapes: Shape[];
+  hits: Hit[];
+  /** In the order of the panels. */
+  plots: Plot[];
 }
 
 /** What a part of a figure adds to its drawing. */

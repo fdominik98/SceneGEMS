@@ -47,6 +47,20 @@ describe("the file of a figure", () => {
     expect(exportScene({ ...FIGURE, wide: true }).width).toBe(720);
   });
 
+  it("has the grid that was chosen for it, and the width that takes", async () => {
+    const titles = ["A", "B", "C", "D", "E"];
+    const five: Figure = { ...FIGURE, wide: true, columns: 3, panels: titles.map((title) => ({ ...FIGURE.panels[0]!, title })) };
+    const widths = [1, 2, 3, 5].map((grid) => exportScene({ ...five, grid }).width);
+    expect(widths.slice(0, 3)).toEqual([480, 720, 720]);
+    expect(widths[3]).toBeGreaterThan(720);
+    for (const format of ["svg", "paper_svg"] as const) {
+      const files = await Promise.all([1, 5].map(async (grid) => bytesOf(await figureBlob({ ...five, grid }, format))));
+      const heights = files.map((file) => Number(/ height="(\d+)"/.exec(file)![1]));
+      expect(heights[0]).toBeGreaterThan(heights[1]! * 4);
+      titles.forEach((title) => files.forEach((file) => expect(file).toContain(`>${title}</text>`)));
+    }
+  });
+
   it("is an SVG, one for a paper, a PDF or a PNG", async () => {
     const svg = await figureBlob(FIGURE, "svg");
     expect(svg.type).toBe("image/svg+xml");

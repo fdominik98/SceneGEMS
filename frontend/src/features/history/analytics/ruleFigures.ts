@@ -119,6 +119,7 @@ export function ruleFigures({ step, results, runNames, subject, grouping }: Rule
     },
     {
       id: `${prefix}_failure_rate_by_group`,
+      gridKey: "rules_failure_rate_by_group",
       title: "Failed rules by group",
       note: `The share of the monitored ${what}s in which each rule ${who} failed, by group of FECs.`,
       series: names,
@@ -140,6 +141,7 @@ export function ruleFigures({ step, results, runNames, subject, grouping }: Rule
     },
     {
       id: `${prefix}_failure_map`,
+      gridKey: "rules_failure_map",
       title: "Failed rules by group, as a map",
       note: `The share of the monitored ${what}s in which each rule ${who} failed, by group of FECs: the stronger the color, the more.`,
       series: series([`Share of ${what}s with a failure`]),
@@ -160,6 +162,7 @@ export function ruleFigures({ step, results, runNames, subject, grouping }: Rule
     },
     {
       id: `${prefix}_failed_together`,
+      gridKey: "rules_failed_together",
       title: "Rules that fail together",
       note: `Of the ${what}s in which the rule of a row failed, the share in which the rule of a column failed too. The columns are the rules of the rows by their numbers.`,
       series: series(["Share with both failed"]),

@@ -2,9 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveFigure, saveFigures } from "./analytics/exportFigure";
+import { layoutFigure } from "./analytics/figureLayout";
+import { machineFigures } from "./analytics/machineFigures";
+import { machineUseSchema } from "../../domain/cluster/historyApi";
+import { useHistoryStore } from "./historyStore";
 import { ResourceUsage } from "./ResourceUsage";
 
 // The machine use panel against a fake resources route.
+
+vi.mock("./analytics/exportFigure", async (importOriginal) => ({ ...(await importOriginal<typeof import("./analytics/exportFigure")>()), saveFigure: vi.fn(), saveFigures: vi.fn() }));
 
 let answer: { status: number; body: unknown } = { status: 200, body: null };
 let reads: URL[] = [];
@@ -47,7 +54,7 @@ function renderPanel(running = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ResourceUsage campaignId="c1" running={running} />
+      <ResourceUsage campaignId="c1" name="head-on sweep" running={running} />
     </QueryClientProvider>
   );
 }
@@ -55,6 +62,9 @@ function renderPanel(running = false) {
 beforeEach(() => {
   answer = { status: 200, body: FINISHED };
   reads = [];
+  vi.mocked(saveFigure).mockReset();
+  vi.mocked(saveFigures).mockReset();
+  useHistoryStore.setState({ figureGrids: {} });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -70,7 +80,7 @@ afterEach(() => {
 });
 
 describe("the machine use panel", () => {
-  it("opens a finished run at its end with every worker node's values and a chart each", async () => {
+  it("opens a finished run at its end with every worker node's values and a diagram each", async () => {
     renderPanel();
     const table = await screen.findByRole("table");
     expect(reads[0]?.pathname).toBe("/cluster/campaigns/c1/resources");
@@ -83,9 +93,10 @@ describe("the machine use panel", () => {
     expect(second).toHaveTextContent("worker-b");
     expect(second).toHaveTextContent("ran none");
     expect(second).toHaveClass("machine-use-row--idle");
-    expect(screen.getByRole("region", { name: "worker-a on lab-pc-1" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "CPU in use over time for worker-a on lab-pc-1" })).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "worker-b" })).getByText("Ran none of this entry's jobs.")).toBeInTheDocument();
+    const drawing = within(within(screen.getByRole("article", { name: "CPU in use" })).getByRole("img"));
+    for (const text of ["worker-a on lab-pc-1", "worker-b", "Ran none of this entry's jobs", "Time since the start (s)"]) {
+      expect(drawing.getAllByText(text).length).toBeGreaterThan(0);
+    }
     expect(screen.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
   });
 
@@ -108,9 +119,71 @@ describe("the machine use panel", () => {
     expect(screen.queryByRole("combobox", { name: "Job type" })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Measure" }), "slots");
     await user.selectOptions(screen.getByRole("combobox", { name: "Job type" }), "simulation");
-    expect(screen.getByRole("img", { name: "Slots in use of Simulation over time for worker-a on lab-pc-1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Slots in use of Simulation\./ })).toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Measure" }), "entry_jobs");
-    expect(screen.getByRole("img", { name: "This entry's jobs of Simulation over time for worker-a on lab-pc-1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^This entry's jobs of Simulation\./ })).toBeInTheDocument();
+  });
+
+  it("says which worker nodes have no diagram, and why", async () => {
+    answer = { status: 200, body: { ...FINISHED, worker_nodes: [FINISHED.worker_nodes[0], { ...FINISHED.worker_nodes[1], samples: [sample(0, null, null, 0)] }] } };
+    renderPanel();
+    expect(await screen.findByText("worker-b: no CPU in use reported, as it runs an older release.")).toBeInTheDocument();
+    expect(within(screen.getByRole("img")).queryByText("worker-b")).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Measure" }), "load");
+    expect(screen.queryByText(/as it runs an older release/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("img")).getByText("worker-b")).toBeInTheDocument();
+  });
+
+  it("saves the figure of the measure, one of its diagrams, and those of every measure", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Save CPU in use as Paper SVG" }));
+    expect(vi.mocked(saveFigure).mock.calls[0]).toEqual([expect.objectContaining({ id: "machine_use_cpu" }), "paper_svg"]);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Diagrams of CPU in use" }), "worker-b");
+    await user.click(screen.getByRole("button", { name: "Save CPU in use, worker-b as PDF" }));
+    expect(vi.mocked(saveFigure).mock.calls[1]).toEqual([expect.objectContaining({ id: "machine_use_cpu_worker_b" }), "pdf"]);
+    await user.click(screen.getByRole("button", { name: "Save all 6 figures" }));
+    const [figures, name] = vi.mocked(saveFigures).mock.calls[0]!;
+    expect(figures.map((figure) => figure.id)).toEqual(["cpu", "load", "memory", "disk", "slots", "entry_jobs"].map((measure) => `machine_use_${measure}`));
+    expect(name).toBe("head-on sweep machine use");
+    vi.mocked(saveFigures).mockRejectedValueOnce(new Error("no room"));
+    await user.click(screen.getByRole("button", { name: "Save all 6 figures" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The figures were not saved: no room");
+  });
+
+  it("has one grid for every measure", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Grid of CPU in use" }), "1 column, 2 rows");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Measure" }), "memory");
+    expect(screen.getByRole("combobox", { name: "Grid of Memory in use" })).toHaveDisplayValue("1 column, 2 rows");
+    await user.click(screen.getByRole("button", { name: "Save all 6 figures" }));
+    expect(vi.mocked(saveFigures).mock.calls[0]![0].map((figure) => figure.grid)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+
+  it("moves the play head to a click in a diagram, and zooms into the time, which the files show too", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const drawing = await screen.findByRole("img");
+    const figure = machineFigures(machineUseSchema.parse(FINISHED), null, { start: 0, end: 20 })[0]!.figure!;
+    // jsdom measures nothing: the drawing is as wide as it was laid out
+    const { box } = layoutFigure(figure, 480).plots[0]!;
+    const middle = { clientX: box.x + box.width * 0.55, clientY: box.y + box.height / 2 };
+    fireEvent.pointerDown(drawing, { button: 0, pointerId: 1, ...middle });
+    fireEvent.pointerUp(drawing, { pointerId: 1, ...middle });
+    expect(screen.getByText("At 0:11 into the run")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show the whole run" })).not.toBeInTheDocument();
+    fireEvent.wheel(drawing, { ctrlKey: true, deltaY: -100, ...middle });
+    const saved = async () => {
+      await user.click(screen.getByRole("button", { name: "Save CPU in use as SVG" }));
+      const panel = vi.mocked(saveFigure).mock.lastCall![0].panels[0]!;
+      return panel.kind === "line" && panel.x.kind === "value" ? panel.x.domain : null;
+    };
+    const [start, end] = (await saved())!;
+    expect(end! - start!).toBeCloseTo(16);
+    await user.click(screen.getByRole("button", { name: "Show the whole run" }));
+    expect(await saved()).toEqual([0, 20]);
+    expect(screen.queryByRole("button", { name: "Show the whole run" })).not.toBeInTheDocument();
   });
 
   it("plays and pauses, and offers to follow a running entry", async () => {
