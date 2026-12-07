@@ -37,6 +37,12 @@ def test_the_default_suggestions_are_not_shared_between_instances():
     assert dict(ManeuverSuggestions()) == {}
 
 
+def test_the_default_infos_are_not_shared_between_instances():
+    ManeuverSuggestions().info_data[A] = "of this one alone"
+    assert ManeuverSuggestions().get_info(A) == ""
+    assert ManeuverSuggestions({A: {LEFT}}).info_data == {}
+
+
 def test_all_maneuvers_of_an_unknown_actor_are_every_detected_type():
     assert ManeuverSuggestions().get_all_maneuvers(A) == {LEFT, RIGHT, PERSIST}
     assert ManeuverSuggestions({A: {LEFT, UNDETECTED}}).get_all_maneuvers(A) == {LEFT}

@@ -75,6 +75,14 @@ def test_allowed_worker_nodes_round_trip(job_store):
     assert job_store.get(job.job_id).allowed_worker_nodes == ("worker-node-b", "worker-node-c")
 
 
+def test_several_jobs_are_read_at_once_by_id(job_store):
+    first = job_store.submit(make_submission(payload={"seed": 1})).job
+    second = job_store.submit(make_submission(payload={"seed": 2})).job
+    job_store.submit(make_submission(payload={"seed": 3}))
+    assert job_store.get_jobs([second.job_id, first.job_id, second.job_id, "missing"]) == {first.job_id: first, second.job_id: second}, "an unknown id is left out"
+    assert job_store.get_jobs([]) == {}
+
+
 def test_unknown_job(job_store):
     assert job_store.get("missing") is None
     with pytest.raises(UnknownJob):

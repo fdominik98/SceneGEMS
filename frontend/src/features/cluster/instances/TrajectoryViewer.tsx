@@ -3,10 +3,11 @@ import type { ObservableInstance } from "../../../domain/cluster/observableInsta
 import { useObservedInstance } from "../../../domain/cluster/useObservedInstance";
 import { EncounterView } from "./encounterView";
 import { trajectoryPreviewFrames } from "../../../domain/cluster/observeFrames";
+import { PoolStatusPanel } from "./PoolStatusPanel";
 import { TopicNotice } from "./StatusParts";
 import { ViewerHeader } from "./ViewerHeader";
 
-/** A trajectory generation pool instance: the latest search preview's paths over time, and the verdict of the final result. */
+/** The trajectory generation pool: what it runs, the latest search preview's paths over time, and the verdict of the final result. */
 export function TrajectoryViewer({ instance }: { instance: ObservableInstance }) {
   const { state: topic } = useObservedInstance(instance.topic);
   const preview = topic.data?.trajectoryPreview ?? null;
@@ -17,6 +18,7 @@ export function TrajectoryViewer({ instance }: { instance: ObservableInstance })
     <div className="instances-viewer">
       <ViewerHeader instance={instance} topic={topic} />
       <TopicNotice topic={topic} noun="instance" />
+      <PoolStatusPanel status={topic.data?.poolStatus ?? null} live={topic.status === "live"} />
       {topic.status === "live" && preview === null && (
         <p className="instances-empty" role="status">
           No preview yet. This instance sends previews while a trajectory search runs on it.

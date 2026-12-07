@@ -8,6 +8,7 @@ from scenegems_tool.cluster.protocol.jobs import JobOutcome, JobType
 from scenegems_tool.cluster.protocol.messages import Heartbeat, JobResult
 from scenegems_tool.persistence.schema import CampaignActualState, PipelineStage, WorkerNodeResourceSampleRow, WorkerNodeStatus
 from scenegems_tool.persistence.stores import ResourceSampleStore
+from scenegems_tool.persistence.stores.job_executions import executions_by_job
 from tests.scenegems_tool.cluster.payloads import valid_payload
 from tests.scenegems_tool.persistence.stores.builders import CONFIG_HASH, START, make_class_spec, make_hello, make_resources, make_submission
 from tests.scenegems_tool.persistence.stores.conftest import SIMULATION, new_root
@@ -128,7 +129,68 @@ def test_the_entrys_jobs_count_per_worker_node_job_type_and_bucket(stores, worke
     assert (b.worker_node_id, b.name, b.machine, b.buckets, b.campaign_executions) == ("worker-node-b", "worker-node-b", None, (), 1)
 
     executions = samples.campaign_executions(campaign.campaign_id)
-    assert sorted((job_type, execution.worker_node_id, execution.ended_at is None) for job_type, execution in executions) == [(SIM, "worker-node-a", False), (SIM, "worker-node-b", True)]
+    assert sorted((execution.job_type, execution.worker_node_id, execution.ended_at is None) for execution in executions) == [(SIM, "worker-node-a", False), (SIM, "worker-node-b", True)]
+
+
+def test_the_entrys_executions_are_those_the_job_events_tell(stores, worker_node_store, job_store, samples, campaign, clock):
+    """A refused offer and a result of an offer never accepted are no executions here; a failed try, an expired lease and a running job are."""
+    campaign_id = campaign.campaign_id
+    (task,) = stores.tasks.create_tasks(campaign_id, [new_root(step=SIMULATION, run_index=0)])
+    worker_node_store.register(make_hello("worker-node-a", slots={SIM: 2}))
+    worker_node_store.register(make_hello("worker-node-b", slots={SIM: 2}))
+
+    def submit(key):
+        job = job_store.submit(make_submission(SIM, idempotency_key=key, max_attempts=3, payload=valid_payload(SIM, seed=1))).job
+        stores.pipeline.add_intent(campaign_id, task.task_id, PipelineStage.SIMULATE, key, task.run_index, 0, {"job_type": SIM.value}, 0)
+        stores.pipeline.link_job(key, job.job_id)
+        return job.job_id
+
+    def result(lease, outcome, retryable=False):
+        return JobResult(
+            lease_id=lease.lease_id,
+            job_id=lease.job.job_id,
+            idempotency_key=lease.job.idempotency_key,
+            outcome=outcome,
+            result={},
+            error=None if outcome == JobOutcome.SUCCEEDED else "crashed",
+            retryable=retryable,
+        )
+
+    retried = submit("retried")
+    job_store.reject(job_store.claim_next("worker-node-a", 30, job_types=[SIM]).lease_id, "no free slot")  # attempt 1: an offer refused
+    second = job_store.claim_next("worker-node-a", 30, job_types=[SIM])
+    job_store.accept(second.lease_id, 30)
+    accepted_2 = clock.now
+    clock.advance(4)
+    job_store.report_result(result(second, JobOutcome.FAILED, retryable=True))  # attempt 2: ran 4 s and failed
+    failed_2 = clock.now
+    clock.advance(3600)  # past the retry backoff
+    third = job_store.claim_next("worker-node-b", 30, job_types=[SIM])
+    job_store.accept(third.lease_id, 30)
+    accepted_3 = clock.now
+    clock.advance(31)
+    assert len(job_store.expire_leases()) == 1  # attempt 3: its lease ran out
+    expired_3 = clock.now
+    clock.advance(3600)
+    fourth = job_store.claim_next("worker-node-a", 30, job_types=[SIM])
+    job_store.report_result(result(fourth, JobOutcome.SUCCEEDED))  # attempt 4: a result of an offer never accepted
+    running = submit("running")
+    job_store.accept(job_store.claim_next("worker-node-b", 600, job_types=[SIM]).lease_id, 600)
+    accepted_running = clock.now
+    clock.advance(5)
+
+    def told(execution):
+        return (execution.job_id, execution.attempt, execution.worker_node_id, execution.started_at, execution.ended_at)
+
+    executions = samples.campaign_executions(campaign_id)
+    assert all(execution.job_type == SIM for execution in executions)
+    assert sorted(told(execution) for execution in executions) == sorted(
+        [(retried, 2, "worker-node-a", accepted_2, failed_2), (retried, 3, "worker-node-b", accepted_3, expired_3), (running, 1, "worker-node-b", accepted_running, None)]
+    )
+    from_events = [execution for runs in executions_by_job(job_store.events_of_jobs([retried, running])).values() for execution in runs]
+    assert len(from_events) == 4, "job_executions also tells the result of the offer never accepted, which has no start"
+    assert sorted(told(execution) for execution in executions) == sorted(told(execution) for execution in from_events if execution.started_at is not None)
+    assert {use.worker_node_id: use.campaign_executions for use in samples.machine_use(campaign_id, START, clock.now, 600)} == {"worker-node-a": 1, "worker-node-b": 2}
 
 
 def test_a_short_last_bucket_takes_the_mean_over_its_own_length(stores, worker_node_store, job_store, samples, campaign, clock):

@@ -17,10 +17,14 @@ reads:
     outputs/<FEC>/<path>/<role>.json.gz    (with outputs) each output as the artifact store keeps it
 
 The archive is written as it is read: every list comes from its store a page at a time and every
-output from the artifact store in chunks, so a campaign of any size streams in constant memory.
-The ZIP is written to a stream that cannot seek, so its members carry data descriptors and zip64
-sizes; the outputs are stored as they are (gzip), not compressed again. An output whose file the
-artifact sweep has removed is listed in outputs.csv without a file.
+output from the artifact store in chunks, so a campaign of any size streams in bounded memory.
+Each list is read once: tries.csv is written from the pages that tasks.csv reads, and
+rule_outcomes.csv from those of monitor_results.csv. As a ZIP holds one file after the other, the
+rows of the second file wait in a Spool (in memory up to SPOOL_MEMORY bytes, in a temporary file
+beyond) until the first is written. The ZIP is written to a stream that cannot seek, so its
+members carry data descriptors and zip64 sizes; the outputs are stored as they are (gzip), not
+compressed again. An output whose file the artifact sweep has removed is listed in outputs.csv
+without a file.
 
 The row functions are pure; CampaignExport reads the stores.
 """
@@ -28,8 +32,9 @@ The row functions are pure; CampaignExport reads the stores.
 import csv
 import io
 import json
+import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
@@ -44,6 +49,7 @@ from scenegems_tool.persistence.stores.job_executions import JobExecution, execu
 
 PAGE = 500  # rows read from a store at once
 ARTIFACT_CHUNK = 1 << 16  # bytes read from an output's file at once
+SPOOL_MEMORY = 8 << 20  # bytes of a spooled file kept in memory; a larger one moves to a temporary file
 STEP_ORDER = ("edge_case_generation", "scene_generation", "trajectory_generation", "simulation")
 COVERAGE_COLUMNS = ("planned", "complete", "lost", "in_flight", "cancelled", "not_reached")
 
@@ -376,6 +382,62 @@ def csv_chunks(columns: Sequence[str], pages: Iterable[Iterable[Sequence[Any]]])
         yield buffer.getvalue().encode("utf-8")
 
 
+class Spool:
+    """The rows of a CSV file that come up while another file of the archive is read: written as they come, read back as that file's content.
+
+    complete says that every row is in. A closed spool takes no more rows and stays incomplete,
+    so whoever would read it reads the stores instead (spooled_chunks).
+    """
+
+    def __init__(self, columns: Sequence[str], memory: int = SPOOL_MEMORY):
+        self._file: Optional[Any] = tempfile.SpooledTemporaryFile(max_size=memory)
+        self.complete = False
+        self.add([columns])
+
+    def add(self, rows: Iterable[Sequence[Any]]) -> None:
+        if self._file is None:
+            return
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="\n").writerows(rows)
+        self._file.write(buffer.getvalue().encode("utf-8"))
+
+    def finish(self) -> None:
+        self.complete = self._file is not None
+
+    def chunks(self) -> Iterator[bytes]:
+        """What was written, in chunks; the spool is closed after the last."""
+        source = self._file
+        try:
+            if source is not None:
+                source.seek(0)
+                while True:
+                    chunk = source.read(ARTIFACT_CHUNK)
+                    if not chunk:
+                        return
+                    yield chunk
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+            self.complete = False
+
+
+def spooled_chunks(spool: Spool, read: Callable[[], Iterable[bytes]]) -> Iterator[bytes]:
+    """The spooled file when it is complete as its member is reached, which it is when the members are read in their order; what read() gives otherwise."""
+    yield from spool.chunks() if spool.complete else read()
+
+
+@dataclass
+class RunIndex:
+    """The task and the repeat of each run record, noted while run_records.csv is read; complete once every page went by."""
+
+    of_record: Dict[int, Tuple[int, int]] = field(default_factory=dict)
+    complete: bool = False
+
+
 def paged(read: Callable[[int, int], Sequence[Any]], page: int = PAGE) -> Iterator[Sequence[Any]]:
     """The pages of read(limit, offset) until a short one."""
     offset = 0
@@ -418,56 +480,86 @@ class CampaignExport:
         versions = self.stores.campaigns.config_versions(campaign_id)
         current = next((version for version in versions if version.version == campaign.config_version), versions[-1] if versions else None)
         config: Dict[str, Any] = {} if current is None else dict(current.config)
-        fecs = classes_view(self.stores.tasks.list_classes(campaign_id), self.stores.results.coverage(campaign_id), config)
+        records = self.stores.tasks.list_classes(campaign_id)
+        fecs = classes_view(records, self.stores.results.coverage(campaign_id, classes=records), config)
         steps = [TaskStep(step) for step in config_steps(config)]
+        tries, outcomes = Spool(TRY_COLUMNS), Spool(RULE_OUTCOME_COLUMNS)
+        runs = RunIndex()
 
-        yield Member("config.yaml", [yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode("utf-8")])
-        for version in versions:
-            if current is None or version.version != current.version:
-                yield Member(f"config_v{version.version}.yaml", [yaml.safe_dump(dict(version.config), sort_keys=False, allow_unicode=True).encode("utf-8")])
-        yield Member("summary.md", [summary_text(campaign, config, fecs, with_outputs and self.artifacts is not None).encode("utf-8")])
-        yield Member("fecs.csv", csv_chunks(FEC_COLUMNS, [[fec_row(fec) for fec in fecs]]))
-        yield Member("tasks.csv", csv_chunks(TASK_COLUMNS, self._task_pages(campaign_id, steps, config)))
-        yield Member("tries.csv", csv_chunks(TRY_COLUMNS, self._try_pages(campaign_id, steps)))
-        yield Member("run_records.csv", csv_chunks(RUN_RECORD_COLUMNS, ([run_record_row(record) for record in page] for page in self._run_record_pages(campaign_id))))
-        yield Member("monitor_results.csv", csv_chunks(VERDICT_COLUMNS, ([verdict_row(verdict) for verdict in page] for page in self._verdict_pages(campaign_id))))
-        yield Member(
-            "rule_outcomes.csv",
-            csv_chunks(RULE_OUTCOME_COLUMNS, ([row for verdict in page for row in rule_outcome_rows(verdict)] for page in self._verdict_pages(campaign_id))),
-        )
-        yield Member("events.csv", csv_chunks(EVENT_COLUMNS, ([event_row(event) for event in page] for page in self._event_pages(campaign_id))))
-        if with_outputs and self.artifacts is not None:
-            listed: List[List[Any]] = []
-            yield from self._output_members(campaign_id, listed)
-            yield Member("outputs.csv", csv_chunks(OUTPUT_COLUMNS, [listed]))
+        try:
+            yield Member("config.yaml", [yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode("utf-8")])
+            for version in versions:
+                if current is None or version.version != current.version:
+                    yield Member(f"config_v{version.version}.yaml", [yaml.safe_dump(dict(version.config), sort_keys=False, allow_unicode=True).encode("utf-8")])
+            yield Member("summary.md", [summary_text(campaign, config, fecs, with_outputs and self.artifacts is not None).encode("utf-8")])
+            yield Member("fecs.csv", csv_chunks(FEC_COLUMNS, [[fec_row(fec) for fec in fecs]]))
+            yield Member("tasks.csv", csv_chunks(TASK_COLUMNS, self._task_pages(campaign_id, steps, config, tries)))
+            yield Member("tries.csv", spooled_chunks(tries, lambda: csv_chunks(TRY_COLUMNS, self._try_pages(campaign_id, steps))))
+            yield Member("run_records.csv", csv_chunks(RUN_RECORD_COLUMNS, self._run_record_rows(campaign_id, runs)))
+            yield Member("monitor_results.csv", csv_chunks(VERDICT_COLUMNS, self._verdict_rows(campaign_id, outcomes)))
+            yield Member("rule_outcomes.csv", spooled_chunks(outcomes, lambda: csv_chunks(RULE_OUTCOME_COLUMNS, self._rule_outcome_pages(campaign_id))))
+            yield Member("events.csv", csv_chunks(EVENT_COLUMNS, ([event_row(event) for event in page] for page in self._event_pages(campaign_id))))
+            if with_outputs and self.artifacts is not None:
+                listed: List[List[Any]] = []
+                yield from self._output_members(campaign_id, listed, runs)
+                yield Member("outputs.csv", csv_chunks(OUTPUT_COLUMNS, [listed]))
+        finally:
+            tries.close()
+            outcomes.close()
 
     # Pages
 
-    def _step_outputs(self, campaign_id: str, steps: Sequence[TaskStep]) -> Iterator[Tuple[Sequence[TaskOutputRecord], Sequence[PipelineJobRecord], Dict[str, List[JobExecution]]]]:
-        """Per page of each step's tasks: the tasks, the tries of their jobs and the executions of those jobs."""
+    def _step_outputs(self, campaign_id: str, steps: Sequence[TaskStep]) -> Iterator[Tuple[Sequence[TaskOutputRecord], Dict[int, List[PipelineJobRecord]], Dict[str, List[JobExecution]]]]:
+        """Per page of each step's tasks: the tasks, the tries of their jobs by task and the executions of those jobs."""
         for step in steps:
             for outputs in paged(lambda limit, offset, step=step: self.stores.tasks.list_task_outputs(campaign_id, step, limit=limit, offset=offset), self.page):
                 tries = self.stores.pipeline.tries_of_tasks([output.task.task_id for output in outputs])
                 executions = executions_by_job(self.jobs.events_of_jobs([attempt.job_id for attempt in tries if attempt.job_id is not None]))
-                yield outputs, tries, executions
+                of_task: Dict[int, List[PipelineJobRecord]] = {}
+                for attempt in tries:
+                    of_task.setdefault(attempt.task_id, []).append(attempt)
+                yield outputs, of_task, executions
 
-    def _task_pages(self, campaign_id: str, steps: Sequence[TaskStep], config: Mapping[str, Any]) -> Iterator[List[List[Any]]]:
-        for outputs, tries, executions in self._step_outputs(campaign_id, steps):
+    def _task_pages(self, campaign_id: str, steps: Sequence[TaskStep], config: Mapping[str, Any], tries: Optional[Spool] = None) -> Iterator[List[List[Any]]]:
+        """The rows of tasks.csv; tries takes those of tries.csv, which the same pages give."""
+        for outputs, of_task, executions in self._step_outputs(campaign_id, steps):
             rows = []
             for output in outputs:
-                ran = [execution for attempt in tries if attempt.task_id == output.task.task_id and attempt.job_id is not None for execution in executions.get(attempt.job_id, [])]
+                attempts = of_task.get(output.task.task_id, ())
+                ran = [execution for attempt in attempts if attempt.job_id is not None for execution in executions.get(attempt.job_id, [])]
                 rows.append(task_row(output, config_timeout_s(config, output.task.step.value), total_runtime_s(ran) if ran else None))
+            if tries is not None:
+                tries.add(row for output in outputs for row in try_rows(output, of_task.get(output.task.task_id, ()), executions))
             yield rows
+        if tries is not None:
+            tries.finish()
 
     def _try_pages(self, campaign_id: str, steps: Sequence[TaskStep]) -> Iterator[List[List[Any]]]:
-        for outputs, tries, executions in self._step_outputs(campaign_id, steps):
-            yield [row for output in outputs for row in try_rows(output, [attempt for attempt in tries if attempt.task_id == output.task.task_id], executions)]
+        for outputs, of_task, executions in self._step_outputs(campaign_id, steps):
+            yield [row for output in outputs for row in try_rows(output, of_task.get(output.task.task_id, ()), executions)]
 
     def _run_record_pages(self, campaign_id: str) -> Iterator[Sequence[RunRecord]]:
         return paged(lambda limit, offset: self.stores.results.list_run_records(campaign_id, limit=limit, offset=offset), self.page)
 
+    def _run_record_rows(self, campaign_id: str, runs: RunIndex) -> Iterator[List[List[Any]]]:
+        """The rows of run_records.csv; runs notes the task and repeat of each record, which the outputs need."""
+        for page in self._run_record_pages(campaign_id):
+            runs.of_record.update((record.run_record_id, (record.task_id, record.repeat_index)) for record in page)
+            yield [run_record_row(record) for record in page]
+        runs.complete = True
+
     def _verdict_pages(self, campaign_id: str) -> Iterator[Sequence[VerdictRecord]]:
         return paged(lambda limit, offset: self.stores.results.list_verdicts(campaign_id, limit=limit, offset=offset, step=None), self.page)
+
+    def _verdict_rows(self, campaign_id: str, outcomes: Spool) -> Iterator[List[List[Any]]]:
+        """The rows of monitor_results.csv; outcomes takes those of rule_outcomes.csv, which the same pages give."""
+        for page in self._verdict_pages(campaign_id):
+            outcomes.add(row for verdict in page for row in rule_outcome_rows(verdict))
+            yield [verdict_row(verdict) for verdict in page]
+        outcomes.finish()
+
+    def _rule_outcome_pages(self, campaign_id: str) -> Iterator[List[List[Any]]]:
+        return ([row for verdict in page for row in rule_outcome_rows(verdict)] for page in self._verdict_pages(campaign_id))
 
     def _event_pages(self, campaign_id: str) -> Iterator[Sequence[CampaignEventRecord]]:
         last = 0
@@ -481,10 +573,16 @@ class CampaignExport:
 
     # Outputs
 
-    def _output_members(self, campaign_id: str, listed: List[List[Any]]) -> Iterator[Member]:
-        """Each output the campaign's tasks and runs hold, as its stored file; listed takes its outputs.csv row."""
+    def _output_members(self, campaign_id: str, listed: List[List[Any]], known_runs: Optional[RunIndex] = None) -> Iterator[Member]:
+        """Each output the campaign's tasks and runs hold, as its stored file; listed takes its outputs.csv row.
+
+        known_runs is what run_records.csv noted of the run records; they are read here when it is not complete.
+        """
         tasks = self.stores.tasks.task_names(campaign_id)
-        runs = {record.run_record_id: (record.task_id, record.repeat_index) for page in self._run_record_pages(campaign_id) for record in page}
+        if known_runs is not None and known_runs.complete:
+            runs = known_runs.of_record
+        else:
+            runs = {record.run_record_id: (record.task_id, record.repeat_index) for page in self._run_record_pages(campaign_id) for record in page}
         names = set()
         for references in paged(lambda limit, offset: self.stores.artifacts.references_of_campaign(campaign_id, limit, offset), self.page):
             for reference in references:

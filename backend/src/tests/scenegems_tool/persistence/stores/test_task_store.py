@@ -70,6 +70,15 @@ def test_a_child_extends_its_parents_path_and_counts_in_its_fec(stores, campaign
     assert stores.tasks.started_roots(campaign.campaign_id) == {CLASS_A: 1}, "only roots are started roots"
 
 
+def test_tasks_created_together_count_in_each_of_their_fecs(stores, campaign):
+    campaign_id = campaign.campaign_id
+    created = stores.tasks.create_tasks(campaign_id, [new_root(CLASS_A, 0, seed=1), new_root(CLASS_B, 0, seed=2), new_root(CLASS_A, 1, seed=3)])
+    assert [(task.class_id, task.path) for task in created] == [(CLASS_A, "0"), (CLASS_B, "0"), (CLASS_A, "1")], "in the order they were given"
+    assert _counts(stores, campaign_id, CLASS_A) == ClassCounts(in_flight=2)
+    assert _counts(stores, campaign_id, CLASS_B) == ClassCounts(in_flight=1)
+    assert stores.tasks.recount_classes(campaign_id) == [], "the counts are those of the tasks"
+
+
 def test_a_path_is_taken_once_per_fec(stores, campaign):
     _roots(stores, campaign)
     _roots(stores, campaign, CLASS_B)
@@ -259,6 +268,17 @@ def test_step_counts_give_each_fecs_tasks_by_step_and_state(stores, step_outputs
     counts = stores.tasks.step_counts(step_outputs.campaign_id)
     assert counts[CLASS_A] == {SCENE: {TaskState.COMPLETE: 1, TaskState.DROPPED: 1, TaskState.ACTIVE: 1}, TRAJECTORIES: {TaskState.COMPLETE: 1}, SIMULATION: {TaskState.COMPLETE: 2}}
     assert counts[CLASS_B] == {SCENE: {TaskState.COMPLETE: 1}, TRAJECTORIES: {TaskState.DROPPED: 1}}
+
+
+def test_step_counts_and_started_roots_of_one_fec_leave_the_others_out(stores, step_outputs):
+    campaign_id = step_outputs.campaign_id
+    every = stores.tasks.step_counts(campaign_id)
+    assert stores.tasks.step_counts(campaign_id, class_id=CLASS_A) == {CLASS_A: every[CLASS_A]}
+    assert stores.tasks.step_counts(campaign_id, class_id=CLASS_B) == {CLASS_B: every[CLASS_B]}
+    assert stores.tasks.started_roots(campaign_id) == {CLASS_A: 3, CLASS_B: 1}
+    assert stores.tasks.started_roots(campaign_id, class_id=CLASS_A) == {CLASS_A: 3}
+    assert stores.tasks.started_roots(campaign_id, class_id=CLASS_B) == {CLASS_B: 1}
+    assert stores.tasks.step_counts(campaign_id, class_id="no such FEC") == {} and stores.tasks.started_roots(campaign_id, class_id="no such FEC") == {}
 
 
 # The tree

@@ -11,8 +11,9 @@ from utils.evaluation_config import DC_RS, DC_SB_II, DC_SB_III, MSR_CDRS_PS, MSR
 from utils.global_constants import FOUR_MINUTES_IN_SEC
 from visualization.plotting_utils import EvalPlot
 
+
 class CoverageEvolutionPlot(EvalPlot, ABC):
-    def __init__(self, eval_datas : List[EvaluationData]):
+    def __init__(self, eval_datas: List[EvaluationData]):
         super().__init__(eval_datas, is_all=True)
 
     @property
@@ -32,7 +33,7 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
         pass
 
     @abstractmethod
-    def pred(self, data : EvaluationData) -> bool:
+    def pred(self, data: EvaluationData) -> bool:
         pass
 
     @property
@@ -72,13 +73,14 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
                 coverages_by_timestamp.append(coverages_by_timestamp[-1] if coverages_by_timestamp else 0)
         return coverages_by_timestamp
 
-    def aggregate_data(self, actor_numbers_by_type : Tuple[int, int], comparison_group : str,
-                            timestamps : np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+    def aggregate_data(
+        self, actor_numbers_by_type: Tuple[int, int], comparison_group: str, timestamps: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
         seeds = self.measurements[actor_numbers_by_type][comparison_group].keys()
         if len(seeds) == 0:
-            return np.array([0]*timestamps), np.array([0]*timestamps), np.array([0]*timestamps), np.array([0]*timestamps), np.array([0]*timestamps), np.array([0]*timestamps), 0.0
+            return np.array([0] * timestamps), np.array([0] * timestamps), np.array([0] * timestamps), np.array([0] * timestamps), np.array([0] * timestamps), np.array([0] * timestamps), 0.0
         # Create a 2D array: rows = seeds, columns = timestamps
-        coverages_by_seed : List[List[float]] = []
+        coverages_by_seed: List[List[float]] = []
         for seed in seeds:
             coverages = self.calculate_coverages_by_timestamps(actor_numbers_by_type, comparison_group, seed, timestamps)
             coverages_by_seed.append(coverages)
@@ -120,8 +122,9 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
                     max_runtime = runtime
         return np.linspace(0, max_runtime, 400)
 
-
-    def crop_data(self, timestamps : np.ndarray, data : List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]) -> Tuple[np.ndarray, List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]]:
+    def crop_data(
+        self, timestamps: np.ndarray, data: List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]
+    ) -> Tuple[np.ndarray, List[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]]:
         # Find the last index where any y-series changes
         last_change_indices = []
 
@@ -139,10 +142,20 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
         else:
             global_last_change_index = len(timestamps) - 1  # No change in any series
 
-        timestamps_trimmed = timestamps[:global_last_change_index + 1]
-        data_trimmed = [(median[:global_last_change_index + 1], mean[:global_last_change_index + 1], min[:global_last_change_index + 1], max[:global_last_change_index + 1], q1[:global_last_change_index + 1], q3[:global_last_change_index + 1], median_timestamps_at_100) for median, mean, min, max, q1, q3, median_timestamps_at_100 in data]
+        timestamps_trimmed = timestamps[: global_last_change_index + 1]
+        data_trimmed = [
+            (
+                median[: global_last_change_index + 1],
+                mean[: global_last_change_index + 1],
+                min[: global_last_change_index + 1],
+                max[: global_last_change_index + 1],
+                q1[: global_last_change_index + 1],
+                q3[: global_last_change_index + 1],
+                median_timestamps_at_100,
+            )
+            for median, mean, min, max, q1, q3, median_timestamps_at_100 in data
+        ]
         return timestamps_trimmed, data_trimmed
-
 
     def create_fig(self) -> plt.Figure:
         fig = plt.figure(figsize=(1.7 * self.vessel_num_count, 3), constrained_layout=True)
@@ -157,10 +170,9 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
         # axes = [ax_top, ax_bottom]
         axes = [ax_top]
 
-
         for i, actor_number_by_type in enumerate(self.actor_numbers_by_type):
-            axi : plt.Axes = axes[0][i]
-            axi.set_title(self.vessel_num_labels[i], fontweight='bold')
+            axi: plt.Axes = axes[0][i]
+            axi.set_title(self.vessel_num_labels[i], fontweight="bold")
             self.init_axi(i, axi, self.row_label)
             if i == 0:
                 self.set_yticks(axi, range(101), unit="%", tick_number=6)
@@ -172,42 +184,32 @@ class CoverageEvolutionPlot(EvalPlot, ABC):
                 median, mean, min, max, q1, q3, median_timestamps_at_100 = self.aggregate_data(actor_number_by_type, cg, timestamps)
                 data.append((median, mean, min, max, q1, q3, median_timestamps_at_100))
 
-            for j, cg in enumerate(self.comparison_groups):
-                first_timestamp = -1
-                median, mean, min, max, q1, q3, median_timestamps_at_100 = data[j]
-                for idx, t in enumerate(timestamps):
-                    if min[idx] == 100:
-                        first_timestamp = t
-                        break
-                # print(f"First timestamp for for {self.config_group_map[cg]} ({actor_number_by_type[0]} vessels): {first_timestamp}")
-                # print(f"Median timestamp at 100% coverage for {self.config_group_map[cg]} ({actor_number_by_type[0]} vessels): {median_timestamps_at_100}")
-
             timestamps, data = self.crop_data(timestamps, data)
 
             for j, cg in enumerate(self.comparison_groups):
                 median, mean, min, max, q1, q3, median_timestamps_at_100 = data[j]
-                axi.plot(timestamps, median, color=self.colors[cg], linestyle='-', linewidth=2, label=r"$\bf{" + self.config_group_map[cg] + r"}$")
+                axi.plot(timestamps, median, color=self.colors[cg], linestyle="-", linewidth=2, label=r"$\bf{" + self.config_group_map[cg] + r"}$")
 
                 axi.fill_between(timestamps, q1, q3, color=self.colors[cg], alpha=0.25)
 
-                self.set_xticks(axi, timestamps, unit='s', tick_number=3)
+                self.set_xticks(axi, timestamps, unit="s", tick_number=3)
 
         # Get handles and labels from the last axis (or any axis: all are the same here)
         handles, labels = axes[0][0].get_legend_handles_labels()
         # Add one legend to the figure (outside bottom)
-        ax_bottom.legend(handles, labels, ncol=len(self.comparison_groups), fontsize=10, loc='lower center')
+        ax_bottom.legend(handles, labels, ncol=len(self.comparison_groups), fontsize=10, loc="lower center")
         return fig
 
 
 class RelevantCoverageEvolutionPlot(CoverageEvolutionPlot):
-    def __init__(self, eval_datas : List[EvaluationData]):
+    def __init__(self, eval_datas: List[EvaluationData]):
         super().__init__(eval_datas)
 
     @property
     def total_fecs(self) -> int:
         return ModelParser.TOTAL_REL_FECS
 
-    def pred(self, data : EvaluationData) -> bool:
+    def pred(self, data: EvaluationData) -> bool:
         return data.best_scene.is_relevant_by_fec
 
     @property
@@ -216,14 +218,14 @@ class RelevantCoverageEvolutionPlot(CoverageEvolutionPlot):
 
 
 class AmbiguousCoverageEvolutionPlot(CoverageEvolutionPlot):
-    def __init__(self, eval_datas : List[EvaluationData]):
+    def __init__(self, eval_datas: List[EvaluationData]):
         super().__init__(eval_datas)
 
     @property
     def total_fecs(self) -> int:
         return ModelParser.TOTAL_AMB_FECS
 
-    def pred(self, data : EvaluationData) -> bool:
+    def pred(self, data: EvaluationData) -> bool:
         return data.best_scene.is_ambiguous_by_fec
 
     @property

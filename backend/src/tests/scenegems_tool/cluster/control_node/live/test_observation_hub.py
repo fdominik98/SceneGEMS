@@ -1,4 +1,4 @@
-"""The observation hub against a fake broker client: pools observed only while someone watches, previews translated."""
+"""The observation hub against a fake broker client: pools observed only while someone watches, their previews and statuses translated."""
 
 import json
 
@@ -6,11 +6,11 @@ import pytest
 
 from scenegems_tool.cluster.control_node.control_plane import ControlPlane
 from scenegems_tool.cluster.control_node.live.live_channel import LiveSettings
-from scenegems_tool.cluster.control_node.live.observation_hub import GENERATED_SCENE_TOPIC, TRAJECTORY_PREVIEW_TOPIC, TRAJECTORY_RESULT_TOPIC, translate_pool_message
+from scenegems_tool.cluster.control_node.live.observation_hub import DIRECT_EXECUTION_TOPIC, GENERATED_SCENE_TOPIC, TRAJECTORY_PREVIEW_TOPIC, TRAJECTORY_RESULT_TOPIC, translate_pool_message
 from scenegems_tool.cluster.control_node.live.topics import create_live_channel
 from scenegems_tool.cluster.control_node.scheduling.fingerprint_policy import ExpectedFingerprints
 from scenegems_tool.cluster.protocol.jobs import JobSubmission, JobType
-from scenegems_tool.cluster.protocol.live import SceneSample, TrajectoryPreview, instance_topic, job_instance
+from scenegems_tool.cluster.protocol.live import PoolStatus, PoolTask, SceneSample, TrajectoryPreview, instance_topic, job_instance
 from scenegems_tool.cluster.protocol.messages import JobStatus
 from tests.scenegems_tool.cluster.control_node.conftest import EXPECTED
 from tests.scenegems_tool.cluster.control_node.fake_stores import InMemoryJobStore, InMemoryWorkerNodeStore
@@ -26,6 +26,8 @@ SCENE_POOL = "scene_generation-0"
 TRAJECTORY_POOL = "trajectory_generation-0"
 # The first worker node the control node registered is number 1: its pools carry that number on the broker.
 SCENE_PREFIX = "scenegems/service/virtual/real/scene-generation-subsystem-1/"
+# What the hub reads of an observed scene generation pool: its previews, and what it runs and what waits in it
+SCENE_FILTERS = [SCENE_PREFIX + GENERATED_SCENE_TOPIC, SCENE_PREFIX + DIRECT_EXECUTION_TOPIC]
 
 
 @pytest.fixture
@@ -51,6 +53,18 @@ def _sample(request_id: str, final: bool = False) -> dict:
     return {"request-id": request_id, "valid": final, "final": final, "generated-frame": {"scenarioId": request_id}, "evaluation-data": {"best_fitness": [0.2]}}
 
 
+def _direct_execution(running=(), queued=(), pool_size: int = 2) -> dict:
+    """What a pool says of itself once a second (messaging/mqtt_pool_service.py)."""
+    return {
+        "name": "a-subsystem-1",
+        "type": "DirectExecutionInfo",
+        "tasks-available": [],
+        "tasks-executing": [{"name": name, "uuid": uuid} for name, uuid in running],
+        "tasks-queued": [{"name": name, "uuid": uuid} for name, uuid in queued],
+        "pool-size": pool_size,
+    }
+
+
 async def test_one_broker_subscription_serves_every_observer_until_the_last_leaves(channel, broker):
     topic = instance_topic(WORKER_NODE, SCENE_POOL)
     first, second = Browser(channel), Browser(channel)
@@ -58,18 +72,18 @@ async def test_one_broker_subscription_serves_every_observer_until_the_last_leav
     second.socket.subscribe(topic)
     (subscribed,) = await first.messages(1)
     await second.messages(1)
-    assert broker.started == 1 and broker.calls == [("subscribe", SCENE_PREFIX + GENERATED_SCENE_TOPIC)]
+    assert broker.started == 1 and broker.calls == [("subscribe", topic_filter) for topic_filter in SCENE_FILTERS]
     assert subscribed["snapshot"] == {"worker_node_id": WORKER_NODE, "instance": SCENE_POOL, "kind": "scene_generation", "state": "online", "job_id": None, "attempt": None, "observed_speed": None}
 
     await first.leave()
-    assert broker.filters == [SCENE_PREFIX + GENERATED_SCENE_TOPIC]
+    assert broker.filters == SCENE_FILTERS
     await second.leave()
-    assert broker.calls[-1] == ("unsubscribe", SCENE_PREFIX + GENERATED_SCENE_TOPIC) and broker.filters == []
+    assert broker.calls[-2:] == [("unsubscribe", topic_filter) for topic_filter in SCENE_FILTERS] and broker.filters == []
 
     third = Browser(channel)
     third.socket.subscribe(topic)
     await third.messages(1)
-    assert broker.started == 1 and broker.filters == [SCENE_PREFIX + GENERATED_SCENE_TOPIC]  # the connection is kept
+    assert broker.started == 1 and broker.filters == SCENE_FILTERS  # the connection is kept
     await third.leave()
     await channel.close()
     assert broker.stopped == 1
@@ -82,7 +96,8 @@ async def test_pool_previews_reach_their_observers_translated(channel, broker):
     browser.socket.subscribe(trajectory_topic)
     await browser.messages(2)
     trajectory_prefix = "scenegems/service/virtual/real/trajectory-generation-subsystem-1/"
-    assert sorted(broker.filters) == sorted([SCENE_PREFIX + GENERATED_SCENE_TOPIC, trajectory_prefix + TRAJECTORY_PREVIEW_TOPIC, trajectory_prefix + TRAJECTORY_RESULT_TOPIC])
+    trajectory_filters = [trajectory_prefix + TRAJECTORY_PREVIEW_TOPIC, trajectory_prefix + TRAJECTORY_RESULT_TOPIC, trajectory_prefix + DIRECT_EXECUTION_TOPIC]
+    assert sorted(broker.filters) == sorted(SCENE_FILTERS + trajectory_filters)
 
     broker.publish_from_its_thread(SCENE_PREFIX + GENERATED_SCENE_TOPIC, _sample("r1"))
     broker.publish_from_its_thread(trajectory_prefix + TRAJECTORY_PREVIEW_TOPIC, {"request-id": "t1", "trajectory-data": {"trajectories": [1]}})
@@ -100,6 +115,52 @@ async def test_pool_previews_reach_their_observers_translated(channel, broker):
     }
     assert preview["topic"] == trajectory_topic and preview["data"]["trajectories"] == {"trajectories": [1]} and preview["data"]["final"] is False
     assert result["data"]["final"] is True and result["data"]["complete"] is True and result["data"]["valid"] is True
+    await browser.leave()
+
+
+@pytest.mark.parametrize(
+    "pool, service",
+    [
+        ("edge_case_generation-0", "edge-case-generation-subsystem-1"),
+        ("monitoring-0", "monitoring-subsystem-1"),
+        ("simulation-0", "simulation-subsystem-1"),
+    ],
+)
+async def test_a_pool_without_previews_says_what_it_runs_and_what_waits(channel, broker, pool, service):
+    topic = instance_topic(WORKER_NODE, pool)
+    prefix = f"scenegems/service/virtual/real/{service}/"
+    browser = Browser(channel)
+    browser.socket.subscribe(topic)
+    (subscribed,) = await browser.messages(1)
+    assert subscribed["snapshot"]["kind"] == pool.rpartition("-")[0] and subscribed["snapshot"]["state"] == "online"
+    assert broker.filters == [prefix + DIRECT_EXECUTION_TOPIC]
+
+    broker.publish_from_its_thread(prefix + DIRECT_EXECUTION_TOPIC, _direct_execution(running=[("a-task", "t1")], queued=[("a-task", "t2"), ("another-task", "t3")], pool_size=1))
+    broker.publish_from_its_thread(prefix + "heartbeat", {"type": "HeartBeat"})  # not subscribed to, and not a status
+    broker.publish_from_its_thread(prefix.replace("-1/", "-2/") + DIRECT_EXECUTION_TOPIC, _direct_execution(running=[("unobserved", "t9")]))  # another worker node's pool
+    await settle()
+    (status,) = browser.socket.take()
+    assert status["topic"] == topic and status["data"] == {
+        "kind": "pool_status",
+        "pool_size": 1,
+        "running": [{"name": "a-task", "task_uuid": "t1"}],
+        "queued": [{"name": "a-task", "task_uuid": "t2"}, {"name": "another-task", "task_uuid": "t3"}],
+    }
+    await browser.leave()
+    assert broker.filters == []
+
+
+async def test_a_generation_pool_sends_its_status_beside_its_previews(channel, broker):
+    topic = instance_topic(WORKER_NODE, SCENE_POOL)
+    browser = Browser(channel)
+    browser.socket.subscribe(topic)
+    await browser.messages(1)
+    broker.publish_from_its_thread(SCENE_PREFIX + DIRECT_EXECUTION_TOPIC, _direct_execution(running=[("generate-scene", "t1")], pool_size=5))
+    broker.publish_from_its_thread(SCENE_PREFIX + GENERATED_SCENE_TOPIC, _sample("r1"))
+    await settle()
+    status, sample = browser.socket.take()
+    assert status["data"]["kind"] == "pool_status" and status["data"]["pool_size"] == 5 and status["data"]["running"] == [{"name": "generate-scene", "task_uuid": "t1"}]
+    assert sample["data"]["kind"] == "scene_sample" and sample["data"]["request_id"] == "r1"
     await browser.leave()
 
 
@@ -226,4 +287,10 @@ def test_pool_messages_translate():
     result = translate_pool_message(TRAJECTORY_RESULT_TOPIC, {"request-id": "t", "trajectory-data": None, "valid": False, "complete": False, "error-message": "no path"})
     assert result == TrajectoryPreview(request_id="t", final=True, valid=False, complete=False, error_message="no path")
     assert translate_pool_message("heartbeat", {"type": "HeartBeat"}) is None
+    status = translate_pool_message(DIRECT_EXECUTION_TOPIC, _direct_execution(running=[("run-simulation", "t1")], queued=[("compare-repeats", "t2")], pool_size=3))
+    assert status == PoolStatus(pool_size=3, running=[PoolTask(name="run-simulation", task_uuid="t1")], queued=[PoolTask(name="compare-repeats", task_uuid="t2")])
+    assert translate_pool_message(DIRECT_EXECUTION_TOPIC, {"pool-size": 4}) == PoolStatus(pool_size=4)  # nothing runs, nothing waits
+    # Not a pool's account of itself: another agent's direct_execution names no pool size
+    assert translate_pool_message(DIRECT_EXECUTION_TOPIC, {"tasks-executing": [], "tasks-queued": []}) is None
+    assert translate_pool_message(DIRECT_EXECUTION_TOPIC, {"pool-size": "many"}) is None
     assert translate_pool_message(GENERATED_SCENE_TOPIC, {"request-id": "r", "evaluation-data": "not a dict"}) is None

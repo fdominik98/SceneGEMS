@@ -32,6 +32,7 @@ from scenegems_tool.persistence.schema import (
     VerdictState,
 )
 from scenegems_tool.persistence.schema.artifact_tables import require_sha256_hex
+from scenegems_tool.persistence.stores.campaign_records import ClassRecord
 from scenegems_tool.persistence.stores.result_records import (
     ClassCoverage,
     ClassFindings,
@@ -244,16 +245,18 @@ class ResultStore:
 
     # Coverage
 
-    def coverage(self, campaign_id: str, step: Optional[StepKind] = StepKind.SIMULATION, *, session: Optional[Session] = None) -> List[ClassCoverage]:
+    def coverage(self, campaign_id: str, step: Optional[StepKind] = StepKind.SIMULATION, *, classes: Optional[Sequence[ClassRecord]] = None, session: Optional[Session] = None) -> List[ClassCoverage]:
         """Per class of the campaign, ordered by class id: state, replicas, task counts (in all, and per step and state) and verdicts per run and state.
 
         The verdicts are those of one step, the simulation's by default (None counts every step's).
+        classes are the campaign's classes when the caller has just read them all (list_classes), which
+        saves reading them again.
         """
         with session_scope(self._sessions, session) as scope:
-            classes = (
-                scope.execute(select(CampaignClassRow).where(CampaignClassRow.campaign_id == campaign_id).order_by(CampaignClassRow.class_id).execution_options(populate_existing=True)).scalars().all()
-            )
-            verdicts = {row.class_id: {} for row in classes}
+            if classes is None:
+                query = select(CampaignClassRow).where(CampaignClassRow.campaign_id == campaign_id).order_by(CampaignClassRow.class_id).execution_options(populate_existing=True)
+                classes = [ClassRecord.from_row(row) for row in scope.execute(query).scalars()]
+            verdicts: Dict[str, Dict[int, Dict[VerdictState, int]]] = {row.class_id: {} for row in classes}
             query = (
                 select(VerdictRow.class_id, VerdictRow.run_index, VerdictRow.state, func.count())
                 .where(VerdictRow.campaign_id == campaign_id)
@@ -262,7 +265,7 @@ class ResultStore:
             if step is not None:
                 query = query.where(VerdictRow.step == step)
             for class_id, run_index, state, count in scope.execute(query):
-                verdicts[class_id].setdefault(run_index, {})[state] = count
+                verdicts.setdefault(class_id, {}).setdefault(run_index, {})[state] = count
             tasks: Dict[str, Dict[TaskStep, Dict[TaskState, int]]] = {}
             query = (
                 select(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state, func.count())

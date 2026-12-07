@@ -291,16 +291,35 @@ export const instanceStatusSchema = z.object({
   detail: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
+export const poolTaskSchema = z.object({
+  /** The name of the request the task came from: `run-simulation`, `generate-scene`. */
+  name: z.string(),
+  task_uuid: z.string(),
+});
+
+/** What a pool runs and what waits in it, as its subsystem says once a second. */
+export const poolStatusSchema = z.object({
+  kind: z.literal("pool_status"),
+  /** The most tasks the pool runs at once. */
+  pool_size: z.number().int(),
+  running: z.array(poolTaskSchema),
+  /** In arrival order. */
+  queued: z.array(poolTaskSchema),
+});
+
 export const instanceUpdateSchema = z.discriminatedUnion("kind", [
   sceneSampleSchema,
   trajectoryPreviewSchema,
   simulationFramesSchema,
   instanceStatusSchema,
+  poolStatusSchema,
 ]);
 
 export type InstanceSnapshot = z.infer<typeof instanceSnapshotSchema>;
 export type SceneSample = z.infer<typeof sceneSampleSchema>;
 export type TrajectoryPreview = z.infer<typeof trajectoryPreviewSchema>;
+export type PoolTask = z.infer<typeof poolTaskSchema>;
+export type PoolStatus = z.infer<typeof poolStatusSchema>;
 
 export interface InstanceTopicState {
   info: InstanceSnapshot;
@@ -310,6 +329,8 @@ export interface InstanceTopicState {
   progress: number | null;
   sceneSample: SceneSample | null;
   trajectoryPreview: TrajectoryPreview | null;
+  /** A pool's latest account of its tasks; null for a job instance and until the first one arrives. */
+  poolStatus: PoolStatus | null;
   /** Simulation frames since the snapshot, oldest first, bounded. */
   frames: unknown[];
   /** Total frames received, including those no longer kept. */
@@ -321,7 +342,7 @@ export const INSTANCE_FRAMES_KEPT = 5000;
 export const instanceReducer: LiveTopicReducer<InstanceTopicState> = {
   snapshot: (raw) => {
     const info = instanceSnapshotSchema.parse(raw);
-    return { info, state: info.state, message: null, progress: null, sceneSample: null, trajectoryPreview: null, frames: [], frameCount: 0 };
+    return { info, state: info.state, message: null, progress: null, sceneSample: null, trajectoryPreview: null, poolStatus: null, frames: [], frameCount: 0 };
   },
   update: (state, data) => {
     const update = instanceUpdateSchema.parse(data);
@@ -330,6 +351,8 @@ export const instanceReducer: LiveTopicReducer<InstanceTopicState> = {
         return { ...state, sceneSample: update };
       case "trajectory_preview":
         return { ...state, trajectoryPreview: update };
+      case "pool_status":
+        return { ...state, poolStatus: update };
       case "simulation_frames":
         return {
           ...state,

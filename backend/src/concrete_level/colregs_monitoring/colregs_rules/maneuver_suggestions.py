@@ -1,4 +1,4 @@
-from typing import Dict, Set
+from typing import Dict, Optional, Set
 
 from concrete_level.colregs_monitoring.maneuver import MANEUVER_TYPE_HEADING_CHANGE_MAP, ManeuverType
 from concrete_level.models.concrete_actors import ConcreteActor
@@ -7,9 +7,9 @@ from utils.interval import Interval
 
 
 class ManeuverSuggestions(Dict[ConcreteActor, Set[ManeuverType]]):
-    def __init__(self, data: Dict[ConcreteActor, Set[ManeuverType]] = {}, info_data: Dict[ConcreteActor, str] = {}):
-        super().__init__(data)
-        self.info_data = info_data
+    def __init__(self, data: Optional[Dict[ConcreteActor, Set[ManeuverType]]] = None, info_data: Optional[Dict[ConcreteActor, str]] = None):
+        super().__init__({} if data is None else data)
+        self.info_data: Dict[ConcreteActor, str] = {} if info_data is None else info_data
 
     def merge(self, other: "ManeuverSuggestions") -> "ManeuverSuggestions":
         # Merge the suggested maneuvers by taking the intersection of the sets for those actors that are present in both dictionaries

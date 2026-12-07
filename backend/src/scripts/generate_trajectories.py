@@ -13,7 +13,7 @@ def main() -> None:
     eval_data = data_models[0]
     # ScenarioPlotManager(trajectory_manager)
 
-    traj_gen = TrajectoryGenerator.generate_trajectories(eval_data, eval_data.best_scene, COLREGSConstraints.default_general_maritime())
+    TrajectoryGenerator.generate_trajectories(eval_data, eval_data.best_scene, COLREGSConstraints.default_general_maritime())
 
     # ScenarioPlotManager(TrajectoryManager(traj_gen.trajectories))
 

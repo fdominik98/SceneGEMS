@@ -50,6 +50,7 @@ def test_the_operator_listener_closes_the_broker_connection_at_shutdown(plane):
         assert broker.started == 0, "no worker node, so no pool to name on the broker"
         browser.send({"type": "subscribe", "topic": "instance:lab-1/scene_generation-0"})
         assert browser.receive()["type"] == "subscribed"
-        assert broker.started == 1 and broker.filters == ["scenegems/service/virtual/real/scene-generation-subsystem-1/sensor/generated_scene"]
+        pool = "scenegems/service/virtual/real/scene-generation-subsystem-1"
+        assert broker.started == 1 and broker.filters == [f"{pool}/sensor/generated_scene", f"{pool}/direct_execution"]  # its previews, and what it runs and what waits
         browser.close()
     assert broker.started == 1 and broker.filters == [] and broker.stopped == 1

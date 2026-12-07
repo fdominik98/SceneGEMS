@@ -127,6 +127,19 @@ describe("live topic reducers", () => {
     expect(() => instanceReducer.update(state, { kind: "weather" }, 6)).toThrow();
   });
 
+  it("instance: a pool keeps the latest account of its tasks beside its previews", () => {
+    let state = instanceReducer.snapshot({ worker_node_id: "n", instance: "simulation-0", kind: "simulation", state: "online" });
+    expect(state.poolStatus).toBeNull();
+    state = instanceReducer.update(state, { kind: "pool_status", pool_size: 2, running: [{ name: "run-simulation", task_uuid: "t1" }], queued: [] }, 1);
+    state = instanceReducer.update(state, { kind: "scene_sample", request_id: "r", valid: true, evaluation_data: {} }, 2);
+    expect(state.poolStatus).toEqual({ kind: "pool_status", pool_size: 2, running: [{ name: "run-simulation", task_uuid: "t1" }], queued: [] });
+    state = instanceReducer.update(state, { kind: "pool_status", pool_size: 2, running: [], queued: [{ name: "compare-repeats", task_uuid: "t2" }] }, 3);
+    expect(state.poolStatus?.running).toEqual([]);
+    expect(state.poolStatus?.queued).toEqual([{ name: "compare-repeats", task_uuid: "t2" }]);
+    expect(state.sceneSample?.request_id).toBe("r");
+    expect(() => instanceReducer.update(state, { kind: "pool_status", running: [], queued: [] }, 4)).toThrow();
+  });
+
   it("raw: keeps the snapshot and the latest updates", () => {
     let state = rawTopicReducer.snapshot({ a: 1 });
     state = rawTopicReducer.update(state, "x", 1);

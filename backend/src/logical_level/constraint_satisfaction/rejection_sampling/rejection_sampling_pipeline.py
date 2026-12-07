@@ -6,19 +6,18 @@ import numpy as np
 from scenic.core.scenarios import Scenario as ScenicScenario
 
 from functional_level.metamodels.functional_scenario import FunctionalScenario
-from utils.colregs_approximations import drift_threshold, o2VisibilityByo1, possible_vis_distances_by_bearing, possible_vis_distances_by_length, vis_distance
 from logical_level.constraint_satisfaction.aggregates import Aggregate
 from logical_level.constraint_satisfaction.assignments import Assignments
 from logical_level.constraint_satisfaction.csp_evaluation.csp_solver import CSPSolver
 from logical_level.constraint_satisfaction.evaluation_data import EvaluationData
 from logical_level.constraint_satisfaction.rejection_sampling.scenic_utils import generate_scene, scenic_scenario
 from logical_level.models.logical_scenario import LogicalScenario
+from utils.colregs_approximations import drift_threshold, o2VisibilityByo1, possible_vis_distances_by_bearing, possible_vis_distances_by_length, vis_distance
 from utils.global_constants import BEAM_ROTATION_ANGLE, BOW_ANGLE, ONE_N_MILE_IN_M, SIDE_ANGLE, STERN_ANGLE
 
 
 class RejectionSamplingPipeline(CSPSolver):
-    def __init__(self, verbose: bool, observer: Callable[[List[float], int, float], None] = lambda x, y, z: None,
-                 termination_signal: Callable[[], bool] = lambda: False) -> None:
+    def __init__(self, verbose: bool, observer: Callable[[List[float], int, float], None] = lambda x, y, z: None, termination_signal: Callable[[], bool] = lambda: False) -> None:
         self.verbose = verbose
         self.observer = observer
         self.termination_signal = termination_signal
@@ -65,7 +64,7 @@ class RejectionSamplingPipeline(CSPSolver):
             length_map[var.id] = assignments[var].l
             radius_map[var.id] = assignments[var].r
             speed_boundary_map[var.id] = (var.min_speed, var.max_speed)
-            
+
         drift_threshold_map = {}
         for var in logical_scenario.actor_variables:
             if var.id == os_id:
@@ -108,10 +107,10 @@ class RejectionSamplingPipeline(CSPSolver):
         ) = some_input
         iterations = 0
         start_time = time.time()
-        while True and not self.termination_signal():
+        while not self.termination_signal():
             runtime = time.time() - start_time
             if runtime >= eval_data.timeout:
-                print(f"Sampling reached timeout.")
+                print("Sampling reached timeout.")
                 break
             scenario, first_solution = self.first_sampling_step(logical_scenario, functional_scenario, eval_data)
             solution, rejection = generate_scene(scenario, aggregate, first_solution)
@@ -131,8 +130,7 @@ class RejectionSamplingPipeline(CSPSolver):
 
 
 class TwoStepCDRejectionSampling(RejectionSamplingPipeline):
-    def __init__(self, verbose: bool, observer: Callable[[List[float], int, float], None] = lambda x, y, z: None,
-                 termination_signal: Callable[[], bool] = lambda: False) -> None:
+    def __init__(self, verbose: bool, observer: Callable[[List[float], int, float], None] = lambda x, y, z: None, termination_signal: Callable[[], bool] = lambda: False) -> None:
         super().__init__(verbose, observer, termination_signal)
 
     def _provide_region_maps(

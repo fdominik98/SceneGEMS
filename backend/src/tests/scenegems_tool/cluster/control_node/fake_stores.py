@@ -240,6 +240,10 @@ class InMemoryJobStore:
             job = self._jobs.get(job_id)
             return None if job is None else JobRecord.from_row(job)
 
+    def get_jobs(self, job_ids: Collection[str]) -> Dict[str, JobRecord]:
+        with self._lock:
+            return {job_id: JobRecord.from_row(self._jobs[job_id]) for job_id in sorted(set(job_ids)) if job_id in self._jobs}
+
     def list_jobs(self, state: Optional[JobState] = None, limit: int = 100) -> List[JobRecord]:
         with self._lock:
             jobs = sorted(self._jobs.values(), key=lambda job: job.seq)

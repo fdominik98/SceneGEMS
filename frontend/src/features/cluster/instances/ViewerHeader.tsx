@@ -1,15 +1,8 @@
 import type { ReactNode } from "react";
 import type { InstanceTopicState } from "../../../domain/cluster/liveTopics";
 import type { LiveTopicState } from "../../../domain/cluster/liveTopicWatcher";
-import type { ObservableInstance } from "../../../domain/cluster/observableInstances";
+import { instanceKindLabel, type ObservableInstance } from "../../../domain/cluster/observableInstances";
 import { KindChip, ProgressBar, StateChip } from "./StatusParts";
-
-const KIND_LABELS = {
-  scene_generation: "scene generation",
-  trajectory_generation: "trajectory search",
-  simulation: "simulation",
-  monitoring: "monitoring",
-} as const;
 
 /** The title row of a viewer: the instance, its kind and state from the snapshot, and the progress it reports. */
 export function ViewerHeader({
@@ -22,8 +15,7 @@ export function ViewerHeader({
   children?: ReactNode;
 }) {
   const data = topic.data;
-  const kind = data?.info.kind ?? instance.kind;
-  const label = KIND_LABELS[kind as keyof typeof KIND_LABELS] ?? kind;
+  const label = instanceKindLabel(data?.info.kind ?? instance.kind);
   return (
     <header className="instances-viewer-head">
       <div className="instances-viewer-title">

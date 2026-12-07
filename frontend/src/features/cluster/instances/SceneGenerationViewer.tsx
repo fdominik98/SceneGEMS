@@ -3,10 +3,11 @@ import type { ObservableInstance } from "../../../domain/cluster/observableInsta
 import { useObservedInstance } from "../../../domain/cluster/useObservedInstance";
 import { EncounterView } from "./encounterView";
 import { evaluationFacts, sceneSampleFrames } from "../../../domain/cluster/observeFrames";
+import { PoolStatusPanel } from "./PoolStatusPanel";
 import { TopicNotice } from "./StatusParts";
 import { ViewerHeader } from "./ViewerHeader";
 
-/** A scene generation pool instance: the latest sample's scene, whether it is valid and final, and a few facts of its evaluation. */
+/** The scene generation pool: what it runs, the latest sample's scene, whether it is valid and final, and a few facts of its evaluation. */
 export function SceneGenerationViewer({ instance }: { instance: ObservableInstance }) {
   const { state: topic } = useObservedInstance(instance.topic);
   const sample = topic.data?.sceneSample ?? null;
@@ -17,6 +18,7 @@ export function SceneGenerationViewer({ instance }: { instance: ObservableInstan
     <div className="instances-viewer">
       <ViewerHeader instance={instance} topic={topic} />
       <TopicNotice topic={topic} noun="instance" />
+      <PoolStatusPanel status={topic.data?.poolStatus ?? null} live={topic.status === "live"} />
       {topic.status === "live" && sample === null && (
         <p className="instances-empty" role="status">
           No sample yet. This instance sends samples while a scene generation request runs on it.

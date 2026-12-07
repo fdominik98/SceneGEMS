@@ -1,12 +1,5 @@
-import type { ObservableInstance } from "../../../domain/cluster/observableInstances";
+import { instanceKindLabel, type ObservableInstance } from "../../../domain/cluster/observableInstances";
 import { KindChip, StateChip } from "./StatusParts";
-
-const KIND_LABELS: Record<ObservableInstance["kind"], string> = {
-  scene_generation: "scene generation",
-  trajectory_generation: "trajectory search",
-  simulation: "simulation",
-  monitoring: "monitoring",
-};
 
 interface InstanceListProps {
   instances: ObservableInstance[];
@@ -22,7 +15,8 @@ function InstanceRow({ instance, selected, onSelect }: { instance: ObservableIns
       <button type="button" className={`instances-item${selected ? " instances-item--selected" : ""}`} aria-pressed={selected} onClick={onSelect}>
         <span className="instances-item-label">{instance.label}</span>
         <span className="instances-item-chips">
-          <KindChip>{KIND_LABELS[instance.kind]}</KindChip>
+          {/* A pool is named after its subsystem, so its chip says how many tasks it runs at once */}
+          <KindChip>{instance.poolSize === null ? instanceKindLabel(instance.kind) : `${instance.poolSize} ${instance.poolSize === 1 ? "slot" : "slots"}`}</KindChip>
           <StateChip state={instance.state} />
         </span>
       </button>
@@ -30,7 +24,7 @@ function InstanceRow({ instance, selected, onSelect }: { instance: ObservableIns
   );
 }
 
-/** A worker node's instances: pool instances from its capabilities and slots, then the jobs it holds. */
+/** A worker node's instances: the pool of each subsystem it runs, then the jobs it holds. */
 export function InstanceList({ instances, jobsLoading, jobsError, selectedTopic, onSelect }: InstanceListProps) {
   const pools = instances.filter((entry) => entry.origin === "pool");
   const jobs = instances.filter((entry) => entry.origin === "job");
@@ -38,7 +32,7 @@ export function InstanceList({ instances, jobsLoading, jobsError, selectedTopic,
     <nav className="instances-picker" aria-label="Instances">
       <h4 className="instances-subhead">Pools</h4>
       {pools.length === 0 ? (
-        <p className="meta">This worker node offers no scene generation or trajectory search slots.</p>
+        <p className="meta">This worker node runs no subsystem.</p>
       ) : (
         <ul className="instances-item-list">
           {pools.map((entry) => (

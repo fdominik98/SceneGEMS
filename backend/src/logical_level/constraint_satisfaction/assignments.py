@@ -1,4 +1,4 @@
-from typing import Dict, List, Union
+from typing import Dict, List, Optional, Union
 
 import numpy as np
 
@@ -7,9 +7,9 @@ from logical_level.models.values import ActorValues, ObstacleValues, VesselValue
 
 
 class Assignments(Dict[ActorVariable, ActorValues]):
-    def __init__(self, actor_variables: List[ActorVariable] = [], *args, **kwargs):
+    def __init__(self, actor_variables: Optional[List[ActorVariable]] = None, *args, **kwargs):
         super().__init__({}, *args, **kwargs)
-        self.actor_variables = actor_variables
+        self.actor_variables: List[ActorVariable] = [] if actor_variables is None else actor_variables
 
     def update_from_individual(self, states: Union[np.ndarray, List[float]]) -> "Assignments":
         if len(states) != sum(len(var) for var in self.actor_variables):

@@ -21,7 +21,7 @@ Topics and what they carry:
                                    logs, its recent log lines
                                    data: JobStatusChanged | JobLogsAdded | JobChanged
     instance:<worker node id>/<instance>  snapshot: InstanceSnapshot
-                                   data: SceneSample | TrajectoryPreview | SimulationFrames | InstanceStatus
+                                   data: SceneSample | TrajectoryPreview | SimulationFrames | InstanceStatus | PoolStatus
 
 Options of a job instance topic (live simulations): subscribe may carry {"speed": <multiple of real
 time>} and configure changes it while subscribed. The speed belongs to the job, not to one browser:
@@ -31,8 +31,8 @@ sends every observer of the job a status update.
 
 seq counts a connection's updates of one subscription from 1; a new subscribe starts again
 at 1 after its snapshot. Nothing is sent for a topic the connection did not subscribe to.
-Previews and frames are rate limited per topic and may be coalesced (a newer preview
-replaces an unsent one; unsent frames are joined); every other update is delivered, and a
+Previews, pool statuses and frames are rate limited per topic and may be coalesced (a newer preview
+or pool status replaces an unsent one; unsent frames are joined); every other update is delivered, and a
 connection too slow to take them is closed, so its client resubscribes and gets snapshots.
 """
 
@@ -205,7 +205,14 @@ JOB_INSTANCE_KINDS: Dict[JobType, InstanceKind] = {
     JobType.CALIBRATION_DEVIATION: InstanceKind.SIMULATION,
     JobType.MONITORING_POST_HOC: InstanceKind.MONITORING,
 }
-POOL_INSTANCE_KINDS = (InstanceKind.SCENE_GENERATION, InstanceKind.TRAJECTORY_GENERATION)  # pooled subsystems: <subsystem>-<index>
+# Every subsystem is a pool, one on each worker node that runs it: <subsystem>-<index>
+POOL_INSTANCE_KINDS = (
+    InstanceKind.EDGE_CASE_GENERATION,
+    InstanceKind.SCENE_GENERATION,
+    InstanceKind.TRAJECTORY_GENERATION,
+    InstanceKind.MONITORING,
+    InstanceKind.SIMULATION,
+)
 
 
 class InstanceSnapshot(LiveModel):
@@ -265,11 +272,27 @@ class InstanceStatus(LiveModel):
     detail: Optional[Dict[str, Any]] = None  # the job's latest status detail: an attended simulation's phase and ground control ports
 
 
-# Updates that may be rate limited and coalesced: previews and frames. A final sample or result is not a preview.
-RATED_INSTANCE_KINDS = ("scene_sample", "trajectory_preview", "simulation_frames")
+class PoolTask(LiveModel):
+    """A task a pool holds: the name of the request it came from (run-simulation, generate-scene) and the task's id."""
+
+    name: str
+    task_uuid: str
 
 
-def is_rated(update: Union[SceneSample, TrajectoryPreview, SimulationFrames, InstanceStatus]) -> bool:
+class PoolStatus(LiveModel):
+    """What a pool runs and what waits in it, as its subsystem says once a second (direct_execution, messaging/mqtt_pool_service.py)."""
+
+    kind: Literal["pool_status"] = "pool_status"
+    pool_size: int = Field(ge=0)  # the most tasks the pool runs at once
+    running: List[PoolTask] = Field(default_factory=list)
+    queued: List[PoolTask] = Field(default_factory=list)  # in arrival order
+
+
+# Updates that may be rate limited and coalesced: previews, pool statuses and frames. A final sample or result is not a preview.
+RATED_INSTANCE_KINDS = ("scene_sample", "trajectory_preview", "simulation_frames", "pool_status")
+
+
+def is_rated(update: Union[SceneSample, TrajectoryPreview, SimulationFrames, InstanceStatus, PoolStatus]) -> bool:
     return update.kind in RATED_INSTANCE_KINDS and not getattr(update, "final", False)
 
 
@@ -372,7 +395,8 @@ def parse_instance(instance: str) -> InstanceName:
     for kind in POOL_INSTANCE_KINDS:
         if separator and subsystem == kind.value and index.isdigit():
             return InstanceName(kind=kind)
-    raise InvalidTopic(f"unknown instance {instance!r}: a pool is scene_generation-<index> or trajectory_generation-<index>, a job job-<job id>-<attempt>")
+    pools = ", ".join(kind.value for kind in POOL_INSTANCE_KINDS)
+    raise InvalidTopic(f"unknown instance {instance!r}: a pool is <subsystem>-<index> with a subsystem of {pools}, a job job-<job id>-<attempt>")
 
 
 # Wire

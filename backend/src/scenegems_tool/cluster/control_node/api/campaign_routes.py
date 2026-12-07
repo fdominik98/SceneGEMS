@@ -320,7 +320,8 @@ def _classes_of(stores: AssuranceStores, campaign_id: str) -> List[dict]:
     with stores.transaction() as session:
         configs = stores.campaigns.current_configs([campaign_id], session=session)
         config = configs[campaign_id].config if campaign_id in configs else None
-        return classes_view(stores.tasks.list_classes(campaign_id, session=session), stores.results.coverage(campaign_id, session=session), config)
+        records = stores.tasks.list_classes(campaign_id, session=session)
+        return classes_view(records, stores.results.coverage(campaign_id, classes=records, session=session), config)
 
 
 def campaign_router(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
@@ -565,12 +566,14 @@ def _task_routes(stores: AssuranceStores, plane: ControlPlane) -> APIRouter:
                 children = stores.tasks.children_of(task_id, session=session)
                 records = stores.results.list_run_records(campaign_id, task_id=task_id, limit=None, session=session)
                 verdict = stores.results.verdict_of_task(task_id, session=session)
-            executions = executions_by_job(plane.jobs.events_of_jobs([link.job_id for link in links if link.job_id is not None]))  # one query for every try
+            job_ids = [link.job_id for link in links if link.job_id is not None]
+            executions = executions_by_job(plane.jobs.events_of_jobs(job_ids))  # one query for every try
+            jobs = plane.jobs.get_jobs(job_ids)  # and one for their jobs
             return {
                 **task_view(task),
                 "progress": task.progress,
                 "parents": [task_view(parent) for parent in parents],
-                "jobs": [task_job_view(link, None if link.job_id is None else plane.jobs.get(link.job_id), executions.get(link.job_id, [])) for link in links],
+                "jobs": [task_job_view(link, jobs.get(link.job_id), executions.get(link.job_id, [])) for link in links],
                 "run_records": [run_record_view(record) for record in records],
                 "verdict": None if verdict is None else verdict_view(verdict),
                 "children": [task_view(child) for child in children],

@@ -6,6 +6,9 @@ import {
   emptyReason,
   isMissingRoute,
   jobTypesOf,
+  MACHINE_USE_POLL_MAX_MS,
+  MACHINE_USE_POLL_MS,
+  machineUsePollMs,
   measureDomain,
   measureSeries,
   measureValue,
@@ -147,5 +150,13 @@ describe("the replay", () => {
     expect(isMissingRoute(new OperatorApiError("http", "Not Found", "/cluster/campaigns/c1/resources", 404))).toBe(true);
     expect(isMissingRoute(new OperatorApiError("http", "boom", "/cluster/campaigns/c1/resources", 500))).toBe(false);
     expect(isMissingRoute(new Error("other"))).toBe(false);
+  });
+
+  it("reads a running entry again after one bucket, within its shortest and longest wait", () => {
+    expect(machineUsePollMs(5)).toBe(MACHINE_USE_POLL_MS);
+    expect(machineUsePollMs(null)).toBe(MACHINE_USE_POLL_MS);
+    expect(machineUsePollMs(undefined)).toBe(MACHINE_USE_POLL_MS);
+    expect(machineUsePollMs(40)).toBe(40_000);
+    expect(machineUsePollMs(600)).toBe(MACHINE_USE_POLL_MAX_MS);
   });
 });

@@ -379,6 +379,9 @@ def test_coverage_per_class(stores, campaign):
     assert coverage_a.task_count(TaskStep.EDGE_CASE_GENERATION) == 0
     assert (coverage_b.state, coverage_b.in_flight, coverage_b.verdicts, coverage_b.verdict_count(), coverage_b.tasks) == (CampaignClassState.ABANDONED, 1, {}, 0, {SCENE: {TaskState.ACTIVE: 1}})
     assert b0.class_id == CLASS_B
+    classes = tasks.list_classes(campaign.campaign_id)
+    assert stores.results.coverage(campaign.campaign_id, classes=classes) == [coverage_a, coverage_b], "the classes the caller read are not read again"
+    assert stores.results.coverage(campaign.campaign_id, None, classes=classes) == stores.results.coverage(campaign.campaign_id, None)
 
 
 # Step verdicts, run sources and findings (Phase 6)

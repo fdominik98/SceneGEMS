@@ -12,6 +12,10 @@ start to its finish, or to now while it runs) in about a given number of buckets
     slots, slots_in_use   the most per job type; slots in use are None for a bucket of only a Hello
     campaign_jobs         per job type, the mean number of the entry's jobs that ran on the worker node over the bucket
 
+The entry's jobs come from the job events, read as one row per execution: the database tells an
+execution from the events of its attempt, as job_executions does, and returns its worker node,
+its start and its end.
+
 A worker node that ran jobs of the entry but left no sample in the window comes without buckets.
 prune deletes the samples older than a quarter of an hour that fall outside the run of every
 entry (its first start to its finish, or to now while it runs, a minute added either side), so
@@ -25,24 +29,21 @@ from math import ceil, floor
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import Integer, cast, delete, func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import Session, sessionmaker
 
-from scenegems_tool.cluster.protocol.jobs import JobType
+from scenegems_tool.cluster.protocol.jobs import JobState, JobType
 from scenegems_tool.cluster.protocol.worker_node_description import WorkerNodeResources
 from scenegems_tool.persistence.clock import Clock, utc_now
 from scenegems_tool.persistence.schema import CampaignRow, JobEventKind, JobEventRow, JobRow, PipelineJobRow, WorkerNodeResourceSampleRow
 from scenegems_tool.persistence.stores.campaign_records import CampaignRecord
-from scenegems_tool.persistence.stores.job_executions import JobExecution, executions_of
-from scenegems_tool.persistence.stores.job_records import JobEventRecord
 from scenegems_tool.persistence.stores.store_session import session_scope
 
 KEEP_RECENT_S = 900.0  # samples this young are kept whatever the entries
 RUN_MARGIN_S = 60.0  # kept before an entry's start and after its finish
 MIN_BUCKET_S = 5.0  # a worker node's heartbeat interval: a shorter bucket would hold no sample at times
-# The job events that tell an execution: the offer names the worker node, the accept starts it, the others end it
-_EXECUTION_EVENT_KINDS = (
-    JobEventKind.LEASED,
-    JobEventKind.ACCEPTED,
+# The job events that end an execution when they take the job out of its lease (job_executions tells them the same way)
+_END_EVENT_KINDS = (
     JobEventKind.SUCCEEDED,
     JobEventKind.FAILED,
     JobEventKind.ATTEMPT_FAILED,
@@ -50,6 +51,9 @@ _EXECUTION_EVENT_KINDS = (
     JobEventKind.RELEASED,
     JobEventKind.CANCELLED,
 )
+# The job events that tell an execution: the offer names the worker node, the accept starts it, the others end it
+_EXECUTION_EVENT_KINDS = (JobEventKind.LEASED, JobEventKind.ACCEPTED) + _END_EVENT_KINDS
+_LEASE_STATES = (JobState.LEASED, JobState.RUNNING)
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,18 @@ class ResourceBucket:
     slots: Dict[JobType, int]
     slots_in_use: Optional[Dict[JobType, int]]
     campaign_jobs: Dict[JobType, float]  # only the job types of the entry that ran on the worker node in the bucket
+
+
+@dataclass(frozen=True)
+class CampaignExecution:
+    """An execution of one of the entry's jobs that a worker node accepted: what the machine use needs of a job_executions.JobExecution."""
+
+    job_type: JobType
+    job_id: str
+    attempt: int
+    worker_node_id: Optional[str]
+    started_at: datetime
+    ended_at: Optional[datetime]  # None while it runs
 
 
 @dataclass(frozen=True)
@@ -155,22 +171,37 @@ class ResourceSampleStore:
         uses = self.machine_use(campaign.campaign_id, campaign.started_at, end, bucket_s, session=session)
         return MachineUse(start=campaign.started_at, end=end, live=campaign.finished_at is None, bucket_s=bucket_s, worker_nodes=tuple(uses))
 
-    def campaign_executions(self, campaign_id: str, *, session: Optional[Session] = None) -> List[Tuple[JobType, JobExecution]]:
-        """The executions of every job the campaign submitted, with the job's type; oldest attempt first per job."""
+    def campaign_executions(self, campaign_id: str, *, session: Optional[Session] = None) -> List[CampaignExecution]:
+        """The executions a worker node accepted of every job the campaign submitted; oldest attempt first per job.
+
+        One row per execution: the events of an attempt are put together in the database, so a read
+        costs a row per execution and not an event record per state change.
+        """
+        event = JobEventRow
+
+        def first(value, condition):
+            """The value of the attempt's first event that meets the condition."""
+            return func.array_agg(aggregate_order_by(value, event.id)).filter(condition)[1]
+
+        started_at = first(event.at, event.kind == JobEventKind.ACCEPTED)
         query = (
-            select(JobEventRow, JobRow.job_type)
-            .join(PipelineJobRow, PipelineJobRow.job_id == JobEventRow.job_id)
-            .join(JobRow, JobRow.id == JobEventRow.job_id)
-            .where(PipelineJobRow.campaign_id == campaign_id, JobEventRow.attempt > 0, JobEventRow.kind.in_(_EXECUTION_EVENT_KINDS))
-            .order_by(JobEventRow.job_id, JobEventRow.id)
+            select(
+                JobRow.job_type,
+                event.job_id,
+                event.attempt,
+                first(event.worker_node_id, event.worker_node_id.is_not(None)),
+                started_at,
+                first(event.at, event.kind.in_(_END_EVENT_KINDS) & event.from_state.in_(_LEASE_STATES)),
+            )
+            .join(PipelineJobRow, PipelineJobRow.job_id == event.job_id)
+            .join(JobRow, JobRow.id == event.job_id)
+            .where(PipelineJobRow.campaign_id == campaign_id, event.attempt > 0, event.kind.in_(_EXECUTION_EVENT_KINDS))
+            .group_by(event.job_id, event.attempt, JobRow.job_type)
+            .having(func.count().filter(event.kind == JobEventKind.ACCEPTED) > 0)
+            .order_by(event.job_id, event.attempt)
         )
-        events: Dict[str, List[JobEventRecord]] = defaultdict(list)
-        job_types: Dict[str, JobType] = {}
         with session_scope(self._sessions, session) as scope:
-            for row, job_type in scope.execute(query):
-                events[row.job_id].append(JobEventRecord.from_row(row))
-                job_types[row.job_id] = job_type
-        return [(job_types[job_id], execution) for job_id, job_events in events.items() for execution in executions_of(job_events)]
+            return [CampaignExecution(job_type, job_id, attempt, worker_node_id, start, end) for job_type, job_id, attempt, worker_node_id, start, end in scope.execute(query)]
 
     def prune(self, *, session: Optional[Session] = None) -> int:
         """Deletes the samples older than KEEP_RECENT_S outside the run of every campaign; returns how many."""
@@ -269,7 +300,7 @@ def _with_jobs(bucket: ResourceBucket, jobs: Dict[JobType, float]) -> ResourceBu
     return replace(bucket, campaign_jobs={job_type: round(mean, 3) for job_type, mean in sorted(jobs.items())})
 
 
-def _campaign_jobs(executions: Iterable[Tuple[JobType, JobExecution]], start: datetime, end: datetime, bucket_s: float) -> Tuple[Dict[str, Dict[int, Dict[JobType, float]]], Dict[str, int]]:
+def _campaign_jobs(executions: Iterable[CampaignExecution], start: datetime, end: datetime, bucket_s: float) -> Tuple[Dict[str, Dict[int, Dict[JobType, float]]], Dict[str, int]]:
     """Per worker node and bucket index, the mean number of running jobs per job type; and per worker node, its executions in the window.
 
     A running execution counts up to the window's end. The last bucket may be shorter than bucket_s: its mean is over its own length.
@@ -277,9 +308,10 @@ def _campaign_jobs(executions: Iterable[Tuple[JobType, JobExecution]], start: da
     window_s = (end - start).total_seconds()
     seconds: Dict[str, Dict[int, Dict[JobType, float]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
     counts: Dict[str, int] = defaultdict(int)
-    for job_type, execution in executions:
-        if execution.started_at is None or execution.worker_node_id is None:
+    for execution in executions:
+        if execution.worker_node_id is None:
             continue
+        job_type = execution.job_type
         begin = max((execution.started_at - start).total_seconds(), 0.0)
         finish = min(((execution.ended_at or end) - start).total_seconds(), window_s)
         if finish <= begin:

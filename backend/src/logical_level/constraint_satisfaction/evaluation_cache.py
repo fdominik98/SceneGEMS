@@ -172,9 +172,9 @@ class GeometricProperties(ABC):
 
 
 class EvaluationCache(Dict[Tuple[ActorVariable, ActorVariable], GeometricProperties]):
-    def __init__(self, assignments: Assignments = Assignments(), *args, **kwargs):
+    def __init__(self, assignments: Optional[Assignments] = None, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.assignments = assignments
+        self.assignments = Assignments() if assignments is None else assignments
 
     def get_props(self, var1: ActorVariable, var2: ActorVariable) -> GeometricProperties:
         props = self.get((var1, var2), None)

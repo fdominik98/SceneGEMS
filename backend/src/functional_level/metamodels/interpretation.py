@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Set, Tuple
 
-from functional_level.metamodels.functional_scenario import FuncObject
+from functional_level.metamodels.functional_object import FuncObject
 
 
 @dataclass(frozen=True)
@@ -81,9 +81,6 @@ class BinaryInterpretation(Interpretation, ABC):
 
     def _add(self, objects: Tuple[FuncObject, FuncObject]):
         self._data.add(objects)
-
-    def add(self, o1: FuncObject, o2: FuncObject):
-        self._add((o1, o2))
 
     def get_relation_descs(self, o: FuncObject) -> Set[Tuple[str, int, FuncObject]]:
         descs: Set[Tuple[str, int, FuncObject]] = set()

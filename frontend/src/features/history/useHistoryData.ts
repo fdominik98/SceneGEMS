@@ -9,7 +9,7 @@ import { useLiveTopic } from "../../domain/cluster/useLiveTopic";
 import { retryUnlessUnreachable, useOperatorClient } from "../campaigns/useCampaignData";
 import { listQuery, type ListViewState } from "./campaignModel";
 import { liveNeedsRefetch, mergeLiveRows, OUTPUT_PAGE_SIZE } from "./historyModel";
-import { isMissingRoute } from "./resourceModel";
+import { isMissingRoute, machineUsePollMs } from "./resourceModel";
 import { NO_RULE_FILTER } from "./ruleFilter";
 
 /** Queries of Campaign History: the entry list kept live, the tasks of a step, one task, a step's findings, the export's size and deleting an entry. */
@@ -160,18 +160,17 @@ export function useStepFindings(campaignId: string, step: CampaignStep, running:
   });
 }
 
-export const MACHINE_USE_POLL_MS = 15_000;
 /** Buckets asked for: enough for a smooth chart, few enough for a slow link. */
 export const MACHINE_USE_POINTS = 300;
 
-/** The machine use over the entry's run, read again while the entry runs; a control node without the route answers 404, which is not retried. */
+/** The machine use over the entry's run, read again while the entry runs, a bucket apart (machineUsePollMs); a control node without the route answers 404, which is not retried. */
 export function useMachineUse(campaignId: string, running: boolean) {
   const client = useOperatorClient();
   return useQuery({
     queryKey: ["history", client?.baseUrl, "machine-use", campaignId],
     queryFn: ({ signal }) => getMachineUse(client as OperatorClient, campaignId, MACHINE_USE_POINTS, signal),
     enabled: client !== null,
-    refetchInterval: (query) => (running && !isMissingRoute(query.state.error) ? MACHINE_USE_POLL_MS : false),
+    refetchInterval: (query) => (running && !isMissingRoute(query.state.error) ? machineUsePollMs(query.state.data?.bucket_s) : false),
     placeholderData: keepPreviousData,
     retry: retryUnlessUnreachable,
   });

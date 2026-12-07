@@ -225,7 +225,6 @@ export interface PlaybackState {
   resetForNewScene: () => void;
   requestAutoFit: () => void;
   consumeAutoFit: () => void;
-  ingestFrame: (frame: SimulationFrame) => void;
   ingestFrames: (frames: SimulationFrame[]) => void;
   ingestSimulationFrames: (frames: SimulationFrame[]) => void;
   applyMergedSimulationFrames: (merged: SimulationFrame[]) => void;
@@ -332,18 +331,6 @@ export function createPlaybackStore(options: PlaybackStoreOptions = {}) {
     resetForNewScene: () => set(clearedLoadedPlaybackState),
     requestAutoFit: () => set({ autoFitPending: true }),
     consumeAutoFit: () => set({ autoFitPending: false }),
-    ingestFrame: (frame) =>
-      set((state) => {
-        if (state.frameIndexByTimestamp[frame.timestamp] !== undefined) {
-          return state;
-        }
-        const frames = [...state.frames, frame];
-        return {
-          frames,
-          frameIndexByTimestamp: rebuildIndex(frames),
-          latestTimestamp: Math.max(state.latestTimestamp, frame.timestamp),
-        };
-      }),
     ingestFrames: (incoming) =>
       set((state) => {
         if (incoming.length === 0) {
@@ -362,7 +349,8 @@ export function createPlaybackStore(options: PlaybackStoreOptions = {}) {
       }),
     applyMergedSimulationFrames: (merged) =>
       set((state) => {
-        if (merged.length === 0) {
+        // The same frames again (a live update that brought no frame) change nothing
+        if (merged.length === 0 || merged === state.simulationFrames) {
           return state;
         }
         return applySimulationMergeResult(state, merged);

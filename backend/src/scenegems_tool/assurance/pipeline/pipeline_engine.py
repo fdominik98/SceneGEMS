@@ -511,9 +511,9 @@ class PipelineEngine:
         if record is None or record.state != CampaignClassState.OPEN:
             return True
         ready = self.stores.tasks.list_tasks(campaign_id, class_id, [TaskState.ACTIVE], [PipelineStage.VERDICT], session=session)
-        counts = self.stores.tasks.step_counts(campaign_id, session=session).get(class_id, {})
+        counts = self.stores.tasks.step_counts(campaign_id, class_id=class_id, session=session).get(class_id, {})
         roots_planned = len(context.graph.roots(class_id, record.replicas))
-        roots_started = self.stores.tasks.started_roots(campaign_id, session=session).get(class_id, 0)
+        roots_started = self.stores.tasks.started_roots(campaign_id, class_id=class_id, session=session).get(class_id, 0)
         decision = decide_fec(ready, counts, context.graph.planned(class_id, record.replicas), roots_planned, roots_started)
         by_id = {task.task_id: task for task in ready}
         if not all(self._complete(machine, session, by_id[task_id]) for task_id in decision.complete):

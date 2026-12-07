@@ -9,6 +9,7 @@ from scenegems_tool.cluster.protocol.live import (
     JOB_INSTANCE_KINDS,
     LIVE_PATH,
     LIVE_VERSION,
+    POOL_INSTANCE_KINDS,
     CampaignChanged,
     CampaignDeleted,
     CampaignEventAdded,
@@ -27,6 +28,8 @@ from scenegems_tool.cluster.protocol.live import (
     JobStatusChanged,
     Ping,
     Pong,
+    PoolStatus,
+    PoolTask,
     SceneSample,
     SimulationFrames,
     Subscribe,
@@ -129,8 +132,9 @@ def test_instance_updates_carry_their_kind():
     result = TrajectoryPreview(request_id="r2", final=True, valid=True, complete=False)
     frames = SimulationFrames(job_id="j1", frames=[{"timestamp": 0}])
     status = InstanceStatus(state="running", message="step 4", progress=0.4)
-    kinds = [update.model_dump()["kind"] for update in (sample, preview, result, frames, status)]
-    assert kinds == ["scene_sample", "trajectory_preview", "trajectory_preview", "simulation_frames", "status"]
+    pool = PoolStatus(pool_size=2)
+    kinds = [update.model_dump()["kind"] for update in (sample, preview, result, frames, status, pool)]
+    assert kinds == ["scene_sample", "trajectory_preview", "trajectory_preview", "simulation_frames", "status", "pool_status"]
     assert status.model_dump()["observed_speed"] is None and InstanceStatus(state="running", observed_speed=20.0).model_dump()["observed_speed"] == 20.0
     assert sample.model_dump()["final"] is False and result.model_dump()["complete"] is False
 
@@ -142,6 +146,20 @@ def test_previews_and_frames_are_rated_but_final_results_and_status_are_not():
     assert not is_rated(TrajectoryPreview(request_id="r", final=True))
     assert is_rated(SimulationFrames(job_id="j", frames=[]))
     assert not is_rated(InstanceStatus(state="running"))
+    assert is_rated(PoolStatus(pool_size=1))  # it comes once a second and the newest one says everything
+
+
+def test_a_pool_status_names_what_runs_and_what_waits():
+    status = PoolStatus(pool_size=2, running=[PoolTask(name="run-simulation", task_uuid="t1")], queued=[PoolTask(name="compare-repeats", task_uuid="t2")])
+    assert status.model_dump(mode="json") == {
+        "kind": "pool_status",
+        "pool_size": 2,
+        "running": [{"name": "run-simulation", "task_uuid": "t1"}],
+        "queued": [{"name": "compare-repeats", "task_uuid": "t2"}],
+    }
+    assert PoolStatus(pool_size=0).model_dump()["running"] == [] and PoolStatus(pool_size=0).model_dump()["queued"] == []
+    with pytest.raises(ValueError):
+        PoolStatus(pool_size=-1)
 
 
 def test_instance_snapshot():
@@ -202,3 +220,15 @@ def test_instance_names():
     assert pool.kind == InstanceKind.TRAJECTORY_GENERATION and not pool.is_job
     job = parse_instance("job-6f1c2b9e-1d2a-4c3b-9a8e-0f1e2d3c4b5a-3")
     assert job.is_job and job.job_id == "6f1c2b9e-1d2a-4c3b-9a8e-0f1e2d3c4b5a" and job.attempt == 3 and job.kind is None
+
+
+def test_every_subsystem_is_a_pool():
+    assert set(POOL_INSTANCE_KINDS) == set(InstanceKind)
+    for kind in InstanceKind:
+        pool = parse_instance(f"{kind.value}-0")
+        assert pool.kind == kind and not pool.is_job
+        assert parse_topic(instance_topic("lab-1", f"{kind.value}-0")).instance == f"{kind.value}-0"
+    with pytest.raises(InvalidTopic, match="edge_case_generation, scene_generation, trajectory_generation, monitoring, simulation"):
+        parse_instance("unknown-0")
+    with pytest.raises(InvalidTopic):
+        parse_instance("simulation-first")  # the index is a number

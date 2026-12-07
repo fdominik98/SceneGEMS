@@ -16,7 +16,7 @@ export interface WorkerNodeInstancesProps {
 }
 
 /**
- * The instances of one worker node (its pools and the jobs it holds) and the viewer of the chosen one.
+ * The instances of one worker node (the pool of each subsystem it runs and the jobs it holds) and the viewer of the chosen one.
  * Only the viewed instance is subscribed; choosing another, closing the view or closing the panel
  * ends the subscription, and with it the control node's observation of that instance.
  */
@@ -61,8 +61,8 @@ export function WorkerNodeInstances({ workerNode, operatorUrl, onClose }: Worker
             <EmptyState title="Nothing observed yet">
               <p>Choose an instance on the left. The control node observes an instance only while you view it.</p>
               <Disclosure id="cluster:instances-what-you-see" variant="link" headingLevel={null} title="What will I see?" openTitle="Hide the explanation">
-                Scene generation and trajectory search instances show their latest sample or preview, a simulation shows its frames at a pace you
-                choose, and other jobs show their status and log.
+                A pool shows what its subsystem runs and what waits in it; the pools of scene generation and trajectory generation also show their
+                latest sample or preview. A simulation job shows its frames at a pace you choose, and other jobs show their status and log.
               </Disclosure>
             </EmptyState>
           )}

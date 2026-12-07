@@ -326,7 +326,8 @@ class CampaignTopics:
                 return None, [], 0, None
             config = stores.campaigns.current_configs([campaign_id], session=session)[campaign_id].config
             last_event_id = session.execute(select(func.max(CampaignEventRow.id)).where(CampaignEventRow.campaign_id == campaign_id)).scalar() or 0
-            classes = classes_view(stores.tasks.list_classes(campaign_id, session=session), stores.results.coverage(campaign_id, session=session), config)
+            records = stores.tasks.list_classes(campaign_id, session=session)
+            classes = classes_view(records, stores.results.coverage(campaign_id, classes=records, session=session), config)
             return campaign, classes, last_event_id, config
 
     def activate(self, topic: Topic) -> None:
@@ -373,7 +374,8 @@ class CampaignTopics:
             events = stores.campaigns.list_events(campaign_id, after_event_id, None, session=session)
             configs = stores.campaigns.current_configs([campaign_id], session=session)
             config = configs[campaign_id].config if campaign_id in configs else None
-            classes = classes_view(stores.tasks.list_classes(campaign_id, session=session), stores.results.coverage(campaign_id, session=session), config)
+            records = stores.tasks.list_classes(campaign_id, session=session)
+            classes = classes_view(records, stores.results.coverage(campaign_id, classes=records, session=session), config)
             return campaign, events, classes
 
 

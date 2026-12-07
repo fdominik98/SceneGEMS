@@ -212,3 +212,17 @@ export function emptyReason(use: MachineUse): string | null {
 export function isMissingRoute(error: unknown): boolean {
   return error instanceof OperatorApiError && error.status === 404;
 }
+
+export const MACHINE_USE_POLL_MS = 15_000;
+export const MACHINE_USE_POLL_MAX_MS = 120_000;
+
+/**
+ * How long to wait before the machine use of a running entry is read again. A read costs the
+ * control node the whole run so far, and one that comes within a bucket only refines the last
+ * bucket, so the wait is a bucket long: it grows with the run. It is never shorter than
+ * MACHINE_USE_POLL_MS and never longer than MACHINE_USE_POLL_MAX_MS, so the values at the play
+ * head stay fresh on a long run too.
+ */
+export function machineUsePollMs(bucketS: number | null | undefined): number {
+  return Math.min(MACHINE_USE_POLL_MAX_MS, Math.max(MACHINE_USE_POLL_MS, (bucketS ?? 0) * 1000));
+}

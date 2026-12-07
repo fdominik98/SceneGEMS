@@ -78,7 +78,7 @@ class BestSolutionCallback(Callback):
         current_pop = algorithm.pop
         for ind in current_pop:
             f_dist = sum(ind.F)
-            if self.best_dist == None or (f_dist < self.best_dist):
+            if self.best_dist is None or (f_dist < self.best_dist):
                 self.best_solution = ind.X
                 self.best_objective = ind.F
                 self.best_dist = f_dist

@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Iterator, Set
+from typing import Iterator, Optional, Set
 
 from logical_level.constraint_satisfaction.assignments import Assignments
 from logical_level.constraint_satisfaction.evaluation_cache import EvaluationCache
@@ -42,8 +42,8 @@ class RelationConstrComposite(ABC):
 
 
 class RelationConstrTerm(RelationConstrComposite):
-    def __init__(self, components: Set["RelationConstrComposite"] = set()):
-        super().__init__(components)
+    def __init__(self, components: Optional[Set["RelationConstrComposite"]] = None):
+        super().__init__(set() if components is None else components)
 
     def _evaluate_penalty(self, eval_cache: EvaluationCache) -> Penalty:
         penalties = [comp._evaluate_penalty(eval_cache) for comp in self.components]
@@ -59,8 +59,8 @@ class RelationConstrTerm(RelationConstrComposite):
 
 
 class RelationConstrClause(RelationConstrComposite):
-    def __init__(self, components: Set["RelationConstrComposite"] = set()):
-        super().__init__(components)
+    def __init__(self, components: Optional[Set["RelationConstrComposite"]] = None):
+        super().__init__(set() if components is None else components)
 
     def _evaluate_penalty(self, eval_cache: EvaluationCache) -> Penalty:
         penalties = [comp._evaluate_penalty(eval_cache) for comp in self.components]

@@ -347,6 +347,10 @@ entry (and the problem texts of FECs no monitor result tells the encounters of),
 
 `features/cluster/instances/` is the instance browser of a worker node (pools and leased jobs, from
 `domain/cluster/observableInstances.ts`) with the viewers; a worker node card's "Instances" opens it.
+A worker node has one pool for each subsystem it offers by its components (`poolInstances`, named
+`<subsystem>-0`). Every pool shows what it runs and what waits in it (`PoolStatusPanel.tsx`, from the
+`pool_status` updates of its topic); the pools of scene and trajectory generation also draw their previews,
+the others have `PoolViewer.tsx`.
 A viewer subscribes to its `instance:` topic only while it is shown. `domain/cluster/observeFrames.ts`
 turns instance samples and frames into encounter view frames (the workbench's job driver uses it too).
 

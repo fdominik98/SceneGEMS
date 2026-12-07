@@ -26,6 +26,7 @@ judges).
 Every method takes an optional session (see store_session).
 """
 
+from collections import Counter
 from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, case, func, literal, select, update
@@ -309,8 +310,9 @@ class TaskStore:
             ]
             scope.add_all(rows)
             scope.flush()
-            for row in rows:
-                self._count(scope, campaign_id, row.class_id, TaskState.ACTIVE, 1, now)
+            # One update per class, in the order the classes were locked
+            for class_id, created in sorted(Counter(row.class_id for row in rows).items()):
+                self._count(scope, campaign_id, class_id, TaskState.ACTIVE, created, now)
             return [TaskRecord.from_row(row) for row in rows]
 
     def create_task(self, campaign_id: str, task: NewTask, *, session: Optional[Session] = None) -> TaskRecord:
@@ -363,11 +365,13 @@ class TaskStore:
             query = self._task_filtered(select(func.count()).select_from(CampaignTaskRow), campaign_id, class_id, states, stages, steps, parent_id)
             return scope.execute(query).scalar_one()
 
-    def started_roots(self, campaign_id: str, *, session: Optional[Session] = None) -> Dict[str, int]:
-        """Per class with root tasks, how many it started: the next one it starts is the next in its plan."""
+    def started_roots(self, campaign_id: str, *, class_id: Optional[str] = None, session: Optional[Session] = None) -> Dict[str, int]:
+        """Per class with root tasks, how many it started: the next one it starts is the next in its plan. With class_id, of that class alone."""
         with session_scope(self._sessions, session) as scope:
-            query = select(CampaignTaskRow.class_id, func.count()).where(CampaignTaskRow.campaign_id == campaign_id, CampaignTaskRow.parent_id.is_(None)).group_by(CampaignTaskRow.class_id)
-            return {class_id: count for class_id, count in scope.execute(query)}
+            query = select(CampaignTaskRow.class_id, func.count()).where(CampaignTaskRow.campaign_id == campaign_id, CampaignTaskRow.parent_id.is_(None))
+            if class_id is not None:
+                query = query.where(CampaignTaskRow.class_id == class_id)
+            return {counted_class: count for counted_class, count in scope.execute(query.group_by(CampaignTaskRow.class_id))}
 
     def ancestors_of(self, task: TaskRecord, *, session: Optional[Session] = None) -> List[TaskRecord]:
         """The task's chain of parents, root first."""
@@ -449,17 +453,15 @@ class TaskStore:
             scope.flush()
             return TaskRecord.from_row(row)
 
-    def step_counts(self, campaign_id: str, *, session: Optional[Session] = None) -> Dict[str, Dict[TaskStep, Dict[TaskState, int]]]:
-        """Per class with tasks, its tasks by step and state."""
+    def step_counts(self, campaign_id: str, *, class_id: Optional[str] = None, session: Optional[Session] = None) -> Dict[str, Dict[TaskStep, Dict[TaskState, int]]]:
+        """Per class with tasks, its tasks by step and state. With class_id, of that class alone."""
         with session_scope(self._sessions, session) as scope:
-            query = (
-                select(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state, func.count())
-                .where(CampaignTaskRow.campaign_id == campaign_id)
-                .group_by(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state)
-            )
+            query = select(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state, func.count()).where(CampaignTaskRow.campaign_id == campaign_id)
+            if class_id is not None:
+                query = query.where(CampaignTaskRow.class_id == class_id)
             counts: Dict[str, Dict[TaskStep, Dict[TaskState, int]]] = {}
-            for class_id, step, state, count in scope.execute(query):
-                counts.setdefault(class_id, {}).setdefault(step, {})[state] = count
+            for counted_class, step, state, count in scope.execute(query.group_by(CampaignTaskRow.class_id, CampaignTaskRow.step, CampaignTaskRow.state)):
+                counts.setdefault(counted_class, {}).setdefault(step, {})[state] = count
             return counts
 
     # Outputs

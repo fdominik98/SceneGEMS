@@ -1,5 +1,6 @@
 import { viewerFor, type ObservableInstance } from "../../../domain/cluster/observableInstances";
 import { JobViewer } from "./JobViewer";
+import { PoolViewer } from "./PoolViewer";
 import { SceneGenerationViewer } from "./SceneGenerationViewer";
 import { SimulationViewer } from "./SimulationViewer";
 import { TrajectoryViewer } from "./TrajectoryViewer";
@@ -15,6 +16,8 @@ export function InstanceViewer({ instance }: { instance: ObservableInstance }) {
       return <SceneGenerationViewer instance={instance} />;
     case "trajectory_search":
       return <TrajectoryViewer instance={instance} />;
+    case "pool":
+      return <PoolViewer instance={instance} />;
     case "simulation":
       return <SimulationViewer instance={instance} />;
     case "job":

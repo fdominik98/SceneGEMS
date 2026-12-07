@@ -12,12 +12,14 @@ from scenegems_tool.cluster.control_node.api.campaign_export import (
     TASK_COLUMNS,
     TRY_COLUMNS,
     Member,
+    Spool,
     cell,
     csv_chunks,
     fec_row,
     output_file_name,
     paged,
     rule_outcome_rows,
+    spooled_chunks,
     summary_text,
     task_row,
     try_rows,
@@ -103,6 +105,36 @@ def test_pages_are_read_until_a_short_one():
     assert calls == [(3, 0), (3, 3), (3, 6)]
     assert list(paged(lambda limit, offset: [], 3)) == []
     assert [list(page) for page in paged(lambda limit, offset: rows[offset : offset + limit][:6], 3)] == [[0, 1, 2], [3, 4, 5], [6]]
+
+
+def test_a_spool_gives_its_rows_back_as_the_csv_file_once_every_row_is_in():
+    for memory in (1 << 20, 8):  # in memory, and in a temporary file
+        spool = Spool(("a", "b"), memory=memory)
+        spool.add([[1, "x"], [2, 'say "hi", you']])
+        spool.add(row for row in [[3, ""]])
+        assert not spool.complete
+        spool.finish()
+        assert spool.complete
+        data = b"".join(spooled_chunks(spool, lambda: [b"read from the stores"]))
+        assert data == b"".join(csv_chunks(("a", "b"), [[[1, "x"], [2, 'say "hi", you']], [[3, ""]]])), "the file csv_chunks would write"
+        assert not spool.complete, "closed once it is read"
+    empty = Spool(("a",))
+    empty.finish()
+    assert read_csv(b"".join(spooled_chunks(empty, lambda: []))) == [["a"]], "without rows it is its header alone"
+
+
+def test_a_spool_that_is_not_complete_is_passed_over_for_the_stores():
+    waiting = Spool(("a",))
+    waiting.add([[1]])
+    assert b"".join(spooled_chunks(waiting, lambda: [b"read ", b"again"])) == b"read again", "its member is read before the rows are all in"
+    waiting.close()
+    closed = Spool(("a",))
+    closed.close()
+    closed.add([[2]])
+    closed.finish()
+    assert not closed.complete, "a closed spool took no rows, so it never is complete"
+    assert b"".join(spooled_chunks(closed, lambda: [b"read again"])) == b"read again"
+    closed.close()  # closing twice is harmless
 
 
 def test_a_cell_is_empty_for_none_iso_for_a_time_and_the_wire_string_of_an_enum():

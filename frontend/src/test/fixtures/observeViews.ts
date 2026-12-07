@@ -10,7 +10,8 @@ export function poolSnapshot(instance = "scene_generation-0", overrides: Record<
   return {
     worker_node_id: "worker-node-a1",
     instance,
-    kind: instance.startsWith("scene") ? "scene_generation" : "trajectory_generation",
+    // A pool is <subsystem>-<index>: its kind is the subsystem
+    kind: instance.slice(0, instance.lastIndexOf("-")),
     state: "online",
     job_id: null,
     attempt: null,

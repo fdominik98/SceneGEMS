@@ -128,6 +128,14 @@ class JobStore:
             row = session.get(JobRow, job_id)
             return None if row is None else JobRecord.from_row(row)
 
+    def get_jobs(self, job_ids: Collection[str]) -> Dict[str, JobRecord]:
+        """The jobs of the given ids in one query, by job id; an unknown id is left out."""
+        ids = sorted(set(job_ids))
+        if not ids:
+            return {}
+        with transaction(self._sessions) as session:
+            return {row.id: JobRecord.from_row(row) for row in session.execute(select(JobRow).where(JobRow.id.in_(ids))).scalars()}
+
     def list_jobs(self, state: Optional[JobState] = None, limit: int = 100) -> List[JobRecord]:
         """Jobs in submission order, optionally only those in one state."""
         with transaction(self._sessions) as session:

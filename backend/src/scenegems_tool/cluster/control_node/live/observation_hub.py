@@ -2,14 +2,16 @@
 
 An instance topic is `instance:<worker node id>/<instance>` (cluster/protocol/live.py):
 
-    pool    <subsystem>-<index>, a worker node's scene or trajectory generation pool. While a browser
+    pool    <subsystem>-<index>, the pool of one of a worker node's subsystems (edge case generation,
+            scene generation, trajectory generation, monitoring, simulation). While a browser
             observes it, the hub subscribes with the control node's own broker account to the
-            pool's preview topics under its base topic, scenegems/service/virtual/real/<name>/ with
+            pool's topics under its base topic, scenegems/service/virtual/real/<name>/ with
             the name the worker node's instance number gives it (instance_scope.pooled_service_name), and
-            translates what the pool publishes into scene_sample and trajectory_preview
-            updates (rate limited; a final sample or result is never dropped). The last
-            observer leaving ends the subscription. One broker connection serves every pool;
-            it opens with the first pool observed.
+            translates what the pool publishes: what it runs and what waits in it (direct_execution,
+            once a second) into pool_status updates, and the previews of scene and trajectory
+            generation into scene_sample and trajectory_preview updates (rate limited; a final
+            sample or result is never dropped). The last observer leaving ends the subscription.
+            One broker connection serves every pool; it opens with the first pool observed.
     job     job-<job id>-<attempt>. Its status comes from the job's activity and state (topics.py
             JobTopics passes them on). A running simulation's frames come from its worker node:
             on_job_observation tells the control node's ObservedJobs (cluster/control_node/observed_jobs.py)
@@ -33,7 +35,6 @@ from functools import partial
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Set, Tuple, Union
 
 import anyio
-from pydantic import ValidationError
 
 from scenegems_tool.cluster.control_node.control_plane import ControlPlane
 from scenegems_tool.cluster.control_node.job_activity import JobProgress
@@ -45,6 +46,8 @@ from scenegems_tool.cluster.protocol.live import (
     InstanceName,
     InstanceSnapshot,
     InstanceStatus,
+    PoolStatus,
+    PoolTask,
     SceneSample,
     SimulationFrames,
     Topic,
@@ -61,15 +64,20 @@ from scenegems_tool.persistence.stores import JobRecord
 
 logger = logging.getLogger(__name__)
 
-InstanceUpdateModel = Union[SceneSample, TrajectoryPreview, SimulationFrames, InstanceStatus]
+InstanceUpdateModel = Union[SceneSample, TrajectoryPreview, SimulationFrames, InstanceStatus, PoolStatus]
 
 GENERATED_SCENE_TOPIC = "sensor/generated_scene"
 TRAJECTORY_PREVIEW_TOPIC = "sensor/planned_trajectory_preview"
 TRAJECTORY_RESULT_TOPIC = "sensor/planned_trajectory"
-# The topics a pool publishes its previews on, relative to its base topic (messaging/mqtt_*_generation_service.py)
+DIRECT_EXECUTION_TOPIC = "direct_execution"  # what a pool runs and what waits in it, once a second (messaging/mqtt_pool_service.py)
+# The topics the hub reads of an observed pool, relative to its base topic: the previews of the generation
+# subsystems (messaging/mqtt_*_generation_service.py), and every pool's own account of its tasks
 POOL_TOPICS: Dict[InstanceKind, Tuple[str, ...]] = {
-    InstanceKind.SCENE_GENERATION: (GENERATED_SCENE_TOPIC,),
-    InstanceKind.TRAJECTORY_GENERATION: (TRAJECTORY_PREVIEW_TOPIC, TRAJECTORY_RESULT_TOPIC),
+    InstanceKind.EDGE_CASE_GENERATION: (DIRECT_EXECUTION_TOPIC,),
+    InstanceKind.SCENE_GENERATION: (GENERATED_SCENE_TOPIC, DIRECT_EXECUTION_TOPIC),
+    InstanceKind.TRAJECTORY_GENERATION: (TRAJECTORY_PREVIEW_TOPIC, TRAJECTORY_RESULT_TOPIC, DIRECT_EXECUTION_TOPIC),
+    InstanceKind.MONITORING: (DIRECT_EXECUTION_TOPIC,),
+    InstanceKind.SIMULATION: (DIRECT_EXECUTION_TOPIC,),
 }
 SUPERSEDED = "superseded"  # the state of a job instance whose job has moved on to a later attempt
 
@@ -140,8 +148,13 @@ class PahoBrokerClient:
             self._client = None
 
 
+def _pool_tasks(entries: Any) -> List[PoolTask]:
+    """The tasks of one list of a direct_execution message, each {"name", "uuid"}."""
+    return [PoolTask(name=str(entry.get("name", "")), task_uuid=str(entry.get("uuid", ""))) for entry in entries or () if isinstance(entry, Mapping)]
+
+
 def translate_pool_message(topic: str, message: Mapping[str, Any]) -> Optional[InstanceUpdateModel]:
-    """A pool's message on one of its preview topics (relative to its base topic) as an instance update; None for anything else."""
+    """A pool's message on one of the topics the hub reads (relative to its base topic) as an instance update; None for anything else."""
     request_id = str(message.get("request-id", ""))
     try:
         if topic == GENERATED_SCENE_TOPIC:
@@ -163,7 +176,9 @@ def translate_pool_message(topic: str, message: Mapping[str, Any]) -> Optional[I
                 complete=bool(message.get("complete", False)),
                 error_message=message.get("error-message"),
             )
-    except ValidationError as error:
+        if topic == DIRECT_EXECUTION_TOPIC:
+            return PoolStatus(pool_size=int(message["pool-size"]), running=_pool_tasks(message.get("tasks-executing")), queued=_pool_tasks(message.get("tasks-queued")))
+    except (KeyError, TypeError, ValueError) as error:  # a ValidationError is a ValueError
         logger.debug("A pool message on %s does not translate: %s", topic, error)
     return None
 
@@ -290,7 +305,7 @@ class ObservationHub:
         self._unsubscribe_pool(observed)
 
     def _subscribe_pool(self, observed: _Observed, instance_number: int) -> None:
-        """Subscribes to an observed pool's preview topics: the worker node's instance number names the pool on the broker."""
+        """Subscribes to an observed pool's topics: the worker node's instance number names the pool on the broker."""
         prefix = f"{service_topic(CLUSTER_TOPIC_ROOT, pooled_service_name(observed.name.kind.value, instance_number))}/"
         if prefix == observed.prefix:
             return
@@ -316,7 +331,7 @@ class ObservationHub:
     def publish_instance_update(self, worker_node_id: str, instance: str, update: InstanceUpdateModel) -> None:
         """Sends an update to the observers of one instance; nothing when it has none. Call it on the event loop.
 
-        Previews and frames are rate limited and coalesced; a status or a final sample or result is not.
+        Previews, pool statuses and frames are rate limited and coalesced; a job's status or a final sample or result is not.
         """
         topic = instance_topic(worker_node_id, instance)
         if not self._channel.has_subscribers(topic):

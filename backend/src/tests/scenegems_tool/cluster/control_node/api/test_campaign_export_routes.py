@@ -10,6 +10,7 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
+from scenegems_tool.cluster.control_node.api.campaign_export import CampaignExport
 from scenegems_tool.cluster.control_node.api.control_node_apps import create_operator_app
 from scenegems_tool.cluster.protocol.routes import CAMPAIGNS_PATH
 from scenegems_tool.persistence.schema import ArtifactHolderKind, CampaignEventKind
@@ -152,6 +153,40 @@ def test_the_export_carries_the_outputs_on_request(client, stores, artifacts, wo
         ("task", str(a0.task_id), "0", "try:0:scene", "ee" * 32, "trajectory_data", ""),
     ], "an output whose file is gone is listed without a file"
     assert "Outputs in this archive: yes" in archive.read("summary.md").decode("utf-8")
+
+
+def test_every_list_is_read_once_and_the_files_are_the_same_in_any_order(client, stores, plane, artifacts, worked, monkeypatch):  # noqa: F811
+    campaign_id, a0, _a1, _b0, simulations, _jobs = worked
+    state_log = artifacts.artifacts.put(b'{"scene_list": []}', "trajectories", "application/json")
+    record = stores.results.list_run_records(campaign_id, task_id=simulations[0].task_id)[0]
+    stores.artifacts.add_reference(state_log.record.artifact_hash, ArtifactHolderKind.RUN, str(record.run_record_id), "state_log", campaign_id)
+    campaign = stores.campaigns.get_campaign(campaign_id)
+    export = CampaignExport(stores, plane.jobs, client.app.state.artifact_store)
+    reads = {"tasks": 0, "verdicts": 0, "run records": 0}
+
+    def counted(store, method, name):
+        original = getattr(store, method)
+
+        def read(*arguments, **keywords):
+            reads[name] += 1
+            return original(*arguments, **keywords)
+
+        monkeypatch.setattr(store, method, read)
+
+    counted(stores.tasks, "list_task_outputs", "tasks")
+    counted(stores.results, "list_verdicts", "verdicts")
+    counted(stores.results, "list_run_records", "run records")
+
+    in_order = {member.name: b"".join(member.chunks) for member in export.members(campaign, with_outputs=True)}
+    assert reads == {"tasks": 3, "verdicts": 1, "run records": 1}, "a page per step of the tasks and one of each other list: nothing is read twice"
+    archive = archive_of(client.get(f"{CAMPAIGNS_PATH}/{campaign_id}/export", params={"outputs": "true"}))
+    assert archive.namelist() == list(in_order) and all(archive.read(name) == data for name, data in in_order.items())
+    assert len(rows_of(archive, "tries.csv")) == 4 and len(rows_of(archive, "rule_outcomes.csv")) == 2 and len(rows_of(archive, "outputs.csv")) == 1
+
+    # Members made before any is read, then read last first: what tasks.csv and monitor_results.csv would have noted is read from the stores
+    members = list(export.members(campaign, with_outputs=True))
+    out_of_order = {member.name: b"".join(member.chunks) for member in reversed(members)}
+    assert out_of_order == in_order
 
 
 def test_a_control_node_without_an_artifact_store_exports_without_outputs_and_says_so(plane, stores, worked):  # noqa: F811

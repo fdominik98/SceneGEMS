@@ -27,23 +27,35 @@ describe("playbackStore", () => {
   });
 
   it("ingests frames and tracks latest timestamp", () => {
-    const { ingestFrame } = usePlaybackStore.getState();
-    ingestFrame(sampleFrames[0]);
-    ingestFrame(sampleFrames[1]);
+    const { ingestFrames } = usePlaybackStore.getState();
+    ingestFrames([sampleFrames[0]]);
+    ingestFrames([sampleFrames[1]]);
     const state = usePlaybackStore.getState();
     expect(state.frames).toHaveLength(2);
     expect(state.latestTimestamp).toBe(1);
   });
 
   it("seeks to the latest buffered frame at or before the requested time", () => {
-    const { ingestFrame, seek } = usePlaybackStore.getState();
-    ingestFrame(sampleFrames[0]);
-    ingestFrame(sampleFrames[2]);
+    const { ingestFrames, seek } = usePlaybackStore.getState();
+    ingestFrames([sampleFrames[0]]);
+    ingestFrames([sampleFrames[2]]);
     seek(1);
     const frame = getCurrentFrame(usePlaybackStore.getState());
     expect(frame?.timestamp).toBe(0);
     seek(2);
     expect(getCurrentFrame(usePlaybackStore.getState())?.timestamp).toBe(2);
+  });
+
+  it("leaves the state alone when the same simulation frames are applied again", () => {
+    const frames = [0, 5].map((timestamp) => ({ ...sampleFrames[0], timestamp }));
+    const { applyMergedSimulationFrames } = usePlaybackStore.getState();
+    applyMergedSimulationFrames(frames);
+    const applied = usePlaybackStore.getState();
+    expect(applied.simulationFrames).toBe(frames);
+    applyMergedSimulationFrames(frames);
+    expect(usePlaybackStore.getState()).toBe(applied);
+    applyMergedSimulationFrames([...frames, { ...sampleFrames[0], timestamp: 9 }]);
+    expect(usePlaybackStore.getState().simulationFrames).toHaveLength(3);
   });
 
   it("followSimulationLive jumps to latest simulation frame without playing", () => {
