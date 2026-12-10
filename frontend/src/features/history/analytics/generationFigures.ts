@@ -3,6 +3,7 @@ import type { CampaignStep } from "../../../domain/cluster/schemas";
 import { STEP_LABELS, STEP_OUTPUT_NOUNS } from "../historyModel";
 import type { Grouping } from "./analyticsModel";
 import { countNotes, ENDED, groupAxis, groupName, groupSeries, inGroup, series, sharePoint, STATE_SERIES, stateBars, taskTimeS, withData } from "./figureParts";
+import { SECTIONS } from "./figureSections";
 import type { Figure, LinePanel } from "./figureTypes";
 
 /** The figures of a step that generates scenes or trajectories. A figure without any data is left out. */
@@ -67,6 +68,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
   return withData([
     {
       id: `${step}_outcomes`,
+      section: SECTIONS.outcome,
       title: "Outcome of the tasks",
       note: `How the ${noun} tasks ended: complete, dropped (no output a later step can use) or failed (a job failed on every try).`,
       series: outcomes.series,
@@ -74,6 +76,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
     },
     {
       id: `${step}_success`,
+      section: SECTIONS.outcome,
       title: "Success",
       note: `The share of the ended ${noun} tasks that completed, and that completed on their first try.`,
       series: series(["Complete", "Complete on the first try"]),
@@ -91,6 +94,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
     },
     {
       id: `${step}_task_time`,
+      section: SECTIONS.workerNodeTime,
       title: "Worker node time per task",
       note: `What the worker nodes spent on each complete ${noun} task, all its tries and its monitor together.`,
       series: series(["Tasks"]),
@@ -105,6 +109,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
     },
     {
       id: `${step}_complete_within_time`,
+      section: SECTIONS.workerNodeTime,
       title: "Complete within a time",
       note: `The share of the ended ${noun} tasks that were complete after so much worker node time, all their tries and their monitor together.`,
       series: groupSeries(grouping),
@@ -112,6 +117,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
     },
     {
       id: `${step}_tries`,
+      section: SECTIONS.outcome,
       title: "Complete within a number of tries",
       note: `The share of the ended ${noun} tasks that were complete after so many tries.`,
       series: groupSeries(grouping),
@@ -132,6 +138,7 @@ export function generationFigures({ step, tasks, grouping }: GenerationInput): F
     },
     {
       id: `${step}_monitor_results`,
+      section: SECTIONS.monitorResults,
       title: "Monitor results",
       note: `What the monitor found in the ${STEP_OUTPUT_NOUNS[step].many}: no failed rule of any vessel, or some.`,
       series: judged.series,

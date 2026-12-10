@@ -26,18 +26,115 @@
   margin-left: auto;
 }
 
+/* The rules the rule figures count: a list of ticks under a button, applied as they change. */
+.analytics-rule-menu .popover-menu-panel {
+  max-width: min(440px, 90vw);
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+
+.analytics-rule-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.analytics-rule-menu-title {
+  margin-right: auto;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.analytics-rule-menu-note {
+  margin: 0;
+}
+
+.analytics-rule-options {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.analytics-rule-options label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--hit-target);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.analytics-rule-options label:hover {
+  background: var(--bg-control-hover);
+}
+
+.analytics-rule-count {
+  white-space: nowrap;
+}
+
+/* The sections of a view: a row of links to them, then each under a heading with a rule above it. */
+.analytics-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.analytics-section-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 2px var(--space-3);
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+}
+
+.analytics-section-count {
+  min-width: 1.5em;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-control-hover);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .figure-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  scroll-margin-top: var(--space-4);
+}
+
+.figure-section + .figure-section {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.figure-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.figure-section-head .meta {
+  margin: 0;
+  font-size: var(--font-size-xs);
 }
 
 .figure-section-title {
-  margin: var(--space-2) 0 0;
+  margin: 0;
   font-size: var(--font-size-sm);
   font-weight: 600;
-  color: var(--text-muted);
+  letter-spacing: 0.02em;
 }
 
 .figure-grid {

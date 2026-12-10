@@ -2,7 +2,21 @@ import { describe, expect, it } from "vitest";
 import { classViewSchema } from "../../../domain/cluster/schemas";
 import { sampleClass } from "../../../test/fixtures/clusterViews";
 import { sampleMonitorVerdict } from "../../../test/fixtures/historyViews";
-import { encounterKey, encountersByFec, encountersOfProblem, encountersOfVerdict, failedRuleCount, failedRuleNames, groupFecs, ownShipRole, ruleResults, runFacts, type EncounterCode } from "./analyticsModel";
+import {
+  encounterKey,
+  encountersByFec,
+  encountersOfProblem,
+  encountersOfVerdict,
+  failedRuleCount,
+  failedRuleNames,
+  groupFecs,
+  isValidScenario,
+  ownShipRole,
+  ruleChoices,
+  ruleResults,
+  runFacts,
+  type EncounterCode,
+} from "./analyticsModel";
 
 const fec = (id: string, vessels: number) => classViewSchema.parse(sampleClass({ fec_id: id, vessel_count: vessels }));
 
@@ -164,12 +178,46 @@ describe("the rules of the monitor results", () => {
     expect(targets.failedCount).toBe(2);
   });
 
+  it("tell whether a target ship failed a rule, whatever the subject: a rule of an encounter of the own ship is not theirs", () => {
+    for (const subject of ["all", "own_ship", "target_ships"] as const) {
+      expect(ruleResults(verdicts, subject).map((result) => result.targetShipsFailed)).toEqual([true, false]);
+    }
+    const ownShipsOnly = { ...verdicts[0]!, rule_outcomes: { "os - ts1": verdicts[0]!.rule_outcomes["os - ts1"] } };
+    expect(ruleResults([ownShipsOnly], "own_ship")[0]).toMatchObject({ targetShipsFailed: false, failedCount: 2 });
+  });
+
+  it("tell a valid scenario from a verdict's list of failed rules", () => {
+    expect(isValidScenario(["os - ts1: Rule 16: Early Action (os)", "os - ts1: Rule 14(a): Port to Port"])).toBe(true);
+    expect(isValidScenario(["os - ts1: Rule 15: No Crossing Ahead (ts1)"])).toBe(false);
+    expect(isValidScenario(["ts1 - ts1: Rule 8(b): Course Change Persistence (ts1)"])).toBe(false);
+    expect(isValidScenario([])).toBe(true);
+  });
+
   it("count the failed rules of a verdict's list the same way", () => {
     const failedRules = ["os - ts1: Rule 16: Early Action (os)", "os - ts1: Rule 14(a): Port to Port", "ts1 - ts1: Rule 8(b): Course Change Persistence (ts1)", "ts1 - ts2: Rule 16: Early Action (ts2)"];
     expect(failedRuleCount(failedRules, "all")).toBe(4);
     expect(failedRuleCount(failedRules, "own_ship")).toBe(2);
     expect(failedRuleCount(failedRules, "target_ships")).toBe(2);
     expect(failedRuleCount([], "all")).toBe(0);
+  });
+
+  it("count a rule left out nowhere, neither for the subject nor against the validity of the scenario", () => {
+    const leftOut = new Set(["Rule 16: Early Action", "Rule 8(b): Course Change Persistence"]);
+    const [failed, passed] = ruleResults(verdicts, "all", leftOut);
+    expect([...failed!.failures]).toEqual([["Rule 14(a): Port to Port", 90]]);
+    expect(failed!.failedCount).toBe(1);
+    expect(failed!.judged).toEqual(new Set(["Rule 15: No Crossing Ahead", "Rule 14(a): Port to Port"]));
+    // The target ships failed only rules that are left out
+    expect(failed!.targetShipsFailed).toBe(false);
+    expect(passed!.judged).toEqual(new Set());
+  });
+
+  it("offer the rules any vessel failed, with how often they failed for the subject", () => {
+    expect(ruleChoices(ruleResults(verdicts, "all"), ruleResults(verdicts, "own_ship"))).toEqual([
+      { name: "Rule 8(b): Course Change Persistence", failed: 0 },
+      { name: "Rule 14(a): Port to Port", failed: 1 },
+      { name: "Rule 16: Early Action", failed: 1 },
+    ]);
   });
 
   it("are listed in the order of the COLREGs", () => {

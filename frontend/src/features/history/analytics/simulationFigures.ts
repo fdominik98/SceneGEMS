@@ -2,6 +2,7 @@ import type { TaskRow } from "../../../domain/cluster/historyApi";
 import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationResult";
 import { failedRuleCount, SUBJECT_LABELS, type Group, type Grouping, type RuleSubject, type RunFacts } from "./analyticsModel";
 import { countNotes, groupAxis, groupName, inGroup, runSeries, runsShown, series, sharePoint, STATE_SERIES, withData } from "./figureParts";
+import { SECTIONS } from "./figureSections";
 import type { BarPanel, Figure, FigureSeries, ViolinGroup } from "./figureTypes";
 
 /** The figures of the simulation. A figure without any data is left out. */
@@ -66,6 +67,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
   return withData([
     {
       id: "simulation_results",
+      section: SECTIONS.monitorResults,
       title: "Whose rules failed",
       note: "The runs by whose rules the monitor saw fail: the own ship's (a rule of an encounter of its own counts for it), only target ships' or none. The numbers are runs.",
       series: kinds.map((kind) => RESULT_SERIES[kind]),
@@ -75,6 +77,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
     },
     {
       id: "simulation_wall_time",
+      section: SECTIONS.runTime,
       title: "Wall time per run",
       note: "How long the simulation job of each run ran.",
       series: names,
@@ -82,6 +85,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
     },
     {
       id: "simulation_real_time_factor",
+      section: SECTIONS.runTime,
       title: "Real-time factor",
       note: "Simulated seconds per second of wall time of each run.",
       series: names,
@@ -96,6 +100,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
     },
     {
       id: "simulation_time_scatter",
+      section: SECTIONS.runTime,
       title: "Simulated time and wall time",
       note: "Every run by how long its scenario is and how long its simulation job ran.",
       series: names,
@@ -110,6 +115,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
     },
     {
       id: "simulation_failed_rules",
+      section: SECTIONS.monitorResults,
       title: "Failed rules per run",
       note: "How many rules failed in a run, those of the own ship and those of the target ships: each vessel's and each pair's failed rule counts on its own.",
       series: series([SUBJECT_LABELS.own_ship, SUBJECT_LABELS.target_ships]),
@@ -126,6 +132,7 @@ export function simulationFigures({ tasks, runs, runNames, grouping }: Simulatio
     },
     {
       id: "simulation_runs_without_failure",
+      section: SECTIONS.monitorResults,
       title: "Runs without a failed rule",
       note: "The share of the monitored runs in which no rule failed: of any vessel, and of the own ship.",
       series: names,

@@ -74,6 +74,17 @@ describe("the simulation", () => {
     ]);
   });
 
+  it("puts the monitor results under one heading and the time of the runs under another", () => {
+    expect(Object.fromEntries(figures.map((figure) => [figure.id, figure.section]))).toEqual({
+      simulation_results: "Monitor results",
+      simulation_wall_time: "Run time",
+      simulation_real_time_factor: "Run time",
+      simulation_time_scatter: "Run time",
+      simulation_failed_rules: "Monitor results",
+      simulation_runs_without_failure: "Monitor results",
+    });
+  });
+
   it("can be drawn", () => {
     expect(drawable(figures)).toBe(true);
   });

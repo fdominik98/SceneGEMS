@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { inParallel, readAllPages } from "./useAnalyticsData";
+import { inParallel, readAllPages, scenesToRead } from "./useAnalyticsData";
+import { task } from "../../../test/fixtures/figures";
 
 const ROWS = Array.from({ length: 23 }, (_, index) => index);
 
@@ -57,5 +58,19 @@ describe("work in parallel", () => {
 
   it("has nothing to do for no items", async () => {
     expect(await inParallel([], 4, async (item) => item)).toEqual([]);
+  });
+});
+
+describe("the scenes whose vessels are read", () => {
+  const tasks = Array.from({ length: 10 }, (_, index) => task({ fec_id: "a", step: "scene_generation", output_artifact: String(index).repeat(64) }));
+
+  it("are those of the complete tasks with a scene", () => {
+    const ended = [task({ state: "dropped" }), task({ state: "active", output_artifact: null }), task({ output_artifact: null }), ...tasks.slice(0, 2)];
+    expect(scenesToRead(ended)).toEqual(tasks.slice(0, 2));
+  });
+
+  it("are an even pick of them beyond the most there are read", () => {
+    expect(scenesToRead(tasks, 10)).toEqual(tasks);
+    expect(scenesToRead(tasks, 4).map((picked) => tasks.indexOf(picked))).toEqual([0, 2, 5, 7]);
   });
 });

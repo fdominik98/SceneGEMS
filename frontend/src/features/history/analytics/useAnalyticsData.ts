@@ -1,12 +1,15 @@
-import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import { listStepTasks, type TaskRow } from "../../../domain/cluster/historyApi";
+import { listStepTasks, taskLabel, type TaskRow } from "../../../domain/cluster/historyApi";
 import type { ListPage, OperatorClient } from "../../../domain/cluster/operatorApi";
 import type { CampaignStep, ClassView, VerdictStep } from "../../../domain/cluster/schemas";
 import { isEdgeCaseGenerationFec } from "../../../domain/edgeCases/edgeCaseGenerationResult";
+import { parseScenarioFile } from "../../../domain/sceneGeneration/parseEvaluationDataFile";
 import { retryUnlessUnreachable, useOperatorClient } from "../../campaigns/useCampaignData";
 import { artifactText } from "../../workbench/pages/inputSpecification";
 import { encountersByFec, encountersOfProblem, type EncounterCode } from "./analyticsModel";
+import { sceneVessels, type SceneVessel } from "./sceneVessels";
+import { trackDocument, vesselTracks, type VesselTrack } from "./vesselTracks";
 
 /** Queries of the analytics: every task of the steps, every monitor result of a step and every run record of a campaign. */
 
@@ -18,6 +21,17 @@ const RUN_PAGE = 50;
 const VERDICT_PAGE = 250;
 /** Requests that are on their way at the same time. */
 const PARALLEL_READS = 4;
+/** The most scenes whose vessels are read (an even pick of them beyond), and how many at the same time: each is a few kB. */
+export const MOST_SCENES_READ = 1000;
+const PARALLEL_SCENE_READS = 8;
+/** How long a scene that was read is kept: an artifact never changes. */
+const SCENE_KEPT_MS = 30 * 60_000;
+/**
+ * The most planned trajectories or state logs whose motion is read (an even pick of them beyond), and how many at the
+ * same time: a plan is up to a megabyte, most of it the monitor's frames, which are not kept.
+ */
+export const MOST_TRACKS_READ = 200;
+const PARALLEL_TRACK_READS = 4;
 
 /** Runs the work on each item, at most `limit` at the same time, in their order. */
 export async function inParallel<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
@@ -134,4 +148,126 @@ export function useFecEncounters(campaignId: string, fecs: readonly ClassView[],
   });
   const encounters = useMemo(() => new Map([...judged, ...(query.data ?? [])]), [judged, query.data]);
   return { encounters, loading: query.isLoading };
+}
+
+/** All of the items up to `most`, an even pick of them beyond, in their order. */
+export function evenPick<T>(items: readonly T[], most: number): T[] {
+  return items.length <= most ? [...items] : Array.from({ length: most }, (_, at) => items[Math.floor((at * items.length) / most)]!);
+}
+
+/** The scenes whose vessels are read: those of the complete tasks, all of them up to `most`, an even pick beyond. */
+export function scenesToRead(tasks: readonly TaskRow[], most = MOST_SCENES_READ): TaskRow[] {
+  return evenPick(tasks.filter((task) => task.state === "complete" && task.output_artifact !== null), most);
+}
+
+export interface SceneVesselsRead {
+  vessels: SceneVessel[];
+  /** Scenes read, and those that could not be (missing, or not a scene). */
+  read: number;
+  failed: number;
+}
+
+/**
+ * The vessels of the scenes of the scene generation tasks, read from their artifacts when the scene generation is shown.
+ * Each scene is read once and kept by its hash, so a running campaign reads only its new scenes again.
+ */
+export function useSceneVessels(campaignId: string, tasks: readonly TaskRow[], enabled: boolean, running: boolean) {
+  const client = useOperatorClient();
+  const queryClient = useQueryClient();
+  const picked = useMemo(() => scenesToRead(tasks), [tasks]);
+  const ids = useMemo(() => picked.map((task) => `${task.task_id}:${task.output_artifact}`).join(","), [picked]);
+  const query = useQuery({
+    queryKey: ["history", client?.baseUrl, "analytics-scenes", campaignId, ids],
+    queryFn: async ({ signal }): Promise<SceneVesselsRead> => {
+      const read = await inParallel(picked, PARALLEL_SCENE_READS, async (task) => {
+        const sha = task.output_artifact!;
+        // Nothing more is started for a read that was given up
+        signal.throwIfAborted();
+        try {
+          // The read of a scene is shared: on a signal of its own, so that the end of one figure's read does not end it for the next
+          const scene = await queryClient.fetchQuery({
+            queryKey: ["history", client?.baseUrl, "scene", sha],
+            queryFn: async ({ signal: own }) => parseScenarioFile(await artifactText(client as OperatorClient, sha, own)).scene,
+            staleTime: Number.POSITIVE_INFINITY,
+            gcTime: SCENE_KEPT_MS,
+            retry: false,
+          });
+          return sceneVessels(task.fec_id, String(task.task_id), taskLabel(task), scene);
+        } catch (error) {
+          if (signal.aborted) {
+            throw error;
+          }
+          return null;
+        }
+      });
+      return { vessels: read.flatMap((vessels) => vessels ?? []), read: read.filter((vessels) => vessels !== null).length, failed: read.filter((vessels) => vessels === null).length };
+    },
+    enabled: client !== null && enabled && picked.length > 0,
+    // The figures of the scenes read so far stay while a running campaign's new ones are read
+    placeholderData: keepPreviousData,
+    ...refresh(running),
+  });
+  const total = useMemo(() => tasks.filter((task) => task.state === "complete" && task.output_artifact !== null).length, [tasks]);
+  return { data: query.data, loading: query.isLoading, picked: picked.length, total };
+}
+
+/** A planned trajectory or a run's state log whose vessels' motion is read, and what its tracks are of. */
+export interface TrackSource {
+  /** Tells the task or run apart from the others, which may have made the same artifact. */
+  id: string;
+  /** The artifact. */
+  sha: string;
+  fecId: string;
+  /** Names the scene the tracks start from: tracks of one scene count once where their start is shown. */
+  sceneId: string;
+  /** Names the tracks in a tooltip. */
+  label: string;
+  runIndex: number;
+}
+
+export interface VesselTracksRead {
+  tracks: VesselTrack[];
+  /** Documents read, and those that could not be (missing, or without scenes). */
+  read: number;
+  failed: number;
+}
+
+/**
+ * The tracks of the vessels of planned trajectories or simulated runs, read from their artifacts when their view is
+ * shown. Each artifact is read once and kept by its hash as its tracks alone, so a running campaign reads only its new ones.
+ */
+export function useVesselTracks(campaignId: string, sources: readonly TrackSource[], enabled: boolean, running: boolean) {
+  const client = useOperatorClient();
+  const queryClient = useQueryClient();
+  const picked = useMemo(() => evenPick(sources, MOST_TRACKS_READ), [sources]);
+  const ids = useMemo(() => picked.map((source) => `${source.id}:${source.sha}`).join(","), [picked]);
+  const query = useQuery({
+    queryKey: ["history", client?.baseUrl, "analytics-tracks", campaignId, ids],
+    queryFn: async ({ signal }): Promise<VesselTracksRead> => {
+      const read = await inParallel(picked, PARALLEL_TRACK_READS, async (source) => {
+        signal.throwIfAborted();
+        try {
+          // Shared like the read of a scene, on a signal of its own
+          const document = await queryClient.fetchQuery({
+            queryKey: ["history", client?.baseUrl, "tracks", source.sha],
+            queryFn: async ({ signal: own }) => trackDocument(JSON.parse(await artifactText(client as OperatorClient, source.sha, own))),
+            staleTime: Number.POSITIVE_INFINITY,
+            gcTime: SCENE_KEPT_MS,
+            retry: false,
+          });
+          return document === null ? null : vesselTracks(document, { ...source, sourceId: source.id });
+        } catch (error) {
+          if (signal.aborted) {
+            throw error;
+          }
+          return null;
+        }
+      });
+      return { tracks: read.flatMap((tracks) => tracks ?? []), read: read.filter((tracks) => tracks !== null).length, failed: read.filter((tracks) => tracks === null).length };
+    },
+    enabled: client !== null && enabled && picked.length > 0,
+    placeholderData: keepPreviousData,
+    ...refresh(running),
+  });
+  return { data: query.data, loading: query.isLoading, picked: picked.length, total: sources.length };
 }

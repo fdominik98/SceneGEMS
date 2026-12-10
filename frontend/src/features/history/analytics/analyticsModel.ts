@@ -197,6 +197,20 @@ export function failedRuleCount(failedRules: readonly string[], subject: RuleSub
   return failedRules.filter((entry) => subjectCounts(subject, failedRuleEntry(entry).vessels)).length;
 }
 
+export const SCENARIO_SCOPES = ["all", "valid"] as const;
+/**
+ * Which monitor results count: all, or only the valid scenarios, in which no target ship failed a rule. A rule of an
+ * encounter of the own ship counts for the own ship, as with the subject, so it does not make a scenario invalid.
+ */
+export type ScenarioScope = (typeof SCENARIO_SCOPES)[number];
+
+export const SCENARIO_LABELS: Record<ScenarioScope, string> = { all: "All", valid: "Valid only" };
+
+/** Whether no target ship failed a rule of a verdict's list of failed rules. */
+export function isValidScenario(failedRules: readonly string[]): boolean {
+  return failedRuleCount(failedRules, "target_ships") === 0;
+}
+
 /** One monitor result: the first failure of each rule of the subject, by rule name. */
 export interface RuleResult {
   fecId: string;
@@ -207,6 +221,8 @@ export interface RuleResult {
   failures: Map<string, number>;
   /** How many of the rules of the vessels failed, each vessel's and each pair's on its own. */
   failedCount: number;
+  /** Whether some rule of the target ships alone failed, whatever the subject: the scenario is not valid then. */
+  targetShipsFailed: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,13 +233,20 @@ function seconds(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** The monitor results as the rule figures read them; a verdict without a judgement (not monitored) is left out. */
-export function ruleResults(verdicts: readonly Pick<Verdict, "fec_id" | "run_index" | "state" | "rule_outcomes">[], subject: RuleSubject): RuleResult[] {
+/**
+ * The monitor results as the rule figures read them; a verdict without a judgement (not monitored) is left out. The
+ * rules left out (by name, without the vessel) count nowhere: not for the subject, and not against a scenario's validity.
+ */
+export function ruleResults(
+  verdicts: readonly Pick<Verdict, "fec_id" | "run_index" | "state" | "rule_outcomes">[],
+  subject: RuleSubject,
+  leftOut: ReadonlySet<string> = new Set()
+): RuleResult[] {
   return verdicts.flatMap((verdict) => {
     if (verdict.state !== "passed" && verdict.state !== "failed") {
       return [];
     }
-    const result: RuleResult = { fecId: verdict.fec_id, runIndex: verdict.run_index, judged: new Set(), failures: new Map(), failedCount: 0 };
+    const result: RuleResult = { fecId: verdict.fec_id, runIndex: verdict.run_index, judged: new Set(), failures: new Map(), failedCount: 0, targetShipsFailed: false };
     for (const [relation, rules] of Object.entries(verdict.rule_outcomes)) {
       if (!isRecord(rules)) {
         continue;
@@ -231,12 +254,18 @@ export function ruleResults(verdicts: readonly Pick<Verdict, "fec_id" | "run_ind
       for (const [rule, outcome] of Object.entries(rules)) {
         const named = ruleSubject(rule);
         const vessels = named !== null && !named.includes(" - ") ? [named] : relation.split(" - ");
-        if (!isRecord(outcome) || !subjectCounts(subject, vessels)) {
+        const name = ruleName(rule);
+        if (!isRecord(outcome) || leftOut.has(name)) {
           continue;
         }
-        const name = ruleName(rule);
-        result.judged.add(name);
         const failedAt = seconds(outcome.failed);
+        if (failedAt !== null && subjectCounts("target_ships", vessels)) {
+          result.targetShipsFailed = true;
+        }
+        if (!subjectCounts(subject, vessels)) {
+          continue;
+        }
+        result.judged.add(name);
         if (failedAt !== null) {
           result.failedCount += 1;
           result.failures.set(name, Math.min(failedAt, result.failures.get(name) ?? Number.POSITIVE_INFINITY));
@@ -251,6 +280,20 @@ export function ruleResults(verdicts: readonly Pick<Verdict, "fec_id" | "run_ind
 export function failedRuleNames(results: readonly RuleResult[]): string[] {
   const names = new Set(results.flatMap((result) => [...result.failures.keys()]));
   return [...names].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+}
+
+/** A rule to count or leave out, and in how many results it failed for the subject. */
+export interface RuleChoice {
+  name: string;
+  failed: number;
+}
+
+/**
+ * The rules to choose from: those that failed for any vessel in some result (`everyVessel`), so that a rule failed only by
+ * the target ships can still be left out of the validity of a scenario, with their failures in the subject's results.
+ */
+export function ruleChoices(everyVessel: readonly RuleResult[], ofSubject: readonly RuleResult[]): RuleChoice[] {
+  return failedRuleNames(everyVessel).map((name) => ({ name, failed: ofSubject.filter((result) => result.failures.has(name)).length }));
 }
 
 // Runs

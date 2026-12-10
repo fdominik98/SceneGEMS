@@ -5,17 +5,15 @@ import { generatedFecLabel } from "../../../domain/edgeCases/edgeCaseGenerationR
 import { stepTotals, type StepTotal } from "../campaignModel";
 import { failureGroups, STAGE_LABELS, STEP_LABELS } from "../historyModel";
 import { jobTypesOf, measureValue, orderedWorkerNodes } from "../resourceModel";
-import { GROUPING_AXES, type Grouping } from "./analyticsModel";
+import { GROUPING_AXES, isValidScenario, type Grouping } from "./analyticsModel";
 import { formatValue } from "./figureScale";
+import { inSections, OVERVIEW_SECTIONS, SECTIONS } from "./figureSections";
 import { groupAxis, groupName, groupSeries, runsShown, series, sharePoint, STATE_SERIES, stateBars, taskTimeS, TIME_POINTS, withData, type StatePart } from "./figureParts";
 import type { Figure, FigureLine, FigureSeries, LinePoint, MapBand, MapCell, ValueAxis, ViolinGroup } from "./figureTypes";
+import { runUnit } from "./machineFigures";
 import { share } from "./statistics";
 
 /** The figures of the campaign as a whole. A figure without any data is left out. */
-
-const TASKS = "Tasks";
-const FECS = "FECs and monitor results";
-const MACHINES = "Time and worker nodes";
 
 /** The lengths of the intervals tasks are counted in, in hours, and how many there are at most. */
 const INTERVALS_H = [1 / 60, 2 / 60, 5 / 60, 10 / 60, 15 / 60, 0.5, 1, 2, 3, 6, 12, 24, 48, 168];
@@ -97,7 +95,7 @@ function stateFigure(figure: Pick<Figure, "id" | "title" | "note">, rows: readon
   );
   return {
     ...figure,
-    section: TASKS,
+    section: SECTIONS.tasksByState,
     series: bars.series,
     panels: [{ kind: "bar", x: { kind: "category", label, categories: rows.map((row) => row.name), notes: planned.map((count) => `n = ${count}`) }, y: { label: "Share of the planned tasks", format: "percent" }, bars: bars.bars }],
   };
@@ -145,7 +143,7 @@ function tasksOverTimeFigure(input: OverviewInput): Figure[] {
       id: "tasks_over_time",
       title: "All tasks over time",
       note: "The tasks of every step that had started at a time since the campaign started, by what had become of them by then.",
-      section: TASKS,
+      section: SECTIONS.progress,
       series: used.map((state) => state.series),
       panels: [{ kind: "line", stacked: true, stepped: true, x: { kind: "value", ...timeAxis(hours) }, y: { label: "Tasks", format: "number" }, lines: used.map((state, index) => ({ series: index, points: state.points })) }],
     },
@@ -166,7 +164,7 @@ function coverageFigure({ fecs, steps, grouping }: OverviewInput): Figure {
     id: "complete_tasks_by_step",
     title: "Complete tasks through the steps",
     note: "The share of the planned tasks of each step that completed, by group of FECs.",
-    section: TASKS,
+    section: SECTIONS.tasksByState,
     series: groupSeries(grouping),
     panels: [{ kind: "line", x: { kind: "category", categories: shown.map((step) => STEP_LABELS[step]) }, y: { label: "Complete of planned", format: "percent" }, lines }],
   };
@@ -184,7 +182,7 @@ function progressFigure(input: OverviewInput): Figure {
     id: "complete_tasks_over_time",
     title: "Complete tasks over time",
     note: "How many tasks of each step were complete at a time since the campaign started.",
-    section: TASKS,
+    section: SECTIONS.progress,
     series: series(input.steps.map((step) => STEP_LABELS[step])),
     panels: hours > 0 ? [{ kind: "line", stepped: true, x: { kind: "value", ...timeAxis(hours) }, y: { label: "Complete tasks", format: "number" }, lines }] : [],
   };
@@ -214,7 +212,7 @@ function throughputFigure(input: OverviewInput): Figure[] {
       id: "complete_tasks_per_interval",
       title: `Tasks completed per ${intervalName(interval)}`,
       note: "How many tasks of each step completed in each interval since the campaign started.",
-      section: TASKS,
+      section: SECTIONS.progress,
       series: series(input.steps.map((step) => STEP_LABELS[step])),
       panels: [{ kind: "bar", x: { kind: "value", interval, ...timeAxis(count * interval) }, y: { label: `Tasks per ${intervalName(interval)}`, format: "number" }, bars }],
     },
@@ -249,7 +247,7 @@ function reasonsFigure({ tasks }: OverviewInput): Figure[] {
       id: "reasons_of_lost_tasks",
       title: "Why tasks did not complete",
       note: "The dropped and failed tasks of every step by what they were doing and the reason they share. A task is dropped when a step gave no output a later step can use, and failed when a job of it failed on every try.",
-      section: TASKS,
+      section: SECTIONS.tasksByState,
       wide: true,
       series: states,
       panels: [
@@ -290,7 +288,7 @@ function coverageMapFigure({ fecs, steps, grouping }: OverviewInput): Figure[] {
       id: "fec_coverage_map",
       title: "Complete tasks of each FEC",
       note: "A column per FEC, in groups and the most complete first: the share of its planned tasks of each step that completed.",
-      section: FECS,
+      section: SECTIONS.fecs,
       wide: true,
       series: series(["Complete of planned"]),
       panels: [{ kind: "map", rows: { categories: shown.map((step) => STEP_LABELS[step]) }, columns: { label: `FECs, by ${GROUPING_AXES[grouping.by].charAt(0).toLowerCase()}${GROUPING_AXES[grouping.by].slice(1)}`, bands }, value: { label: "Complete of planned", format: "percent" }, cells }],
@@ -316,14 +314,15 @@ function fecStatesFigure({ fecs, grouping }: OverviewInput): Figure {
     id: "fecs_by_state",
     title: "FECs by state",
     note: "Complete: every planned task completed. Partial: every task ended and some were lost. Abandoned: the campaign stopped before its tasks ended.",
-    section: FECS,
+    section: SECTIONS.fecs,
     series: bars.series,
     panels: [{ kind: "bar", x: { kind: "category", ...groupAxis(grouping, totals.map((count) => `n = ${count}`)), categories: grouping.groups.map((group) => groupName(grouping, group)) }, y: { label: "Share of the FECs", format: "percent" }, bars: bars.bars }],
   };
 }
 
-function monitorFigure({ steps, tasks, runNames }: OverviewInput): Figure {
-  const rows = steps.flatMap((step) => {
+/** The outputs of each step the monitor judged, those of a simulation by run when the config has several. */
+function monitorRows({ steps, tasks, runNames }: OverviewInput): { name: string; tasks: TaskRow[] }[] {
+  return steps.flatMap((step) => {
     const judged = (tasks.get(step) ?? []).filter((task) => task.verdict !== null);
     const runs = step === "simulation" ? runsShown(runNames, judged.map((task) => task.run_index ?? 0)) : [];
     return runs.length > 1
@@ -332,13 +331,47 @@ function monitorFigure({ steps, tasks, runNames }: OverviewInput): Figure {
         ? [{ name: STEP_LABELS[step], tasks: judged }]
         : [];
   });
+}
+
+function monitorFigure(input: OverviewInput): Figure {
+  const rows = monitorRows(input);
   const part = (of: FigureSeries, state: "passed" | "failed" | "unmonitored"): StatePart => ({ series: of, counts: rows.map((row) => row.tasks.filter((task) => task.verdict?.state === state).length) });
   const { totals, ...bars } = stateBars([part(STATE_SERIES.passed, "passed"), part(STATE_SERIES.ruleFailed, "failed"), part(STATE_SERIES.unmonitored, "unmonitored")], rows.length, "share");
   return {
     id: "monitor_results_by_step",
     title: "Monitor results",
     note: "What the monitor found in the outputs of each step: no failed rule of any vessel, or some.",
-    section: FECS,
+    section: SECTIONS.monitorResults,
+    series: bars.series,
+    panels: [{ kind: "bar", x: { kind: "category", categories: rows.map((row) => row.name), notes: totals.map((count) => `n = ${count}`) }, y: { label: "Share of the outputs", format: "percent" }, bars: bars.bars }],
+  };
+}
+
+const VALIDITY_SERIES = {
+  passed: { name: "Valid, no failed rule", slot: 2, state: true },
+  ownShipFailed: { name: "Valid, own ship failed a rule", slot: 7, state: true },
+  invalid: { name: "Not valid: a target ship failed a rule", slot: 3, state: true },
+} as const satisfies Record<string, FigureSeries>;
+
+function validityFigure(input: OverviewInput): Figure {
+  const rows = monitorRows(input);
+  const part = (of: FigureSeries, counts: (list: readonly TaskRow[]) => number): StatePart => ({ series: of, counts: rows.map((row) => counts(row.tasks)) });
+  const failed = (list: readonly TaskRow[], valid: boolean) => list.filter((task) => task.verdict?.state === "failed" && isValidScenario(task.verdict.failed_rules) === valid).length;
+  const { totals, ...bars } = stateBars(
+    [
+      part(VALIDITY_SERIES.passed, (list) => list.filter((task) => task.verdict?.state === "passed").length),
+      part(VALIDITY_SERIES.ownShipFailed, (list) => failed(list, true)),
+      part(VALIDITY_SERIES.invalid, (list) => failed(list, false)),
+      part(STATE_SERIES.unmonitored, (list) => list.filter((task) => task.verdict?.state === "unmonitored").length),
+    ],
+    rows.length,
+    "share"
+  );
+  return {
+    id: "valid_scenarios_by_step",
+    title: "Valid scenarios and failures of the own ship",
+    note: "The outputs of each step in which no target ship failed a rule are the valid scenarios; a rule that failed in one of them is the own ship's, a rule of an encounter of the own ship included. The others the own ship may have failed rules in as well.",
+    section: SECTIONS.monitorResults,
     series: bars.series,
     panels: [{ kind: "bar", x: { kind: "category", categories: rows.map((row) => row.name), notes: totals.map((count) => `n = ${count}`) }, y: { label: "Share of the outputs", format: "percent" }, bars: bars.bars }],
   };
@@ -346,12 +379,79 @@ function monitorFigure({ steps, tasks, runNames }: OverviewInput): Figure {
 
 // Time and worker nodes
 
+/** Stretches of time merged where they meet or overlap, in their order; empty ones are left out. */
+export function mergedStretches(stretches: readonly (readonly [number, number])[]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [from, to] of [...stretches].filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && from <= last[1]) {
+      last[1] = Math.max(last[1], to);
+    } else {
+      merged.push([from, to]);
+    }
+  }
+  return merged;
+}
+
+const WALL_SERIES: FigureSeries[] = [
+  { name: "Before its first task", slot: 0, neutral: 2, state: true },
+  { name: "Some task running", slot: 0, state: true },
+  { name: "No task running", slot: 0, neutral: 1, state: true },
+];
+
+function wallTimeFigure(input: OverviewInput): Figure[] {
+  const { start, hours } = spanOf(input);
+  const unit = runUnit(hours * 3600);
+  const inUnit = (h: number) => (h * 3600) / unit.seconds;
+  /** When some task of the list ran, from the start of its first job to its end, in hours since the start. */
+  const runningOf = (list: readonly TaskRow[]) =>
+    mergedStretches(
+      list.flatMap((task) => (task.started_at ? [[Math.max(0, hoursSince(start, task.started_at)), Math.min(hours, task.finished_at ? hoursSince(start, task.finished_at) : hours)] as const] : []))
+    );
+  const rows = [
+    { name: "Whole run", stretches: runningOf([...input.tasks.values()].flat()), whole: true },
+    ...input.steps.map((step) => ({ name: STEP_LABELS[step], stretches: runningOf(input.tasks.get(step) ?? []), whole: false })),
+  ].filter((row) => row.stretches.length > 0);
+  if (hours === 0 || rows.length === 0) {
+    return [];
+  }
+  const parts = rows.map(({ stretches, whole }) => {
+    const first = stretches[0]![0];
+    // The whole run lasts until the campaign ended, a step until its last task did
+    const last = whole ? hours : stretches.at(-1)![1];
+    const running = stretches.reduce((sum, [from, to]) => sum + to - from, 0);
+    return { first, last, values: [first, running, Math.max(0, last - first - running)] };
+  });
+  const format = unit.format;
+  return [
+    {
+      id: "wall_time_by_step",
+      title: "Wall time of the run by step",
+      note: "The wall time since the campaign started: before the first task of a step started a job, while some task of it ran (from the start of its first job to its end, the monitor included) and while none did, up to the end of its last task. The whole run counts the tasks of every step and lasts until the campaign ended. At the end of a bar is how long some task ran, under its name when the first started and the last ended.",
+      section: SECTIONS.timePerStep,
+      series: WALL_SERIES,
+      panels: [
+        {
+          kind: "bar",
+          x: { kind: "category", categories: rows.map((row) => row.name), notes: parts.map(({ first, last }) => `${formatValue(inUnit(first), format)} to ${formatValue(inUnit(last), format)}`) },
+          y: { label: `Wall time since the start (${unit.sign})`, format, domain: [0, inUnit(hours)] },
+          bars: WALL_SERIES.map((_, index) => ({
+            series: index,
+            points: parts.map(({ values }, x) => ({ x, y: inUnit(values[index]!), detail: `${formatValue(share(values[index]!, hours) ?? 0, "percent")} of the run` })),
+          })),
+          ends: parts.map(({ values }) => formatValue(inUnit(values[1]!), format)),
+        },
+      ],
+    },
+  ];
+}
+
 function taskTimeFigure({ steps, tasks }: OverviewInput): Figure {
   return {
     id: "task_time_by_step",
     title: "Worker node time per task",
     note: "What the worker nodes spent on each complete task of a step: the jobs of every try and the monitor. The white dot is the median, the bar the middle half.",
-    section: MACHINES,
+    section: SECTIONS.timePerStep,
     series: series(["Tasks"]),
     panels: [
       {
@@ -376,7 +476,7 @@ function timeByStepFigure({ steps, tasks }: OverviewInput): Figure {
     id: "worker_node_time_by_step",
     title: "Worker node time of each step",
     note: "What the worker nodes spent on the tasks of each step in all: the jobs of every try and the monitor, side by side on as many slots as there were.",
-    section: MACHINES,
+    section: SECTIONS.timePerStep,
     series: used.map((entry) => entry.series),
     panels: [
       {
@@ -402,7 +502,7 @@ function machineFigures(use: MachineUse): Figure[] {
       id: "running_jobs_over_time",
       title: "Running jobs over time",
       note: "The jobs of this campaign that ran at the same time on all worker nodes, by job type.",
-      section: MACHINES,
+      section: SECTIONS.workerNodes,
       series: series(jobTypes.map(jobTypeLabel)),
       panels: [
         {
@@ -421,7 +521,7 @@ function machineFigures(use: MachineUse): Figure[] {
       id: "cpu_over_time",
       title: "CPU in use over time",
       note: "The share of the CPU of each worker node that was in use, by this campaign or not.",
-      section: MACHINES,
+      section: SECTIONS.workerNodes,
       series: series(nodes.map((node) => node.name)),
       panels: [
         {
@@ -443,7 +543,7 @@ function machineFigures(use: MachineUse): Figure[] {
       id: "jobs_by_worker_node",
       title: "Jobs of each worker node",
       note: "How many times a worker node worked on a job of this campaign, the jobs tried again included.",
-      section: MACHINES,
+      section: SECTIONS.workerNodes,
       series: series(["Jobs"]),
       panels: [
         {
@@ -459,18 +559,23 @@ function machineFigures(use: MachineUse): Figure[] {
 }
 
 export function overviewFigures(input: OverviewInput): Figure[] {
-  return withData([
-    ...stateFigures(input),
-    ...tasksOverTimeFigure(input),
-    coverageFigure(input),
-    progressFigure(input),
-    ...throughputFigure(input),
-    ...reasonsFigure(input),
-    ...coverageMapFigure(input),
-    fecStatesFigure(input),
-    monitorFigure(input),
-    taskTimeFigure(input),
-    timeByStepFigure(input),
-    ...(input.machineUse ? machineFigures(input.machineUse) : []),
-  ]);
+  return inSections(
+    withData([
+      ...stateFigures(input),
+      ...tasksOverTimeFigure(input),
+      coverageFigure(input),
+      progressFigure(input),
+      ...throughputFigure(input),
+      ...reasonsFigure(input),
+      ...coverageMapFigure(input),
+      fecStatesFigure(input),
+      monitorFigure(input),
+      validityFigure(input),
+      ...wallTimeFigure(input),
+      taskTimeFigure(input),
+      timeByStepFigure(input),
+      ...(input.machineUse ? machineFigures(input.machineUse) : []),
+    ]),
+    OVERVIEW_SECTIONS
+  );
 }

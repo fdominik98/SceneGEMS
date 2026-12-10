@@ -77,7 +77,9 @@ export function panelValues(panel: FigurePanel): number[] {
     case "violin":
       return panel.groups.flatMap((group) => group.values);
     case "line":
-      return panel.stacked ? [...stackTotals(panel.lines).values()] : known(panel.lines.flatMap((line) => line.points.map((point) => point.y)));
+      return panel.stacked
+        ? [...stackTotals(panel.lines).values()]
+        : [...known(panel.lines.flatMap((line) => line.points.map((point) => point.y))), ...(panel.bands ?? []).flatMap((band) => band.points.flatMap((point) => [point.low, point.high]).filter((value) => Number.isFinite(value)))];
     case "bar":
       return [...stackTotals(panel.bars).values()];
     case "scatter":

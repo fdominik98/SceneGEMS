@@ -67,6 +67,19 @@ describe("a generation step", () => {
     expect(unjudged.map((entry) => entry.id)).not.toContain("scene_generation_monitor_results");
   });
 
+  it("puts each figure under what it tells: how the tasks ended, what the monitor found, what they cost", () => {
+    const judged = tasks.map((entry) => ({ ...entry, verdict: { state: "passed" as const, failed_rules: [] } }));
+    const figures = generationFigures({ step: "trajectory_generation", tasks: judged.map((entry) => ({ ...entry, step: "trajectory_generation" as const })), grouping: byVessels });
+    expect(Object.fromEntries(figures.map((figure) => [figure.id, figure.section]))).toEqual({
+      trajectory_generation_outcomes: "Outcome of the tasks",
+      trajectory_generation_success: "Outcome of the tasks",
+      trajectory_generation_task_time: "Worker node time",
+      trajectory_generation_complete_within_time: "Worker node time",
+      trajectory_generation_tries: "Outcome of the tasks",
+      trajectory_generation_monitor_results: "Monitor results",
+    });
+  });
+
   it("can be drawn", () => {
     expect(drawable(generationFigures({ step: "scene_generation", tasks, grouping: byEncounter }))).toBe(true);
   });

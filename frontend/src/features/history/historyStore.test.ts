@@ -77,7 +77,7 @@ describe("the stored history view", () => {
   });
 
   it("brings back what the analytics show, and changes one choice at a time", () => {
-    expect(mergeStoredHistoryView({ analytics: { view: "rules", groupBy: "encounter", subject: "nobody" } }, current).analytics).toEqual({ view: "rules", groupBy: "encounter", subject: "all", ruleStep: null });
+    expect(mergeStoredHistoryView({ analytics: { view: "rules", groupBy: "encounter", subject: "nobody" } }, current).analytics).toEqual({ view: "rules", groupBy: "encounter", subject: "all", scenarios: "all", ruleStep: null, leftOutRules: [] });
     useHistoryStore.getState().setAnalytics({ groupBy: "role" });
     expect(useHistoryStore.getState().analytics).toEqual({ ...DEFAULT_ANALYTICS_CHOICE, groupBy: "role" });
     useHistoryStore.getState().setAnalytics(DEFAULT_ANALYTICS_CHOICE);

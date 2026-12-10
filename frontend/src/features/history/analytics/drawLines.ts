@@ -6,6 +6,8 @@ import type { LinePanel } from "./figureTypes";
 /** A line with more points than this has no markers. */
 const MAX_MARKERS = 24;
 const AREA_OPACITY = 0.45;
+/** Paler than an area: bands of several series lie over each other. */
+export const BAND_OPACITY = 0.2;
 
 type Place = [number, number];
 
@@ -31,6 +33,27 @@ function drawAreas({ figure, out }: PanelFrame, panel: LinePanel, place: (x: num
     const edge = corners(upper, panel.stepped === true);
     out.shapes.push({ kind: "path", commands: polygon([...edge, ...corners(lower, panel.stepped === true).reverse()]), fill: color, fillOpacity: AREA_OPACITY });
     out.shapes.push({ kind: "path", commands: edge.map(([x, y], index): PathCommand => [index === 0 ? "M" : "L", x, y]), stroke: color, strokeWidth: 1.5 });
+  }
+}
+
+/** The bands of a panel under its lines: an area from each band's low to its high values, broken where a value cannot be drawn. */
+function drawBands({ figure, out }: PanelFrame, panel: LinePanel, place: (x: number, y: number) => Place): void {
+  const drawable = (y: number) => Number.isFinite(y) && (!panel.y.log || y > 0);
+  for (const band of panel.bands ?? []) {
+    const color = seriesColor(figure.series[band.series]);
+    const pieces: (typeof band.points)[] = [[]];
+    for (const point of band.points) {
+      if (drawable(point.low) && drawable(point.high)) {
+        pieces.at(-1)!.push(point);
+      } else if (pieces.at(-1)!.length > 0) {
+        pieces.push([]);
+      }
+    }
+    for (const piece of pieces.filter((points) => points.length > 1)) {
+      const upper = piece.map((point) => place(point.x, point.high));
+      const lower = piece.map((point) => place(point.x, point.low));
+      out.shapes.push({ kind: "path", commands: polygon([...corners(upper, panel.stepped === true), ...corners(lower, panel.stepped === true).reverse()]), fill: color, fillOpacity: BAND_OPACITY });
+    }
   }
 }
 
@@ -87,6 +110,7 @@ export function drawLines(frame: PanelFrame, panel: LinePanel): void {
   if (panel.stacked) {
     drawAreas(frame, panel, place);
   } else {
+    drawBands(frame, panel, place);
     drawPlainLines(frame, panel, place);
   }
 

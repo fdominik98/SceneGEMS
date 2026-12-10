@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { RuleResult } from "./analyticsModel";
-import { ruleFigures, shortRuleName } from "./ruleFigures";
+import { countedResults, ruleFigures, shortRuleName } from "./ruleFigures";
 import { byEncounter, byVessels, drawable, find, line, map, violin, ys } from "../../../test/fixtures/figures";
 
 describe("the rules", () => {
-  const result = (fecId: string, runIndex: number, failures: [string, number][]): RuleResult => ({ fecId, runIndex, judged: new Set(), failures: new Map(failures), failedCount: failures.length });
+  const result = (fecId: string, runIndex: number, failures: [string, number][], targetShipsFailed = false): RuleResult => ({
+    fecId,
+    runIndex,
+    judged: new Set(),
+    failures: new Map(failures),
+    failedCount: failures.length,
+    targetShipsFailed,
+  });
   const RULE_8 = "Rule 8(b): Course Change Persistence";
   const RULE_16 = "Rule 16: Early Action";
   const results = [result("a", 0, [[RULE_16, 40], [RULE_8, 10]]), result("b", 0, [[RULE_16, 60]]), result("a", 1, []), result("b", 1, [[RULE_16, 20]])];
-  const input = { step: "simulation" as const, results, runNames: ["Gazebo", "Kinematic"], subject: "all" as const, grouping: byVessels };
+  const input = { step: "simulation" as const, results, runNames: ["Gazebo", "Kinematic"], subject: "all" as const, scenarios: "all" as const, grouping: byVessels };
   const figures = ruleFigures(input);
 
   it("shows in how many runs each rule failed, by run of the config", () => {
@@ -45,6 +52,24 @@ describe("the rules", () => {
     expect(figure.note).toContain("of the own ship");
   });
 
+  it("shows the share of runs with any failed rule, of all FECs and of each group", () => {
+    const figure = find(figures, "rules_simulation_all_any_failure");
+    expect(figure.title).toBe("Runs with a failed rule");
+    expect(line(figure).x).toMatchObject({ categories: ["All", "2", "3"], notes: ["n = 2", "n = 1", "n = 1"] });
+    expect(ys(figure, 0)).toEqual([1, 1, 1]);
+    expect(ys(figure, 1)).toEqual([0.5, 0, 1]);
+    expect(line(figure).lines[1]!.points[0]!.detail).toBe("1 of 2");
+    const valid = ruleFigures({ ...input, subject: "own_ship", scenarios: "valid" });
+    expect(find(valid, "rules_simulation_own_ship_valid_any_failure").title).toBe("Valid runs with a failed rule");
+  });
+
+  it("saves the figures of some of the rules under names of their own", () => {
+    const some = ruleFigures({ ...input, leftOut: [RULE_8], scenarios: "valid" });
+    expect(some.map((entry) => entry.id)).toEqual(expect.arrayContaining(["rules_simulation_valid_scenarios_chosen_rules", "rules_simulation_all_valid_chosen_rules_any_failure", "rules_simulation_all_valid_chosen_rules_failure_rate"]));
+    expect(find(some, "rules_simulation_all_valid_chosen_rules_any_failure").note).toContain("of the rules counted");
+    expect(figures.every((entry) => !entry.id.includes("chosen_rules"))).toBe(true);
+  });
+
   it("names a rule by its number and title", () => {
     expect(shortRuleName(RULE_16)).toBe("16: Early Action");
     expect(shortRuleName("Suggestion: Pass Around")).toBe("Suggestion: Pass Around");
@@ -79,5 +104,53 @@ describe("the rules", () => {
   it("can be drawn", () => {
     expect(drawable(figures)).toBe(true);
     expect(drawable(ruleFigures({ ...input, step: "scene_generation", grouping: byEncounter }))).toBe(true);
+    expect(drawable(ruleFigures({ ...input, subject: "own_ship", scenarios: "valid" }))).toBe(true);
+  });
+
+  describe("of the valid scenarios alone", () => {
+    // In the first run of b and the second of a a target ship failed a rule as well
+    const mixed = [result("a", 0, [[RULE_16, 40]]), result("b", 0, [[RULE_16, 60], [RULE_8, 30]], true), result("a", 1, [], true), result("b", 1, [[RULE_16, 20]])];
+    const valid = ruleFigures({ ...input, results: mixed, subject: "own_ship", scenarios: "valid" });
+
+    it("count only the runs in which no target ship failed a rule, under ids of their own", () => {
+      const figure = find(valid, "rules_simulation_own_ship_valid_failure_rate");
+      // Rule 8 failed only in a run that is not valid
+      expect(line(figure).x).toMatchObject({ categories: ["16: Early Action"] });
+      expect(ys(figure, 0)).toEqual([1]);
+      expect(ys(figure, 1)).toEqual([1]);
+      expect(line(figure).y.label).toBe("Share of valid runs with a failure");
+      expect(figure.note).toContain("valid runs");
+      expect(violin(find(valid, "rules_simulation_own_ship_valid_failure_time")).groups.map((group) => group.values)).toEqual([[40], [20]]);
+      expect(valid.map((entry) => entry.id)).not.toContain("rules_simulation_own_ship_failure_rate");
+    });
+
+    it("show how many of the runs of each group are valid, a run without a valid one included", () => {
+      const figure = find(valid, "rules_simulation_valid_scenarios");
+      expect(figure.series.map((entry) => entry.name)).toEqual(["Gazebo", "Kinematic"]);
+      expect(ys(figure, 0)).toEqual([1, 0]);
+      expect(ys(figure, 1)).toEqual([0, 1]);
+      expect(line(figure).lines[0]!.points[1]!.detail).toBe("0 of 1");
+    });
+
+    it("compare the failures in the valid runs with those in the others", () => {
+      const figure = find(valid, "rules_simulation_own_ship_valid_against_other");
+      expect(figure.series.map((entry) => entry.name)).toEqual(["Valid runs", "Other runs"]);
+      expect(figure.panels.map((panel) => panel.title)).toEqual(["Gazebo", "Kinematic"]);
+      expect(line(figure).x).toMatchObject({ categories: ["8(b): Course Change Persistence", "16: Early Action"] });
+      expect(ys(figure, 0)).toEqual([0, 1]);
+      expect(ys(figure, 1)).toEqual([1, 1]);
+      // No run of the second is valid but one without failures
+      expect(ys(figure, 1, 1)).toEqual([0, 0]);
+      expect(ruleFigures({ ...input, results: mixed, subject: "target_ships", scenarios: "valid" }).map((entry) => entry.id)).not.toContain("rules_simulation_target_ships_valid_against_other");
+    });
+
+    it("are not drawn unless chosen", () => {
+      expect(figures.map((entry) => entry.id)).not.toContain("rules_simulation_valid_scenarios");
+      expect(countedResults(mixed, "all")).toHaveLength(4);
+      expect(countedResults(mixed, "valid").map((entry) => [entry.fecId, entry.runIndex])).toEqual([
+        ["a", 0],
+        ["b", 1],
+      ]);
+    });
   });
 });

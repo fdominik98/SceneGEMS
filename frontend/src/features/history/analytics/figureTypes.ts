@@ -52,6 +52,13 @@ export interface FigureLine {
   points: LinePoint[];
 }
 
+/** A range around a line, such as the middle half of the values the line is the median of. */
+export interface FigureBand {
+  /** Index into the figure's series: the band has its color, paler. */
+  series: number;
+  points: { x: number; low: number; high: number }[];
+}
+
 export interface LinePanel {
   kind: "line";
   title?: string;
@@ -59,6 +66,8 @@ export interface LinePanel {
   x: ({ kind: "category" } & CategoryAxis) | ({ kind: "value" } & ValueAxis);
   y: ValueAxis;
   lines: FigureLine[];
+  /** Drawn under the lines; a value that is not a number (NaN) breaks a band. Not for stacked lines. */
+  bands?: FigureBand[];
   /** The categories down the left and the values along the bottom, for long category names. */
   horizontal?: boolean;
   /** A value holds until the next point: a count over time. */

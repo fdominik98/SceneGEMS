@@ -3,7 +3,7 @@ import { machineUseSchema, type TaskRow } from "../../../domain/cluster/historyA
 import { classViewSchema, type CampaignStep } from "../../../domain/cluster/schemas";
 import { sampleClass } from "../../../test/fixtures/clusterViews";
 import { groupFecs } from "./analyticsModel";
-import { overviewFigures } from "./overviewFigures";
+import { mergedStretches, overviewFigures } from "./overviewFigures";
 import { bar, byVessels, coverage, drawable, fecs, find, labels, line, map, task, violin, ys } from "../../../test/fixtures/figures";
 
 const STEPS: CampaignStep[] = ["edge_case_generation", "scene_generation", "trajectory_generation", "simulation"];
@@ -169,6 +169,88 @@ describe("the overview", () => {
     expect(labels(figure)).toEqual({ "No failed rule": ["1", "0", "1"], "Some rule failed": ["0", "1", "0"], "Not monitored": ["1", "0", "0"] });
   });
 
+  it("tells the valid scenarios apart from the others: in a valid one a failed rule is the own ship's", () => {
+    const verdict = (state: string, failed_rules: string[] = []) => ({ state, failed_rules });
+    const ownShip = "os - ts1: Rule 16: Early Action (os)";
+    const judged = new Map<CampaignStep, TaskRow[]>([
+      [
+        "scene_generation",
+        [
+          task({ verdict: verdict("passed") }),
+          task({ verdict: verdict("failed", [ownShip, "os - ts1: Rule 14(a): Port to Port"]) }),
+          task({ verdict: verdict("failed", [ownShip, "ts1 - ts1: Rule 8(b): Course Change Persistence (ts1)"]) }),
+          task({ verdict: verdict("failed", ["os - ts1: Rule 15: No Crossing Ahead (ts1)"]) }),
+          task({ verdict: verdict("unmonitored") }),
+        ],
+      ],
+    ]);
+    const figure = find(overviewFigures({ ...input, tasks: judged }), "valid_scenarios_by_step");
+    expect(bar(figure).x).toMatchObject({ categories: ["Scene generation"], notes: ["n = 5"] });
+    expect(labels(figure)).toEqual({ "Valid, no failed rule": ["1"], "Valid, own ship failed a rule": ["1"], "Not valid: a target ship failed a rule": ["2"], "Not monitored": ["1"] });
+    expect(bar(figure).bars[1]!.points[0]).toMatchObject({ y: 0.2, detail: "1 of 5" });
+  });
+
+  describe("the wall time of the run by step", () => {
+    const at = (minutes: number) => new Date(START + minutes * 60_000).toISOString();
+    const wall = new Map<CampaignStep, TaskRow[]>([
+      [
+        "scene_generation",
+        [
+          task({ started_at: at(10), finished_at: at(30) }),
+          task({ started_at: at(20), finished_at: at(40) }),
+          task({ started_at: at(60), finished_at: at(70) }),
+          // Never started a job
+          task({ state: "dropped", started_at: null, finished_at: at(5) }),
+        ],
+      ],
+      ["trajectory_generation", [task({ step: "trajectory_generation", started_at: at(35), finished_at: at(100) })]],
+    ]);
+    const minutesOf = (figure: ReturnType<typeof find>) => bar(figure).bars.map((of) => of.points.map((point) => Math.round(point.y! * 60)));
+
+    it("runs from the start of the campaign to the end of each step's last task, apart while some task of it ran", () => {
+      const figure = find(overviewFigures({ ...input, steps: STEPS.slice(1, 3), tasks: wall }), "wall_time_by_step");
+      expect(figure.series.map((series) => series.name)).toEqual(["Before its first task", "Some task running", "No task running"]);
+      expect(bar(figure).x).toMatchObject({ categories: ["Whole run", "Scene generation", "Trajectory generation"], notes: ["0.17 h to 2 h", "0.17 h to 1.17 h", "0.58 h to 1.67 h"] });
+      // Before, running and not running, by row: the whole run lasts until the campaign ended
+      expect(minutesOf(figure)).toEqual([
+        [10, 10, 35],
+        [90, 40, 65],
+        [20, 20, 0],
+      ]);
+      expect(bar(figure).ends).toEqual(["1.5 h", "0.67 h", "1.08 h"]);
+      expect(bar(figure).y).toMatchObject({ label: "Wall time since the start (h)", domain: [0, 2] });
+      expect(bar(figure).bars[1]!.points[0]!.detail).toBe("75% of the run");
+    });
+
+    it("lets a task that has not ended run until now, and takes minutes for a short run", () => {
+      const running = new Map<CampaignStep, TaskRow[]>([["scene_generation", [task({ state: "active", started_at: at(10), finished_at: null })]]]);
+      const figure = find(overviewFigures({ ...input, tasks: running, endMs: START + 50 * 60_000 }), "wall_time_by_step");
+      expect(bar(figure).y).toMatchObject({ label: "Wall time since the start (min)", format: "minutes", domain: [0, 50] });
+      expect(bar(figure).ends).toEqual(["40 min", "40 min"]);
+    });
+
+    it("is left out while no task started a job", () => {
+      const none = new Map<CampaignStep, TaskRow[]>([["scene_generation", [task({ started_at: null })]]]);
+      expect(overviewFigures({ ...input, tasks: none }).map((figure) => figure.id)).not.toContain("wall_time_by_step");
+    });
+
+    it("merges the stretches of tasks that overlap or meet", () => {
+      expect(
+        mergedStretches([
+          [3, 4],
+          [0, 2],
+          [1, 3],
+          [5, 5],
+          [6, 7],
+        ])
+      ).toEqual([
+        [0, 4],
+        [6, 7],
+      ]);
+      expect(mergedStretches([])).toEqual([]);
+    });
+  });
+
   it("adds up the worker node time of each step, that of lost tasks apart", () => {
     const figure = find(overviewFigures({ ...input, tasks: new Map([["scene_generation", [task({ total_runtime_s: 3600 }), task({ total_runtime_s: 1800 }), task({ state: "dropped", total_runtime_s: 900 })]]]) }), "worker_node_time_by_step");
     expect(figure.series.map((series) => series.name)).toEqual(["On complete tasks", "On dropped or failed tasks"]);
@@ -179,9 +261,14 @@ describe("the overview", () => {
     expect(bar(figure).ends).toEqual(["0 h", "1.75 h"]);
   });
 
-  it("is in sections, and every figure can be drawn", () => {
-    const figures = overviewFigures({ ...input, steps: STEPS });
-    expect([...new Set(figures.map((figure) => figure.section))]).toEqual(["Tasks", "FECs and monitor results", "Time and worker nodes"]);
+  it("is in sections of what the figures tell, each figure of a section after the other, and every figure can be drawn", () => {
+    // A judged task brings the monitor results in
+    const judged = new Map(tasks).set("trajectory_generation", [task({ step: "trajectory_generation", verdict: { state: "passed", failed_rules: [] } })]);
+    const figures = overviewFigures({ ...input, steps: STEPS, tasks: judged });
+    const sections = figures.map((figure) => figure.section);
+    expect([...new Set(sections)]).toEqual(["Tasks by state", "FECs", "Monitor results", "Progress over time", "Time per step"]);
+    expect(sections.filter((section, at) => section !== sections[at - 1])).toHaveLength(5);
+    expect(figures.filter((figure) => figure.section === "Progress over time").map((figure) => figure.id)).toEqual(["tasks_over_time", "complete_tasks_over_time", "complete_tasks_per_interval"]);
     expect(drawable(figures)).toBe(true);
   });
 });

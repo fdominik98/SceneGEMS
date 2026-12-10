@@ -46,3 +46,49 @@ describe("lines that stand on each other", () => {
     expect(pathsOf(one, "series-0")).toHaveLength(0);
   });
 });
+
+const banded: LinePanel = {
+  kind: "line",
+  x: { kind: "value", label: "Time (s)", format: "seconds", domain: [0, 30] },
+  y: { label: "Speed change (m/s)", format: "number" },
+  lines: [{ series: 0, points: [{ x: 0, y: 0 }, { x: 10, y: 1 }, { x: 20, y: null }, { x: 30, y: 2 }] }],
+  bands: [
+    {
+      series: 0,
+      points: [
+        { x: 0, low: -1, high: 1 },
+        { x: 10, low: 0, high: 8 },
+        { x: 30, low: 1, high: 3 },
+      ],
+    },
+  ],
+};
+
+describe("a line with a band", () => {
+  const scene = layoutFigure(figureOf([banded], ["Own ship", "Target ships"]), 480);
+  const filled = (slot: number) => pathsOf(scene, `series-${slot}`).filter((shape) => shape.fillOpacity !== undefined && shape.stroke === undefined);
+
+  it("has the band under the line, paler, its value axis up to the band", () => {
+    const shapes = pathsOf(scene, "series-0");
+    const band = filled(0).at(-1)!;
+    const line = shapes.find((shape) => shape.stroke === "series-0" && shape.fill === undefined && shape.commands.length > 2)!;
+    expect(band.fillOpacity).toBeLessThan(0.5);
+    expect(shapes.indexOf(band)).toBeLessThan(shapes.indexOf(line));
+    // The highest tick covers the band's 8, above the line's 2
+    expect(scene.shapes.some((shape) => shape.kind === "text" && shape.text === "8")).toBe(true);
+  });
+
+  it("is broken where a value is not a number, and drawn only of two places or more", () => {
+    // The legend's mark has a band too, and the plot one from 0 to 30 s
+    expect(filled(0)).toHaveLength(2);
+    const withGap = layoutFigure(figureOf([{ ...banded, bands: [{ series: 0, points: [...banded.bands![0]!.points.slice(0, 2), { x: 20, low: Number.NaN, high: 1 }, { x: 25, low: 1, high: 2 }, { x: 30, low: 1, high: 3 }] }] }], ["Own ship", "Target ships"]), 480);
+    expect(pathsOf(withGap, "series-0").filter((shape) => shape.fillOpacity !== undefined && shape.stroke === undefined)).toHaveLength(3);
+    const alone = layoutFigure(figureOf([{ ...banded, bands: [{ series: 0, points: [{ x: 0, low: 1, high: 2 }, { x: 10, low: Number.NaN, high: Number.NaN }, { x: 20, low: 1, high: 2 }] }] }], ["Own ship", "Target ships"]), 480);
+    expect(pathsOf(alone, "series-0").filter((shape) => shape.fillOpacity !== undefined && shape.stroke === undefined)).toHaveLength(1);
+  });
+
+  it("has a band behind the line of its legend", () => {
+    const plain = layoutFigure(figureOf([{ ...banded, bands: undefined }], ["Own ship", "Target ships"]), 480);
+    expect(pathsOf(plain, "series-0").filter((shape) => shape.fillOpacity !== undefined && shape.stroke === undefined)).toHaveLength(0);
+  });
+});

@@ -1,5 +1,5 @@
 import { drawBars } from "./drawBars";
-import { drawLines } from "./drawLines";
+import { BAND_OPACITY, drawLines } from "./drawLines";
 import { cellOpacity, drawMap } from "./drawMap";
 import { drawScatter } from "./drawScatter";
 import { drawViolins } from "./drawViolins";
@@ -18,7 +18,7 @@ const MAX_TICKS = 8;
 const KEY_STEPS = 6;
 const KEY_SWATCH = { width: 16, height: 10 };
 
-type LegendMark = "violin" | "block" | "dot" | "line";
+type LegendMark = "violin" | "block" | "dot" | "line" | "band";
 
 /** How the marks of a figure look in its legend. */
 function legendMark(figure: Figure): LegendMark {
@@ -29,7 +29,10 @@ function legendMark(figure: Figure): LegendMark {
   if (every((panel) => panel.kind === "scatter")) {
     return "dot";
   }
-  return every((panel) => panel.kind === "bar" || (panel.kind === "line" && panel.stacked === true)) ? "block" : "line";
+  if (every((panel) => panel.kind === "bar" || (panel.kind === "line" && panel.stacked === true))) {
+    return "block";
+  }
+  return figure.panels.some((panel) => panel.kind === "line" && (panel.bands?.length ?? 0) > 0) ? "band" : "line";
 }
 
 function drawLegendMark(mark: LegendMark, series: FigureSeries, x: number, y: number, out: Drawing): void {
@@ -44,6 +47,11 @@ function drawLegendMark(mark: LegendMark, series: FigureSeries, x: number, y: nu
       break;
     case "dot":
       out.shapes.push({ kind: "path", commands: markerPath(series.slot, x + 10, y), fill: color });
+      break;
+    case "band":
+      out.shapes.push({ kind: "path", commands: rectangle({ x: x + 1, y: y - 5, width: 18, height: 10 }), fill: color, fillOpacity: BAND_OPACITY });
+      out.shapes.push(segment(x, y, x + 20, y, color, 2));
+      out.shapes.push({ kind: "path", commands: markerPath(series.slot, x + 10, y), fill: color, stroke: "surface", strokeWidth: 1.5 });
       break;
     case "line":
       out.shapes.push(segment(x, y, x + 20, y, color, 2));
